@@ -113,6 +113,16 @@ function nextOccNote(n, afterDs, limit = 800) {
   return null;
 }
 
+// Uhrzeit eines Termins: { from: '14:00', to: '15:30' oder null }. Zeiträume über mehrere Tage haben keine.
+const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+function validTime(t) {
+  if (!t || !TIME_RE.test(t.from)) return null;
+  return { from: t.from, to: TIME_RE.test(t.to) && t.to > t.from ? t.to : null };
+}
+const timeOf = e => (isRange(e) ? null : validTime(e.time));
+const fmtTime = t => (t ? (t.to ? `${t.from}–${t.to}` : t.from) : '');
+const minOf = s => Number(s.slice(0, 2)) * 60 + Number(s.slice(3));
+
 function virtualFor(n, ds) {
   if (!(n.recur || n.recurPast?.length) || !occursNote(n, ds) || isPaused(ds)) return null;
   if (S.entries.some(e => e.noteId === n.id && covers(e, ds))) return null;
@@ -122,7 +132,9 @@ function virtualFor(n, ds) {
     const nx = nextOccNote(n, ds);
     vstate = nx && nx <= today ? 'missed' : 'overdue';
   }
-  return { id: `v|${n.id}|${ds}`, noteId: n.id, date: ds, status: 'planned', virtual: true, vstate };
+  // Die Uhrzeit gehört zur Wiederholung
+  const time = validTime(ruleFor(n, ds)?.time);
+  return { id: `v|${n.id}|${ds}`, noteId: n.id, date: ds, status: 'planned', virtual: true, vstate, ...(time ? { time } : {}) };
 }
 
 function entriesForDay(ds) {
@@ -167,6 +179,7 @@ function recurText(r) {
   return r.until ? `${t}, bis ${fmtShort(r.until)}` : t;
 }
 
+const ICON_FILTER = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16l-6 7.5V19l-4 1.5v-8z"/></svg>';
 const ICON_REPEAT = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 3.5 20 6.5l-3 3"/><path d="M4 12v-1.5a4 4 0 0 1 4-4h12M7 20.5l-3-3 3-3"/><path d="M20 12v1.5a4 4 0 0 1-4 4H4"/></svg>';
 
 const ICON = {
@@ -266,11 +279,14 @@ function entriesByDate(days) {
   const map = new Map();
   for (const d of days) {
     const ds = iso(d);
-    const list = entriesForDay(ds).sort(sortEntries);
+    const list = entriesForDay(ds).filter(calShows).sort(sortEntries);
     if (list.length) map.set(ds, list);
   }
   return map;
 }
+
+// Termine mit Uhrzeit in zeitlicher Reihenfolge, die ohne Uhrzeit danach wie gewohnt
+const byTime = (a, b) => (timeOf(a)?.from || '99').localeCompare(timeOf(b)?.from || '99') || sortEntries(a, b);
 
 function sortEntries(a, b) {
   return statusRank(a) - statusRank(b) || noteById(a.noteId).title.localeCompare(noteById(b.noteId).title, 'de');
@@ -393,10 +409,64 @@ function barChip(e, ds, { rowStart = false, wide = false, col = 0 } = {}) {
   return `<span class="chip bar ${statusClass(e)}${rangeRunning(e) ? ' run' : ''}${s ? ' s' : ''}${en ? ' e' : ''}${wide ? ' w' : ''}${s || rowStart ? ' lbl' : ''}" style="--c:${colorOf(n.color)};--n:${Math.min(dayDiff(e.end, ds) + 1, 7 - col)}"><span class="chip-t">${showText ? esc(text) : '&nbsp;'}</span></span>`;
 }
 
+/* Kalenderfilter: nur bestimmte Notizen im Kalender zeigen. Gemerkt pro Profil auf diesem Gerät. */
+function calFilter() {
+  if (S.calFilterFor !== S.profile.id) {
+    S.calFilter = new Set(store.get(`hk.calFilter.${S.profile.id}`, []));
+    S.calFilterFor = S.profile.id;
+  }
+  for (const id of S.calFilter) if (!noteById(id)) S.calFilter.delete(id);
+  return S.calFilter;
+}
+const calShows = e => !calFilter().size || calFilter().has(e.noteId);
+function saveCalFilter() { store.set(`hk.calFilter.${S.profile.id}`, [...calFilter()]); }
+
+// Wie oft kam die Notiz im angezeigten Monat bzw. in der Woche vor? Zeiträume zählen einmal.
+function filterCounts(noteId, first, last) {
+  const c = { done: 0, open: 0, overdue: 0, missed: 0 };
+  const seen = new Set();
+  for (let d = parse(first); iso(d) <= last; d = addDays(d, 1)) {
+    for (const e of entriesForDay(iso(d))) {
+      if (e.noteId !== noteId || seen.has(e.id)) continue;
+      seen.add(e.id);
+      if (isMissed(e)) c.missed++;
+      else if (isOverdue(e)) c.overdue++;
+      else if (eStatus(e) === 'done') c.done++;
+      else c.open++;
+    }
+  }
+  return c;
+}
+
+function calFilterHTML(first, last, unitLabel) {
+  const f = calFilter();
+  const notes = [...S.notes].sort((a, b) => a.title.localeCompare(b.title, 'de'));
+  if (!notes.length) return '';
+  const name = f.size === 0 ? 'Alle Notizen' : f.size === 1 ? noteById([...f][0]).title : `${f.size} Notizen`;
+  const times = (k, w) => `${k}× ${w}`;
+  return `
+    <div class="cal-filter">
+      <div class="cf-wrap">
+        <button class="cf-btn${f.size ? ' on' : ''}" data-action="cal-filter-open" aria-haspopup="true" aria-expanded="${!!S.calFilterOpen}" aria-controls="cf-menu">${ICON_FILTER}<span>Filter: <b>${esc(name)}</b></span><i aria-hidden="true"></i></button>
+        <div class="cf-menu" id="cf-menu" role="menu" aria-label="Nur diese Notizen im Kalender zeigen"${S.calFilterOpen ? '' : ' hidden'}>
+          <button role="menuitemradio" aria-checked="${f.size === 0}" data-action="cal-filter-all">Alle Notizen</button>
+          <hr>
+          ${notes.map(n => `<button role="menuitemcheckbox" aria-checked="${f.has(n.id)}" data-action="cal-filter-note" data-id="${n.id}" style="--c:${colorOf(n.color)}"><i class="sw"></i>${esc(n.title)}</button>`).join('')}
+        </div>
+      </div>
+      ${f.size ? `<button class="btn link sm" data-action="cal-filter-all">Filter aufheben</button>` : ''}
+    </div>
+    ${f.size ? `<ul class="cf-sum" aria-label="So oft ${esc(unitLabel)}">${[...f].map(id => {
+      const n = noteById(id), c = filterCounts(id, first, last);
+      const parts = [c.done && times(c.done, 'erledigt'), c.open && times(c.open, 'geplant'), c.overdue && times(c.overdue, 'überfällig'), c.missed && times(c.missed, 'verpasst')].filter(Boolean);
+      return `<li style="--c:${colorOf(n.color)}"><i class="sw"></i><b>${esc(n.title)}</b><span>${parts.length ? parts.join(', ') : 'nicht'} ${esc(unitLabel)}</span></li>`;
+    }).join('')}</ul>` : ''}`;
+}
+
 // Weist Zeiträumen pro Kalenderzeile feste Spuren zu, damit ein Balken über mehrere Tage auf derselben Höhe bleibt.
 function rangeLanes(days) {
   const first = iso(days[0]), last = iso(days[days.length - 1]);
-  const ranges = S.entries.filter(e => isRange(e) && noteById(e.noteId) && e.date <= last && e.end >= first)
+  const ranges = S.entries.filter(e => isRange(e) && noteById(e.noteId) && calShows(e) && e.date <= last && e.end >= first)
     .sort((a, b) => a.date.localeCompare(b.date) || b.end.localeCompare(a.end));
   const laneEnd = [];
   const lane = new Map();
@@ -430,6 +500,9 @@ function calendarHTML() {
     sub = `${s.toLocaleDateString('de-DE', { day: 'numeric', month: 'short' })} bis ${e.toLocaleDateString('de-DE', { day: 'numeric', month: 'short', year: 'numeric' })}`;
   }
   const byDate = entriesByDate(days);
+  const span = S.calMode === 'month'
+    ? [iso(new Date(c.getFullYear(), c.getMonth(), 1)), iso(new Date(c.getFullYear(), c.getMonth() + 1, 0)), `im ${c.toLocaleDateString('de-DE', { month: 'long' })}`]
+    : [iso(days[0]), iso(days[6]), `in KW ${isoWeek(days[0])}`];
   const rowLanes = [];
   for (let i = 0; i < days.length; i += 7) rowLanes.push(rangeLanes(days.slice(i, i + 7)));
   const unit = S.calMode === 'month' ? 'Monat' : 'Woche';
@@ -502,7 +575,7 @@ function calendarHTML() {
       return `<button class="${cls}" data-action="open-day" data-date="${ds}" aria-label="${label(ds, list)}">
         <span class="wdate"><span class="wd">${d.toLocaleDateString('de-DE', { weekday: 'short' }).replace('.', '')}</span><span class="wn">${d.getDate()}</span></span>
         <span class="wcontent">
-          ${list.length ? `<span class="chips wide">${bars}${list.filter(e => !isRange(e)).map(chip).join('')}</span>` : '<span class="wempty">Nichts eingetragen</span>'}
+          ${list.length ? `<span class="chips wide">${bars}${list.filter(e => !isRange(e)).sort(byTime).map(chip).join('')}</span>` : '<span class="wempty">Nichts eingetragen</span>'}
           ${hasDiary(ds) ? `<span class="wdiary"><i class="dot"></i>${text ? esc(text.slice(0, 90)) + (text.length > 90 ? '…' : '') : di.loc && !di.mediaCount ? `Tagebuch: ${esc(di.loc.name)}` : 'Tagebuch mit Medien'}</span>` : ''}
         </span>
       </button>`;
@@ -522,7 +595,7 @@ function calendarHTML() {
   const hint = S.notes.length === 0
     ? `<p class="cal-hint"><b>So geht's:</b> Tippe auf einen Tag. Dort trägst du ein, was du gemacht hast oder vorhast, und schreibst dein Tagebuch.</p>` : '';
 
-  return head + hint + `<div class="cal-body" id="cal-body">${body}</div>` + legend;
+  return head + calFilterHTML(...span) + hint + `<div class="cal-body" id="cal-body">${body}</div>` + legend;
 }
 
 /* ---------- Notizen ---------- */
@@ -621,7 +694,7 @@ function noteCard(n) {
         <ul class="dlist">${es.length ? es.map(e => `
           <li class="drow ${statusClass(e)}">
             ${checkBtn(e, '')}
-            <button class="d-date" data-action="${isRange(e) ? 'edit-range' : 'goto-day'}" data-${isRange(e) ? `id="${e.id}"` : `date="${e.date}"`}${isRange(e) ? ` aria-label="Zeitraum ${sayRange(e)} bearbeiten"` : ''}>${isRange(e) ? `<span class="nw">${fmtSpan(e)}</span><small class="d-span">${spanDays(e)} Tage</small>` : `<span class="nw">${fmt(e.date, { weekday: 'short' })} ${fmtShort(e.date)}</span>`}${locLine(e.loc)}</button>
+            <button class="d-date" data-action="${isRange(e) ? 'edit-range' : 'goto-day'}" data-${isRange(e) ? `id="${e.id}"` : `date="${e.date}"`}${isRange(e) ? ` aria-label="Zeitraum ${sayRange(e)} bearbeiten"` : ''}>${isRange(e) ? `<span class="nw">${fmtSpan(e)}</span><small class="d-span">${spanDays(e)} Tage</small>` : `<span class="nw">${fmt(e.date, { weekday: 'short' })} ${fmtShort(e.date)}${timeOf(e) ? `, ${fmtTime(timeOf(e))}` : ''}</span>`}${locLine(e.loc)}</button>
             <span class="tag">${statusLabel(e)}</span>
             ${locBtn(e, n.title)}
             <button class="icon-btn sm" data-action="delete-entry" data-id="${e.id}" aria-label="${isRange(e) ? `Zeitraum ${sayRange(e)}` : `Datum ${fmtShort(e.date)}`} löschen">${ICON.x}</button>
@@ -652,6 +725,10 @@ async function openDay(ds, keepReturn = false) {
   S.addStatus = ds <= todayIso() ? 'done' : 'planned';
   S.addEnd = null;
   S.addStart = null;
+  S.addTime = null;
+  S.dayTab = 'plan';
+  S.editEntry = null;
+  S.planScrolled = false;
   S.dayMedia = await DB.mediaFor(S.profile.id, ds);
   const di = S.diary.get(ds);
   if (di && (di.mediaCount || 0) !== S.dayMedia.length) {
@@ -667,12 +744,19 @@ async function openDay(ds, keepReturn = false) {
         <button class="icon-btn" data-action="close-sheet" aria-label="Tag schließen">${ICON.x}</button>
       </header>
       <div class="sheet-body">
-        <section class="ssec">
-          <h3>Notizen</h3>
+        <div class="seg day-tabs" role="tablist" aria-label="Ansicht des Tages">
+          ${[['plan', 'Tagesplan'], ['tasks', 'Termine'], ['diary', 'Tagebuch']].map(([k, t]) => `<button role="tab" id="tab-${k}" data-action="day-tab" data-t="${k}" aria-controls="pane-${k}" aria-selected="${k === 'plan'}"${k === 'plan' ? '' : ' tabindex="-1"'}>${t}</button>`).join('')}
+        </div>
+        <section class="ssec" id="pane-plan" role="tabpanel" aria-labelledby="tab-plan">
+          <h3 class="sr">Tagesplan</h3>
+          <div id="day-plan"></div>
+        </section>
+        <section class="ssec" id="pane-tasks" role="tabpanel" aria-labelledby="tab-tasks" hidden>
+          <h3 class="sr">Termine</h3>
           <div id="day-tasks"></div>
         </section>
-        <section class="ssec">
-          <h3>Tagebuch</h3>
+        <section class="ssec" id="pane-diary" role="tabpanel" aria-labelledby="tab-diary" hidden>
+          <h3 class="sr">Tagebuch</h3>
           <label class="sr" for="diary-text">Tagebucheintrag</label>
           <textarea id="diary-text" rows="5" placeholder="Was war heute los?">${esc(di?.text || '')}</textarea>
           <p class="saved" id="saved-ind" aria-live="polite"></p>
@@ -695,20 +779,22 @@ function renderDayTasks() {
   const el = $('#day-tasks');
   if (!el) return;
   const ds = S.selected;
-  const list = entriesForDay(ds).sort((a, b) => noteById(a.noteId).title.localeCompare(noteById(b.noteId).title, 'de'));
+  // Erst Termine ohne Uhrzeit, dann nach Uhrzeit, sonst nach Name
+  const list = entriesForDay(ds).sort((a, b) => (timeOf(a)?.from || '').localeCompare(timeOf(b)?.from || '') || noteById(a.noteId).title.localeCompare(noteById(b.noteId).title, 'de'));
   // Bei „Zeitraum“ alle Notizen anbieten, der Start kann ja ein anderer Tag sein
   const quick = S.addEnd !== null ? S.notes : S.notes.filter(n => !list.some(e => e.noteId === n.id));
   el.innerHTML = `
     ${list.length ? `<ul class="dlist">${list.map(e => {
       const n = noteById(e.noteId);
-      return `<li class="drow ${statusClass(e)}" style="--c:${colorOf(n.color)}">
+      const t = timeOf(e), editing = S.editEntry === e.id;
+      return `<li class="drow ${statusClass(e)}${editing ? ' editing' : ''}" style="--c:${colorOf(n.color)}" data-row="${e.id}">
         ${checkBtn(e, `${esc(n.title)}: `)}
-        <span class="d-title"><i class="sw"></i><span class="d-name">${esc(n.title)}${isRange(e) ? `<small class="d-span">${fmtSpan(e)}, Tag ${dayDiff(ds, e.date) + 1} von ${spanDays(e)}${n.pause ? ' · Wiederholungen pausiert' : ''}</small>` : ''}${locLine(e.loc)}</span>${e.virtual ? `<span class="rep-ic" title="Wiederkehrend">${ICON_REPEAT}<span class="sr">wiederkehrend</span></span>` : ''}</span>
+        <button class="d-title" data-action="entry-edit" data-id="${e.id}" aria-expanded="${editing}" aria-label="${esc(n.title)}${t ? `, ${fmtTime(t)}` : ''} bearbeiten"><i class="sw"></i><span class="d-name">${t ? `<span class="d-time">${fmtTime(t)}</span>` : ''}${esc(n.title)}${isRange(e) ? `<small class="d-span">${fmtSpan(e)}, Tag ${dayDiff(ds, e.date) + 1} von ${spanDays(e)}${n.pause ? ' · Wiederholungen pausiert' : ''}</small>` : ''}${locLine(e.loc)}</span>${e.virtual ? `<span class="rep-ic" title="Wiederkehrend">${ICON_REPEAT}<span class="sr">wiederkehrend</span></span>` : ''}</button>
         <span class="tag">${statusLabel(e)}</span>
         ${e.virtual ? '' : locBtn(e, n.title)}
         <button class="icon-btn sm" data-action="delete-entry" data-id="${e.id}" aria-label="${e.virtual ? `${esc(n.title)}: diesen Termin überspringen` : isRange(e) ? `${esc(n.title)}: ganzen Zeitraum löschen` : `${esc(n.title)} von diesem Tag entfernen`}">${ICON.x}</button>
-      </li>`;
-    }).join('')}</ul>` : '<p class="empty">Für diesen Tag ist noch keine Notiz eingetragen.</p>'}
+      </li>${editing ? entryEditor(e, n) : ''}`;
+    }).join('')}</ul>` : '<p class="empty">Für diesen Tag ist noch kein Termin eingetragen.</p>'}
     <div class="add-box">
       ${S.addEnd !== null ? '' : `<div class="add-row">
         <span class="add-label">Eintragen als</span>
@@ -728,14 +814,160 @@ function renderDayTasks() {
         <label class="field"><span>Von</span><input type="date" id="add-start" value="${dayStart()}"></label>
         <label class="field"><span>Bis</span><input type="date" id="add-end" value="${S.addEnd}" min="${iso(addDays(parse(dayStart()), 1))}"></label>
       </div>
-      <p class="add-hint">${S.addEnd && S.addEnd < dayStart() ? 'Das Ende liegt vor dem Start.' : S.addEnd ? `${fmtSpan({ date: dayStart(), end: S.addEnd })}, ${dayDiff(S.addEnd, dayStart()) + 1} Tage. Tippe jetzt auf eine Notiz oder gib eine neue ein.` : 'Wähle zuerst das Ende, dann tippe auf eine Notiz.'}</p>` : ''}
+      <p class="add-hint">${S.addEnd && S.addEnd < dayStart() ? 'Das Ende liegt vor dem Start.' : S.addEnd ? `${fmtSpan({ date: dayStart(), end: S.addEnd })}, ${dayDiff(S.addEnd, dayStart()) + 1} Tage. Tippe jetzt auf eine Notiz oder gib eine neue ein.` : 'Wähle zuerst das Ende, dann tippe auf eine Notiz.'}</p>` : `
+      <fieldset class="field add-time">
+        <legend>Uhrzeit (optional)</legend>
+        <div class="row times">
+          <label class="field"><span>Von</span><input type="time" id="add-from" value="${S.addTime?.from || ''}"></label>
+          <label class="field"><span>Bis</span><input type="time" id="add-to" value="${S.addTime?.to || ''}"></label>
+        </div>
+      </fieldset>`}
       ${quick.length ? `<div class="quick">${quick.map(n => `<button class="qchip" data-action="quick-add" data-id="${n.id}" style="--c:${colorOf(n.color)}">${ICON.plus}${esc(n.title)}</button>`).join('')}</div>` : ''}
       <form class="inline-new" data-submit="day-new-note" novalidate>
-        <label class="sr" for="day-new-title">Neue Notiz</label>
-        <input id="day-new-title" name="title" maxlength="60" autocomplete="off" placeholder="${S.notes.length ? 'Oder neue Notiz …' : 'z. B. Wäsche gemacht'}">
+        <label class="sr" for="day-new-title">Neuer Termin</label>
+        <input id="day-new-title" name="title" maxlength="60" autocomplete="off" placeholder="${S.notes.length ? 'Oder neuer Termin …' : 'z. B. Wäsche gemacht'}">
         <button class="btn primary">Eintragen</button>
       </form>
     </div>`;
+  renderDayPlan();
+}
+
+// Bearbeiten unter einem Termin: Uhrzeit ändern. Abhaken, Ort und Löschen stehen schon in der Zeile darüber.
+function entryEditor(e, n) {
+  if (isRange(e)) {
+    return `<li class="d-edit"><p class="help">Zeiträume über mehrere Tage haben keine Uhrzeit.</p>
+      <div class="d-edit-act"><button type="button" class="btn ghost sm" data-action="edit-range" data-id="${e.id}">Zeitraum ändern</button></div></li>`;
+  }
+  const t = timeOf(e);
+  return `<li class="d-edit"><form data-submit="entry-time" data-id="${e.id}" novalidate>
+    <div class="row times">
+      <label class="field"><span>Von</span><input type="time" name="from" value="${t?.from || ''}"></label>
+      <label class="field"><span>Bis (optional)</span><input type="time" name="to" value="${t?.to || ''}"></label>
+    </div>
+    ${e.virtual ? `<p class="help">Die Uhrzeit gilt für alle Termine von „${esc(n.title)}“, weil sie sich wiederholen.</p>` : ''}
+    <div class="d-edit-act">
+      ${t ? `<button type="button" class="btn ghost sm" data-action="entry-time-clear" data-id="${e.id}">Ohne Uhrzeit</button>` : ''}
+      <button class="btn primary sm">Uhrzeit speichern</button>
+    </div>
+  </form></li>`;
+}
+
+// Uhrzeit eines Termins speichern. Bei einem wiederkehrenden Termin an der Wiederholung, sonst am Eintrag.
+async function setEntryTime(id, time) {
+  if (id.startsWith('v|')) {
+    const [, noteId, date] = id.split('|');
+    const n = noteById(noteId), r = n && ruleFor(n, date);
+    if (!r) return;
+    for (const x of new Set([r, n.recur].filter(Boolean))) { if (time) x.time = time; else delete x.time; }
+    n.updatedAt = Date.now();
+    await DB.put('notes', n);
+  } else {
+    const e = S.entries.find(x => x.id === id);
+    if (!e) return;
+    if (time) e.time = time; else delete e.time;
+    e.timeAt = Date.now();
+    await DB.put('entries', e);
+  }
+  S.editEntry = null;
+  refreshAll();
+  toast(time ? `Uhrzeit gespeichert: ${fmtTime(time)}` : 'Termin ist jetzt ohne Uhrzeit');
+}
+
+// Uhrzeit aus dem Formular für neue Termine. false = ungültig (Hinweis gezeigt), null = ohne Uhrzeit
+function addTime() {
+  if (S.addEnd !== null) return null;
+  const from = $('#add-from')?.value || '', to = $('#add-to')?.value || '';
+  const err = timeError(from, to);
+  if (err) { toast(err); $(from ? '#add-to' : '#add-from')?.focus(); return false; }
+  return validTime({ from, to });
+}
+
+/* Tagesplan: Stunden von 0 bis 24 Uhr, Termine mit Uhrzeit als Blöcke. Ohne Ende gilt eine Stunde. */
+const HOUR_PX = 32;
+
+function renderDayPlan() {
+  const el = $('#day-plan');
+  if (!el) return;
+  const ds = S.selected;
+  const list = entriesForDay(ds);
+  const name = e => noteById(e.noteId).title;
+  const untimed = list.filter(e => !timeOf(e)).sort((a, b) => name(a).localeCompare(name(b), 'de'));
+  const timed = list.filter(e => timeOf(e)).map(e => {
+    const t = timeOf(e), a = minOf(t.from);
+    const b = t.to ? minOf(t.to) : Math.min(a + 60, 1440);
+    return { e, t, a, b, vb: Math.max(b, a + 38) };
+  }).sort((x, y) => x.a - y.a || y.b - x.b);
+  // Gleichzeitige Termine nebeneinander: Gruppen, die sich überschneiden, teilen sich die Breite
+  let group = [], cols = [], groupEnd = -1;
+  const close = () => { for (const it of group) it.n = cols.length; group = []; cols = []; groupEnd = -1; };
+  for (const it of timed) {
+    if (it.a >= groupEnd) close();
+    let c = cols.findIndex(end => end <= it.a);
+    if (c < 0) { c = cols.length; cols.push(0); }
+    cols[c] = it.vb;
+    it.col = c;
+    group.push(it);
+    groupEnd = Math.max(groupEnd, it.vb);
+  }
+  close();
+  const now = new Date(), nowMin = now.getHours() * 60 + now.getMinutes();
+  keepPlanTop();
+  const pad = h => `${String(h).padStart(2, '0')}:00`;
+  const chip = e => `<button class="dp-chip ${statusClass(e)}" data-action="plan-open" data-id="${e.id}" style="--c:${colorOf(noteById(e.noteId).color)}"><i class="sw"></i>${esc(name(e))}${isRange(e) ? `<small>${fmtSpan(e)}</small>` : ''}</button>`;
+  el.innerHTML = `
+    <div class="dp-untimed">
+      <span class="dp-ul">Ohne Uhrzeit</span>
+      ${untimed.length ? `<div class="dp-chips">${untimed.map(e => `<span class="dp-item">${isRange(e) && !rangeOver(e) ? '' : checkBtn(e, `${esc(name(e))}: `)}${chip(e)}</span>`).join('')}</div>` : '<span class="dp-none">Keine</span>'}
+    </div>
+    <div class="dp-scroll" id="dp-scroll">
+      <div class="dp-grid" style="height:${24 * HOUR_PX}px">
+        ${Array.from({ length: 24 }, (_, h) => `<button class="dp-hour" data-action="plan-hour" data-h="${h}" style="top:${h * HOUR_PX}px;height:${HOUR_PX}px" aria-label="Neuer Termin um ${pad(h)} Uhr"><span>${pad(h)}</span></button>`).join('')}
+        ${ds === todayIso() ? `<div class="dp-now" style="top:${(nowMin / 60) * HOUR_PX}px" aria-hidden="true"></div>` : ''}
+        ${timed.map(it => {
+          const n = noteById(it.e.noteId);
+          const h = Math.max(((it.b - it.a) / 60) * HOUR_PX - 2, 20);
+          return `<button class="dp-ev ${statusClass(it.e)}${h < 30 ? ' short' : ''}" data-action="plan-open" data-id="${it.e.id}" style="--c:${colorOf(n.color)};top:${(it.a / 60) * HOUR_PX + 1}px;height:${h}px;left:calc(52px + (100% - 56px) * ${it.col} / ${it.n});width:calc((100% - 56px) / ${it.n} - 3px)" aria-label="${esc(n.title)}, ${fmtTime(it.t)}, ${statusLabel(it.e)}. Bearbeiten"><b>${esc(n.title)}</b><small>${fmtTime(it.t)}</small></button>`;
+        }).join('')}
+      </div>
+    </div>
+    <button class="btn soft sm dp-add" data-action="plan-add">${ICON.plus}Termin hinzufügen</button>`;
+  // Beim Öffnen zum ersten Termin bzw. 7 Uhr scrollen (heute: kurz vor jetzt), danach den Scrollstand behalten
+  const sc = $('#dp-scroll');
+  if (!sc?.clientHeight) return;
+  if (!S.planScrolled) {
+    const first = timed.length ? timed[0].a : ds === todayIso() ? Math.max(nowMin - 60, 0) : 7 * 60;
+    sc.scrollTop = Math.max(0, (first / 60) * HOUR_PX - 8);
+    S.planScrolled = true;
+  } else sc.scrollTop = S.planTop || 0;
+}
+
+// Scrollstand merken, solange der Tagesplan sichtbar ist (versteckt ist er immer 0)
+function keepPlanTop() {
+  const sc = $('#dp-scroll');
+  if (sc?.clientHeight) S.planTop = sc.scrollTop;
+}
+
+setInterval(() => { if (S.dayTab === 'plan' && !sheetLayer.hidden && S.selected === todayIso()) renderDayPlan(); }, 60000);
+
+function showDayTab() {
+  keepPlanTop();
+  for (const k of ['plan', 'tasks', 'diary']) {
+    const on = S.dayTab === k;
+    const b = $(`#tab-${k}`), p = $(`#pane-${k}`);
+    if (b) { b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1; }
+    if (p) p.hidden = !on;
+  }
+  if (S.dayTab === 'plan') renderDayPlan();
+}
+
+function openEntryEditor(id) {
+  S.dayTab = 'tasks';
+  S.editEntry = id;
+  renderDayTasks();
+  showDayTab();
+  const row = document.querySelector(`.drow[data-row="${CSS.escape(id)}"]`);
+  row?.scrollIntoView({ block: 'center', behavior: 'instant' });
+  (row?.nextElementSibling?.querySelector('input[name=from]') || row?.querySelector('.d-title'))?.focus({ preventScroll: true });
 }
 
 function renderMedia() {
@@ -993,7 +1225,7 @@ async function createNote(title, color, recur = null, pause = PAUSE_WORDS.test(t
   return n;
 }
 
-async function addEntry(noteId, date, status, end = null) {
+async function addEntry(noteId, date, status, end = null, time = null) {
   const span = { date, end };
   const clash = S.entries.find(e => e.noteId === noteId && e.date <= endOf(span) && endOf(e) >= date);
   if (clash) {
@@ -1005,6 +1237,7 @@ async function addEntry(noteId, date, status, end = null) {
   const e = { id: uid(), profileId: S.profile.id, noteId, date, status, createdAt: Date.now() };
   // Zeitraum: Status ergibt sich aus dem Datum (geplant, läuft, nach dem Ende erledigt)
   if (end && end > date) { e.end = end; e.status = 'planned'; }
+  else if (validTime(time)) { e.time = validTime(time); e.timeAt = Date.now(); }
   await DB.put('entries', e);
   S.entries.push(e);
   if (status === 'done' && !e.end) await offerResolvePlanned(e);
@@ -1076,7 +1309,7 @@ async function toggleEntry(id) {
 async function toggleEntryInner(id) {
   if (id.startsWith('v|')) {
     const [, noteId, date] = id.split('|');
-    await addEntry(noteId, date, 'done');
+    await addEntry(noteId, date, 'done', null, virtualFor(noteById(noteId), date)?.time);
     refreshAll();
     return;
   }
@@ -1101,10 +1334,12 @@ async function skipOccurrence(id) {
   if (!ok) return;
   const rule = ruleFor(n, date);
   rule.skips = [...(rule.skips || []), date];
+  n.updatedAt = Date.now();
   await DB.put('notes', n);
   refreshAll();
   toast(`Termin am ${fmtShort(date)} übersprungen`, async () => {
     rule.skips = rule.skips.filter(x => x !== date);
+    n.updatedAt = Date.now();
     await DB.put('notes', n);
     refreshAll();
   });
@@ -1209,7 +1444,11 @@ function recurFields(r) {
         <label class="field"><span>Ab</span><input type="date" name="rstart" value="${start}"></label>
         <label class="field"><span>Bis (optional)</span><input type="date" name="runtil" value="${r?.until || ''}"></label>
       </div>
-      <p class="help r-more">Die Termine erscheinen im Kalender als geplant. Dort hakst du sie ab oder überspringst einzelne.</p>
+      <div class="row r-more times">
+        <label class="field"><span>Uhrzeit von (optional)</span><input type="time" name="rfrom" value="${r?.time?.from || ''}"></label>
+        <label class="field"><span>Bis (optional)</span><input type="time" name="rto" value="${r?.time?.to || ''}"></label>
+      </div>
+      <p class="help r-more">Die Termine erscheinen im Kalender als geplant. Dort hakst du sie ab oder überspringst einzelne. Die Uhrzeit gilt für alle Termine.</p>
     </fieldset>`;
 }
 
@@ -1224,7 +1463,15 @@ function readRecur(fd) {
   const start = fd.get('rstart') || todayIso();
   let days = fd.getAll('rday').map(Number);
   if (freq === 'weekly' && !days.length) days = [wdIdx(parse(start))];
-  return { freq, interval: Number(fd.get('interval')) || 1, days, start, anchor: start, until: fd.get('runtil') || null, skips: [] };
+  const time = validTime({ from: fd.get('rfrom'), to: fd.get('rto') });
+  return { freq, interval: Number(fd.get('interval')) || 1, days, start, anchor: start, until: fd.get('runtil') || null, skips: [], ...(time ? { time } : {}) };
+}
+
+// Prüft eine Uhrzeit aus zwei Feldern. Leer ist erlaubt (ohne Uhrzeit).
+function timeError(from, to) {
+  if (to && !from) return 'Gib zuerst an, ab wann der Termin ist.';
+  if (from && to && to <= from) return 'Das Ende liegt vor dem Beginn. Termine über Mitternacht gehen nicht.';
+  return '';
 }
 
 function recurError(fd) {
@@ -1233,7 +1480,7 @@ function recurError(fd) {
   if (freq === 'weekly' && !fd.getAll('rday').length) return 'Wähle mindestens einen Wochentag.';
   const st = fd.get('rstart'), un = fd.get('runtil');
   if (un && st && un < st) return 'Das Enddatum liegt vor dem Startdatum.';
-  return '';
+  return timeError(fd.get('rfrom'), fd.get('rto'));
 }
 
 const recurKey = r => r && JSON.stringify([r.freq, r.interval, r.freq === 'weekly' ? [...r.days].sort() : [], r.anchor || r.start, r.until || null]);
@@ -1296,7 +1543,11 @@ async function editNoteDialog(id) {
     if (r && old && r.start < today) r.start = today;
     if (r && old) r.skips = (old.skips || []).filter(d => d >= r.start);
     n.recur = r;
+  } else if (r && fmtTime(r.time) !== fmtTime(n.recur.time)) {
+    // Nur die Uhrzeit ist anders: gilt für alle Termine dieser Wiederholung
+    if (r.time) n.recur.time = r.time; else delete n.recur.time;
   }
+  n.updatedAt = Date.now();
   await DB.put('notes', n);
   S.notes.sort((a, b) => a.title.localeCompare(b.title, 'de'));
   renderView();
@@ -1631,6 +1882,7 @@ function validRecur(r) {
     days: Array.isArray(r.days) ? r.days.map(Number).filter(d => d >= 0 && d <= 6) : [],
     start: r.start, anchor: isDate(r.anchor) ? r.anchor : r.start, until: isDate(r.until) ? r.until : null,
     skips: Array.isArray(r.skips) ? r.skips.filter(isDate) : [],
+    ...(validTime(r.time) ? { time: validTime(r.time) } : {}),
   };
 }
 
@@ -1649,7 +1901,7 @@ async function importBackup(file) {
   const noteMap = new Map();
   const notes = data.notes.map(n => { const id = uid(); noteMap.set(n.id, id); return { id, profileId: p.id, title: String(n.title || 'Ohne Namen').slice(0, 60), color: COLORS.some(c => c[0] === n.color) ? n.color : nextColor(), recur: validRecur(n.recur), recurPast: (Array.isArray(n.recurPast) ? n.recurPast.map(validRecur).filter(Boolean) : []), ...(n.pause === true ? { pause: true } : {}), createdAt: n.createdAt || Date.now() }; });
   const isDate = s => /^\d{4}-\d{2}-\d{2}$/.test(s);
-  const entries = data.entries.filter(e => noteMap.has(e.noteId) && isDate(e.date)).map(e => ({ id: uid(), profileId: p.id, noteId: noteMap.get(e.noteId), date: e.date, ...(isDate(e.end) && e.end > e.date ? { end: e.end } : {}), ...(validLoc(e.loc) ? { loc: validLoc(e.loc) } : {}), status: e.status === 'planned' ? 'planned' : 'done', createdAt: e.createdAt || Date.now() }));
+  const entries = data.entries.filter(e => noteMap.has(e.noteId) && isDate(e.date)).map(e => ({ id: uid(), profileId: p.id, noteId: noteMap.get(e.noteId), date: e.date, ...(isDate(e.end) && e.end > e.date ? { end: e.end } : {}), ...(validLoc(e.loc) ? { loc: validLoc(e.loc) } : {}), ...(!(isDate(e.end) && e.end > e.date) && validTime(e.time) ? { time: validTime(e.time), timeAt: e.timeAt || Date.now() } : {}), status: e.status === 'planned' ? 'planned' : 'done', createdAt: e.createdAt || Date.now() }));
   const diary = (data.diary || []).filter(d => isDate(d.date)).map(d => ({ id: `${p.id}|${d.date}`, profileId: p.id, date: d.date, text: String(d.text || ''), ...(validLoc(d.loc) ? { loc: validLoc(d.loc) } : {}), mediaCount: 0, updatedAt: d.updatedAt || Date.now() }));
   const diaryMap = new Map(diary.map(d => [d.date, d]));
   const media = [];
@@ -2659,6 +2911,22 @@ const actions = {
   'cal-next': () => shiftCal(1),
   'cal-today': () => { S.cursor = new Date(); renderView(); },
   'open-day': el => openDay(el.dataset.date),
+  'cal-filter-open': () => { S.calFilterOpen = !S.calFilterOpen; renderView(); $(S.calFilterOpen ? '#cf-menu button' : '.cf-btn')?.focus(); },
+  'cal-filter-note': el => {
+    const f = calFilter();
+    if (f.has(el.dataset.id)) f.delete(el.dataset.id); else f.add(el.dataset.id);
+    saveCalFilter();
+    renderView();
+    $(`#cf-menu [data-id="${CSS.escape(el.dataset.id)}"]`)?.focus();
+  },
+  'cal-filter-all': el => {
+    calFilter().clear();
+    saveCalFilter();
+    const inMenu = !!el.closest('#cf-menu');
+    S.calFilterOpen = inMenu;
+    renderView();
+    (inMenu ? $('#cf-menu button') : $('.cf-btn'))?.focus();
+  },
   'edit-range': el => editRange(el.dataset.id),
   'goto-day': el => {
     // Nach dem Schließen des Tages zurück zum Reiter, aus dem man kam (Notizen oder Karte)
@@ -2672,6 +2940,12 @@ const actions = {
   'close-sheet': closeSheet,
   'close-modal': closeModal,
   'toggle-entry': async el => {
+    if (el.closest('#day-plan')) {
+      const n = el.closest('.dp-item')?.querySelector('.dp-chip')?.textContent;
+      await toggleEntry(el.dataset.id);
+      [...document.querySelectorAll('#day-plan .dp-item')].find(x => x.querySelector('.dp-chip')?.textContent === n)?.querySelector('.check')?.focus();
+      return;
+    }
     const head = el.closest('.note')?.querySelector('.note-head');
     const id = head?.dataset.id, top = head?.getBoundingClientRect().top;
     await toggleEntry(el.dataset.id);
@@ -2708,14 +2982,56 @@ const actions = {
     renderDayTasks();
     if (S.addEnd !== null) $('#add-end')?.focus();
   },
-  'quick-add': async el => {
+  'day-tab': el => {
+    S.dayTab = el.dataset.t;
+    showDayTab();
+    if (S.dayTab === 'diary') $('#diary-text')?.focus({ preventScroll: true });
+  },
+  'plan-open': el => openEntryEditor(el.dataset.id),
+  'plan-add': () => {
+    S.addEnd = null;
+    S.editEntry = null;
+    S.dayTab = 'tasks';
+    renderDayTasks();
+    showDayTab();
+    const f = $('#add-from');
+    f?.closest('.add-box')?.scrollIntoView({ block: 'start', behavior: 'instant' });
+    f?.focus({ preventScroll: true });
+  },
+  'plan-hour': el => {
+    const h = `${String(el.dataset.h).padStart(2, '0')}:00`;
+    S.addTime = { from: h, to: '' };
+    S.addEnd = null;
+    // Eine Stunde, die noch kommt, ist geplant; eine vergangene erledigt
+    const now = new Date();
+    S.addStatus = S.selected > todayIso() || (S.selected === todayIso() && Number(el.dataset.h) >= now.getHours()) ? 'planned' : 'done';
+    S.editEntry = null;
+    S.dayTab = 'tasks';
+    renderDayTasks();
+    showDayTab();
+    const f = $('#add-from');
+    f?.closest('.add-box')?.scrollIntoView({ block: 'start', behavior: 'instant' });
+    f?.focus({ preventScroll: true });
+  },
+  'entry-edit': el => {
+    S.editEntry = S.editEntry === el.dataset.id ? null : el.dataset.id;
+    renderDayTasks();
+    if (S.editEntry) document.querySelector(`.drow[data-row="${CSS.escape(S.editEntry)}"]`)?.nextElementSibling?.querySelector('input')?.focus();
+    else document.querySelector(`.drow[data-row="${CSS.escape(el.dataset.id)}"] .d-title`)?.focus();
+  },
+  'entry-time-clear': el => setEntryTime(el.dataset.id, null),
+  'quick-add': el => onceAdding(async () => {
     const end = dayEnd();
     if (end === false) return;
-    const e = await addEntry(el.dataset.id, end ? dayStart() : S.selected, S.addStatus, end);
+    const time = addTime();
+    if (time === false) return;
+    const e = await addEntry(el.dataset.id, end ? dayStart() : S.selected, S.addStatus, end, time);
     if (e?.end) { S.addEnd = null; S.addStart = null; }
+    if (e && !e.end) S.addTime = null;
+    if (e && !e.end) toast(`„${noteById(e.noteId).title}“ eingetragen${timeOf(e) ? `, ${fmtTime(timeOf(e))}` : ''}`);
     if (e?.end) toast(`„${noteById(e.noteId).title}“ eingetragen: ${fmtSpan(e)}`);
     if (e) refreshAll();
-  },
+  }),
   'add-photo': () => $('#photo-input').click(),
   'view-photo': el => viewPhoto(el.dataset.id),
   'delete-media': el => deleteMedia(el.dataset.id),
@@ -2735,13 +3051,31 @@ const actions = {
 };
 
 document.addEventListener('click', e => {
+  if (S.calFilterOpen && !e.target.closest('.cf-wrap')) {
+    S.calFilterOpen = false;
+    if (S.view === 'calendar') { renderView(); e.preventDefault(); return; }
+  }
   const el = e.target.closest('[data-action]');
   if (!el || el.disabled) return;
   const fn = actions[el.dataset.action];
   if (fn) { e.preventDefault(); fn(el, e); }
 });
 
+// Schnelles Doppeltippen trägt nicht doppelt ein
+async function onceAdding(fn) {
+  if (S.adding) return;
+  S.adding = true;
+  try { await fn(); } finally { S.adding = false; }
+}
+
 const submits = {
+  'entry-time': form => {
+    const fd = new FormData(form);
+    const from = fd.get('from') || '', to = fd.get('to') || '';
+    const err = timeError(from, to);
+    if (err) { toast(err); form.querySelector(from ? '[name=to]' : '[name=from]')?.focus(); return; }
+    setEntryTime(form.dataset.id, validTime({ from, to }));
+  },
   'add-date': async form => {
     const fd = new FormData(form);
     const sp = readSpan(fd);
@@ -2749,18 +3083,21 @@ const submits = {
     const e = await addEntry(form.dataset.id, sp.date, fd.get('status'), sp.end);
     if (e) { renderView(); toast(`${fmtSpan(e)} eingetragen`); }
   },
-  'day-new-note': async form => {
+  'day-new-note': form => onceAdding(async () => {
     const title = new FormData(form).get('title').trim();
     if (!title) { toast('Gib einen Namen für die neue Notiz ein, zum Beispiel „Wäsche gemacht“.'); $('#day-new-title')?.focus(); return; }
     const end = dayEnd();
     if (end === false) return;
+    const time = addTime();
+    if (time === false) return;
     let n = S.notes.find(x => x.title.toLowerCase() === title.toLowerCase());
     if (!n) n = await createNote(title);
-    const e = await addEntry(n.id, end ? dayStart() : S.selected, S.addStatus, end);
+    const e = await addEntry(n.id, end ? dayStart() : S.selected, S.addStatus, end, time);
     if (e?.end) { S.addEnd = null; S.addStart = null; }
+    if (e && !e.end) S.addTime = null;
     if (e) { refreshAll(); toast(`„${n.title}“ eingetragen und unter Notizen angelegt`); }
     $('#day-new-title')?.focus();
-  },
+  }),
 };
 
 document.addEventListener('submit', e => {
@@ -2768,6 +3105,30 @@ document.addEventListener('submit', e => {
   if (!form) return;
   e.preventDefault();
   submits[form.dataset.submit]?.(form);
+});
+
+document.addEventListener('change', e => {
+  const t = e.target;
+  if (t.type !== 'time') return;
+  const from = t.id === 'add-from' || t.name === 'from';
+  const box = t.closest('form, .add-time');
+  const to = box?.querySelector(t.id === 'add-from' ? '#add-to' : '[name=to]');
+  // Beim Verschieben von „Von“ bleibt die Dauer gleich
+  const prev = t.dataset.prev ?? t.defaultValue;
+  if (from && to?.value && TIME_RE.test(prev) && TIME_RE.test(t.value) && to.value > prev) {
+    const end = minOf(t.value) + minOf(to.value) - minOf(prev);
+    if (end < 1440) to.value = `${String(Math.floor(end / 60)).padStart(2, '0')}:${String(end % 60).padStart(2, '0')}`;
+  }
+  t.dataset.prev = t.value;
+  if (t.id === 'add-from' || t.id === 'add-to') {
+    S.addTime = { from: $('#add-from')?.value || '', to: $('#add-to')?.value || '' };
+    // Was heute erst noch kommt, ist geplant
+    const now = new Date(), nowT = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    if (t.id === 'add-from' && S.selected === todayIso() && TIME_RE.test(t.value)) {
+      const st = t.value > nowT ? 'planned' : 'done';
+      if (st !== S.addStatus) { S.addStatus = st; renderDayTasks(); $('#add-from')?.focus(); }
+    }
+  }
 });
 
 // PIN-Felder: nur Ziffern
@@ -2812,8 +3173,28 @@ $('#photo-input').addEventListener('change', e => { handlePhotos([...e.target.fi
 $('#import-input').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) importBackup(f); });
 
 document.addEventListener('keydown', e => {
+  // Umschalter im Tag: Pfeiltasten wie bei Reitern üblich
+  const tab = e.target.closest?.('.day-tabs [role=tab]');
+  if (tab && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) {
+    const keys = ['plan', 'tasks', 'diary'];
+    const i = keys.indexOf(tab.dataset.t);
+    const j = e.key === 'Home' ? 0 : e.key === 'End' ? 2 : (i + (e.key === 'ArrowRight' ? 1 : 2)) % 3;
+    e.preventDefault();
+    S.dayTab = keys[j];
+    showDayTab();
+    $(`#tab-${keys[j]}`)?.focus();
+    return;
+  }
+  if (e.key === 'Escape' && e.target.closest?.('.d-edit') && S.editEntry) {
+    const id = S.editEntry;
+    S.editEntry = null;
+    renderDayTasks();
+    document.querySelector(`.drow[data-row="${CSS.escape(id)}"] .d-title`)?.focus();
+    return;
+  }
   if (e.key === 'Escape') {
-    if (!modalLayer.hidden) closeModal();
+    if (S.calFilterOpen && modalLayer.hidden && sheetLayer.hidden) { S.calFilterOpen = false; renderView(); $('.cf-btn')?.focus(); }
+    else if (!modalLayer.hidden) closeModal();
     else if (!sheetLayer.hidden) closeSheet();
     return;
   }
