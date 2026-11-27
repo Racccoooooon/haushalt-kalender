@@ -556,3 +556,57 @@ select:focus { outline: none; border-color: var(--accent); }
 .link-btn { display: block; margin: 14px auto 0; color: var(--accent); font-weight: 600; min-height: 44px; padding: 0 8px; }
 
 .m-form:has(.recur:not([data-freq=""])) .first-date { display: none; }
+
+/* ---------- Zeiträume ---------- */
+
+.day { --pad: 3px; }
+.chip.gap { visibility: hidden; }
+.chip.bar { border-radius: 0; margin-left: calc(-1 * var(--pad)); margin-right: calc(-1 * var(--pad) - 2px); padding-left: calc(5px + var(--pad)); position: relative; z-index: 1; }
+.chip.bar.s { border-top-left-radius: 5px; border-bottom-left-radius: 5px; margin-left: 0; padding-left: 5px; }
+.chip.bar.e { border-top-right-radius: 5px; border-bottom-right-radius: 5px; margin-right: 0; }
+.chip.bar.planned { box-shadow: none; border: 1.5px solid var(--c); border-inline-width: 0; background: color-mix(in srgb, var(--c) 14%, var(--surface)); }
+.chip.bar.planned.s { border-inline-start-width: 1.5px; }
+.chip.bar.planned.e { border-inline-end-width: 1.5px; }
+.chip.bar.lbl { z-index: 2; }
+.chip.bar.lbl .chip-t { flex-shrink: 0; max-width: calc(var(--n, 1) * 100% + (var(--n, 1) - 1) * 10px); overflow: hidden; }
+.chips.wide .chip.bar, .chip.bar.w { margin: 0; padding-left: 10px; border-radius: 8px; }
+.chips.wide .chip.bar.planned { border-inline-width: 1.5px; }
+.d-name { flex: 1; display: flex; flex-direction: column; min-width: 0; overflow-wrap: normal; }
+.d-span { display: block; font-size: 12.5px; font-weight: 500; color: var(--muted); margin-top: 1px; }
+.d-date .d-span { display: inline; margin-left: 8px; }
+.kind { margin-bottom: 10px; }
+.dates { display: flex; gap: 10px; flex-wrap: wrap; }
+.dates .field { flex: 1 1 140px; }
+.dates .r-end { display: none; }
+form:has(input[name=kind][value=range]:checked) .dates .r-end { display: flex; }
+.add-end { margin: 2px 0 12px; }
+.add-end input { width: 100%; }
+@media (min-width: 700px) { .day { --pad: 6px; } }
+form .k-range, form:has(input[name=kind][value=range]:checked) .k-day { display: none; }
+form:has(input[name=kind][value=range]:checked) .k-range { display: inline; }
+form:has(input[name=kind][value=range]:checked) .st-seg { display: none; }
+.check.locked { opacity: .55; cursor: default; }
+.legend .chip.lg-bar { margin: 0; padding: 0 8px; }
+.d-date[data-action=edit-range] { text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 4px; }
+/* Woche als 7 Spalten: Balken laufen über die Spalten hinweg */
+@media (min-width: 700px) {
+  .chips.wide .chip.bar { border-radius: 0; margin-left: -10px; margin-right: -11px; padding-left: 20px; }
+  .chips.wide .chip.bar.s { border-top-left-radius: 8px; border-bottom-left-radius: 8px; margin-left: 0; padding-left: 10px; }
+  .chips.wide .chip.bar.e { border-top-right-radius: 8px; border-bottom-right-radius: 8px; margin-right: 0; }
+  .chips.wide .chip.bar.planned { border-inline-width: 0; }
+  .chips.wide .chip.bar.planned.s { border-inline-start-width: 1.5px; }
+  .chips.wide .chip.bar.planned.e { border-inline-end-width: 1.5px; }
+}
+/* Woche: auf dem Handy volle Zeilen ohne Platzhalter, ab 700 px Spalten mit Spuren */
+.chips.wide .chip.bar .chip-t { flex-shrink: 1; max-width: none; }
+@media (max-width: 699px) { .chips.wide .chip.gap { display: none; } }
+@media (min-width: 700px) {
+  .chips.wide .chip.bar:not(.lbl) .chip-t { visibility: hidden; }
+  .chips.wide .chip.bar.lbl .chip-t { flex-shrink: 0; max-width: calc(var(--n, 1) * 100% + (var(--n, 1) - 1) * 21px); }
+}
+.add-hint { margin: -4px 0 12px; font-size: 13.5px; color: var(--muted); }
+/* Laufender Zeitraum: kräftiger gefüllt als ein geplanter */
+.chip.bar.planned.run { background: color-mix(in srgb, var(--c) 42%, var(--surface)); }
+.check-ph { width: 44px; flex: none; }
+.pause-row small { display: block; font-weight: 400; color: var(--muted); margin-top: 2px; }
+.m-form:has(.recur:not([data-freq=""])) .pause-row { display: none; }
