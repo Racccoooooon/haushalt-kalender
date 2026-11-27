@@ -1588,6 +1588,7 @@ async function exportBackup(media) {
   const data = {
     app: 'haushalt-kalender', version: 1, exportedAt: new Date().toISOString(),
     profile: { name: p.name, color: p.color },
+    ...(p.travel ? { travel: p.travel } : {}),
     notes: S.notes, entries: S.entries, diary: [...S.diary.values()],
     media: await Promise.all(media.map(async m => ({ ...m, blob: undefined, data: await blobToDataURL(m.blob) }))),
   };
@@ -1661,8 +1662,12 @@ async function importBackup(file) {
     diaryMap.get(m.date).mediaCount++;
   }
   const before = await DB.snapshotProfile(p.id);
+  const travelBefore = p.travel;
+  const travelIn = data.travel || data.profile?.travel;
   try {
     await DB.replaceProfileData(p.id, { notes, entries, diary, media });
+    // Eingetragene Länder werden zusammengeführt, nicht ersetzt: So geht keins verloren
+    if (travelIn) { p.travel = mergeTravel(p.travel, travelIn); await DB.put('profiles', p); }
   } catch (err) {
     toast(err?.name === 'QuotaExceededError'
       ? 'Wiederherstellen abgebrochen: Der Speicher reicht nicht. Deine bisherigen Daten sind unverändert.'
@@ -1673,6 +1678,16 @@ async function importBackup(file) {
   render();
   toast('Backup wiederhergestellt', async () => {
     await DB.replaceProfileData(p.id, before);
+    // Rückgängig als neue Änderung speichern, damit es auch auf dem anderen Gerät ankommt
+    if (travelIn) {
+      const now = Date.now(), t = mergeTravel(p.travel, null);
+      for (const m of ['c', 'k']) for (const iso of Object.keys(t[m])) {
+        const old = travelBefore?.[m]?.[iso];
+        if (!old || old.v !== t[m][iso].v || old.at !== t[m][iso].at) t[m][iso] = { v: !!old?.v, at: now };
+      }
+      p.travel = t;
+      await DB.put('profiles', p);
+    }
     await loadProfileData();
     render();
   });
@@ -1680,10 +1695,10 @@ async function importBackup(file) {
 
 /* ---------- Standorte ---------- */
 
-// Ein Standort: { name, lat, lon }. Hängt an einem Tagebuchtag (diary.loc) oder an einem Eintrag bzw. Zeitraum (entry.loc).
+// Ein Standort: { name, lat, lon, cc }. cc ist der Ländercode aus der Ortssuche (fehlt bei älteren Orten). Hängt an einem Tagebuchtag (diary.loc) oder an einem Eintrag bzw. Zeitraum (entry.loc).
 const GEO = 'https://nominatim.openstreetmap.org';
 const validLoc = l => (l && typeof l.name === 'string' && Number.isFinite(+l.lat) && Number.isFinite(+l.lon) && Math.abs(l.lat) <= 90 && Math.abs(l.lon) <= 180
-  ? { name: l.name.trim().slice(0, 120) || 'Standort', lat: Math.round(l.lat * 1e4) / 1e4, lon: Math.round(l.lon * 1e4) / 1e4 } : null);
+  ? { name: l.name.trim().slice(0, 120) || 'Standort', lat: Math.round(l.lat * 1e4) / 1e4, lon: Math.round(l.lon * 1e4) / 1e4, ...(/^[a-z]{2}$/.test(l.cc) ? { cc: l.cc } : {}) } : null);
 const gmapsUrl = l => `https://www.google.com/maps/search/?api=1&query=${l.lat.toFixed(6)},${l.lon.toFixed(6)}`;
 const locLine = l => (l ? `<small class="d-loc">${ICON.pin}<span>${esc(l.name)}</span></small>` : '');
 const locBtn = (e, title) => `<button class="icon-btn sm loc-btn ${e.loc ? 'on' : ''}" data-action="entry-loc" data-id="${e.id}" title="${e.loc ? `Ort: ${esc(e.loc.name)}` : 'Ort hinzufügen'}" aria-label="${esc(title)}: ${e.loc ? `Standort ${esc(e.loc.name)} ändern` : 'Standort hinzufügen'}">${ICON.pin}</button>`;
@@ -1761,7 +1776,7 @@ function pickLocation({ title, current }) {
         list.innerHTML = uniq.map((r, i) => `<li><button type="button" class="loc-hit" data-i="${i}"><b>${esc(geoName(r))}</b><small>${esc(r.display_name)}</small></button></li>`).join('');
         list.querySelectorAll('.loc-hit').forEach(b => b.addEventListener('click', () => {
           const r = uniq[+b.dataset.i];
-          done(validLoc({ name: geoName(r), lat: r.lat, lon: r.lon }));
+          done(validLoc({ name: geoName(r), lat: r.lat, lon: r.lon, cc: r.address?.country_code }));
         }));
       } catch (err) { fail(err); } finally { busy = false; }
     });
@@ -1773,10 +1788,10 @@ function pickLocation({ title, current }) {
       list.innerHTML = '<li class="loc-wait">Standort wird ermittelt …</li>';
       navigator.geolocation.getCurrentPosition(async pos => {
         const lat = Math.round(pos.coords.latitude * 1e4) / 1e4, lon = Math.round(pos.coords.longitude * 1e4) / 1e4;
-        let name = 'Mein Standort';
-        try { const r = await geoFetch(`/reverse?lat=${lat}&lon=${lon}&zoom=16`); if (r && !r.error) name = geoName(r); } catch { /* ohne Namen weiter */ }
+        let name = 'Mein Standort', cc;
+        try { const r = await geoFetch(`/reverse?lat=${lat}&lon=${lon}&zoom=16`); if (r && !r.error) { name = geoName(r); cc = r.address?.country_code; } } catch { /* ohne Namen weiter */ }
         busy = false;
-        if (modalLayer.contains(box)) done(validLoc({ name, lat, lon }));
+        if (modalLayer.contains(box)) done(validLoc({ name, lat, lon, cc }));
       }, err => {
         busy = false;
         list.innerHTML = '';
@@ -1912,23 +1927,28 @@ function mapPopup(g) {
 // Die Karte füllt den Platz bis zur Reiterleiste, auch wenn oben ein Hinweis steht
 function fitMapHeight() {
   const v = $('.view-map');
-  if (!v) return;
+  if (!v || v.classList.contains('travel')) return;
   const tb = $('.tabbar')?.getBoundingClientRect().height || 0;
   v.style.height = `${Math.max(320, Math.floor(innerHeight - (v.getBoundingClientRect().top + scrollY) - tb))}px`;
   MAP.map?.invalidateSize();
 }
 window.addEventListener('resize', fitMapHeight);
 
+const mapBar = f => `
+  <div class="map-bar">
+    <div class="seg sm" role="group" aria-label="Was die Karte zeigt">
+      ${[['all', 'Alle'], ['diary', 'Tagebuch'], ['notes', 'Notizen'], ['visited', 'Wo war ich']].map(([k, t]) => `<button data-action="map-filter" data-f="${k}" aria-pressed="${f === k}">${t}</button>`).join('')}
+    </div>
+    ${f === 'visited' ? '' : '<div class="map-legend" aria-hidden="true"><span><i class="mk-dot diary"></i>Tagebuch</span><span><i class="mk-dot note multi"></i>Notizen (in Notizfarbe)</span></div>'}
+  </div>`;
+
 async function renderMap(el, refit = false) {
   const f = S.mapFilter;
+  if (f === 'visited') { renderTravel(el); return; }
+  if (TRAVEL.map) { TRAVEL.map.remove(); TRAVEL.map = null; }
+  el.classList.remove('travel');
   if (!$('#map', el)) {
-    el.innerHTML = `
-      <div class="map-bar">
-        <div class="seg sm" role="group" aria-label="Was die Karte zeigt">
-          ${[['all', 'Alle'], ['diary', 'Tagebuch'], ['notes', 'Notizen']].map(([k, t]) => `<button data-action="map-filter" data-f="${k}" aria-pressed="${f === k}">${t}</button>`).join('')}
-        </div>
-        <div class="map-legend" aria-hidden="true"><span><i class="mk-dot diary"></i>Tagebuch</span><span><i class="mk-dot note multi"></i>Notizen (in Notizfarbe)</span></div>
-      </div>
+    el.innerHTML = `${mapBar(f)}
       <div class="map-box"><div id="map" class="map" role="region" aria-label="Karte mit deinen Standorten"></div><p class="map-note" id="map-note" hidden></p></div>`;
     refit = true;
     fitMapHeight();
@@ -1983,6 +2003,427 @@ async function renderMap(el, refit = false) {
     if (groups.length) MAP.map.fitBounds(L.latLngBounds(groups.map(g => [g.loc.lat, g.loc.lon])), { padding: [48, 48], maxZoom: 12 });
     else MAP.map.setView([30, 10], 2);
   }
+}
+
+/* ---------- Wo war ich ---------- */
+
+// 197 Länder (193 UN-Mitglieder, Vatikanstadt, Palästina, Kosovo, Taiwan) mit Hauptstadt und vereinfachten Grenzen aus Natural Earth (gemeinfrei).
+// Die Datei liegt in der App und wird erst beim ersten Öffnen geladen, die Karte braucht kein Internet.
+const TRAVEL = { map: null, layers: new Map(), q: '', letter: '', all: false };
+const CONTINENTS = ['Europa', 'Asien', 'Afrika', 'Nordamerika', 'Südamerika', 'Ozeanien'];
+const CAP_KM = 10;
+let WORLD = null;
+let worldReady = null;
+
+function loadWorld() {
+  if (WORLD) return Promise.resolve(WORLD);
+  worldReady ??= fetch('lib/world.json')
+    .then(r => { if (!r.ok) throw new Error('world'); return r.json(); })
+    .then(prepWorld)
+    .catch(err => { worldReady = null; throw err; });
+  return worldReady;
+}
+
+function prepWorld(d) {
+  // Punkte liegen als ganze Zahlen (Grad × p) hintereinander: Länge, Breite, Länge, Breite …
+  const P = d.p || 100;
+  const ring = flat => { const r = []; for (let i = 0; i < flat.length; i += 2) r.push([flat[i + 1] / P, flat[i] / P]); return r; };
+  const shape = g => g.map(poly => poly.map(ring));
+  const box = polys => {
+    const b = [90, 180, -90, -180];
+    for (const p of polys) for (const [y, x] of p[0]) { b[0] = Math.min(b[0], y); b[1] = Math.min(b[1], x); b[2] = Math.max(b[2], y); b[3] = Math.max(b[3], x); }
+    return b;
+  };
+  const countries = d.countries.map(c => {
+    const polys = shape(c.g);
+    return { iso: c.i, name: c.n, cont: c.k, cap: { name: c.c[0], lat: c.c[1], lon: c.c[2] }, label: c.l, small: !!c.s, polys, box: box(polys) };
+  }).sort((a, b) => a.name.localeCompare(b.name, 'de'));
+  const other = d.other.map(o => { const polys = shape(o.g); return { name: o.n, polys, box: box(polys) }; });
+  WORLD = { countries, byIso: new Map(countries.map(c => [c.iso, c])), other, terr: d.terr || {} };
+  return WORLD;
+}
+
+function inRing(r, y, x) {
+  let ins = false;
+  for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
+    const [yi, xi] = r[i], [yj, xj] = r[j];
+    if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) ins = !ins;
+  }
+  return ins;
+}
+const inPolys = (polys, y, x) => polys.some(p => inRing(p[0], y, x) && !p.slice(1).some(h => inRing(h, y, x)));
+const inBox = (b, y, x, m = 0) => y >= b[0] - m && y <= b[2] + m && x >= b[1] - m && x <= b[3] + m;
+
+function distKm(a, b) {
+  const R = 6371, rad = Math.PI / 180;
+  const dLat = (b.lat - a.lat) * rad, dLon = (b.lon - a.lon) * rad;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
+// Abstand eines Punkts zur nächsten Grenzlinie in km (flach gerechnet, reicht für wenige Kilometer)
+function edgeKm(polys, y, x) {
+  const kx = 111.32 * Math.cos((y * Math.PI) / 180), ky = 110.57;
+  let best = Infinity;
+  for (const p of polys) for (const r of p) for (let i = 1; i < r.length; i++) {
+    const ax = (r[i - 1][1] - x) * kx, ay = (r[i - 1][0] - y) * ky, bx = (r[i][1] - x) * kx, by = (r[i][0] - y) * ky;
+    const dx = bx - ax, dy = by - ay, L = dx * dx + dy * dy;
+    const t = L ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / L)) : 0;
+    best = Math.min(best, Math.hypot(ax + t * dx, ay + t * dy));
+  }
+  return best;
+}
+
+// Ländernamen, wie die Ortssuche sie liefert, wenn sie vom Namen in der Länderliste abweichen
+const COUNTRY_ALIAS = {
+  'vereinigte staaten von amerika': 'US', 'usa': 'US', 'volksrepublik china': 'CN', "côte d'ivoire": 'CI', 'côte d’ivoire': 'CI',
+  'tschechische republik': 'CZ', 'republik moldau': 'MD', 'moldau': 'MD', 'moldawien': 'MD', 'timor-leste': 'TL', 'cabo verde': 'CV',
+  'palästinensische autonomiegebiete': 'PS', 'staat palästina': 'PS', 'vatikan': 'VA', 'russische föderation': 'RU',
+  'großbritannien': 'GB', 'mikronesien': 'FM', 'brunei darussalam': 'BN', 'brunei': 'BN', 'swasiland': 'SZ', 'birma': 'MM',
+  'republik china': 'TW', 'republik kosovo': 'XK',
+  'kongo-brazzaville': 'CG', 'kongo-kinshasa': 'CD', 'demokratische republik kongo': 'CD', 'republik kongo': 'CG',
+};
+// Land eines Standorts, in dieser Reihenfolge: Ländercode aus der Ortssuche, Land am Ende des Ortsnamens
+// (z. B. „Marienplatz, München, Deutschland“), Grenzen. Orte an der Küste oder direkt an einer Grenze fallen durch die
+// vereinfachten Grenzen manchmal knapp heraus: bis 25 km zählt das nächste Land.
+const countryCache = new Map();
+function countryOf(l) {
+  const key = `${l.lat},${l.lon},${l.cc || ''},${l.name}`;
+  if (countryCache.has(key)) return countryCache.get(key);
+  if (!WORLD.byName) {
+    WORLD.byName = new Map(WORLD.countries.map(c => [c.name.toLocaleLowerCase('de'), c.iso]));
+    for (const [k, v] of Object.entries(COUNTRY_ALIAS)) WORLD.byName.set(k, v);
+  }
+  let iso = null;
+  const cc = l.cc?.toUpperCase();
+  const tail = String(l.name || '').split(',').pop().trim().toLocaleLowerCase('de');
+  const { lat: y, lon: x } = l;
+  if (cc && WORLD.byIso.has(cc)) iso = cc;
+  else if (cc && WORLD.terr[cc]) iso = WORLD.terr[cc];
+  else if (WORLD.byName.has(tail)) iso = WORLD.byName.get(tail);
+  else {
+    // Kleinstaaten ohne eigene Fläche in den Daten (Vatikanstadt): Umkreis um die Hauptstadt
+    iso = WORLD.countries.find(c => !c.polys.length && distKm(l, c.cap) <= 0.3)?.iso
+      || WORLD.countries.find(c => inBox(c.box, y, x) && inPolys(c.polys, y, x))?.iso || null;
+    if (!iso && !WORLD.other.some(o => inBox(o.box, y, x) && inPolys(o.polys, y, x))) {
+      let best = 25;
+      for (const c of WORLD.countries) {
+        if (!c.polys.length || !inBox(c.box, y, x, 0.3)) continue;
+        const d = edgeKm(c.polys, y, x);
+        if (d < best) { best = d; iso = c.iso; }
+      }
+    }
+  }
+  countryCache.set(key, iso);
+  return iso;
+}
+
+// Automatisch erkannt: Tagebuchtage mit Standort (bis heute) und erledigte Notiz-Einträge mit Standort.
+// Eine Hauptstadt zählt, wenn ein Ort im selben Land höchstens 10 km von ihr entfernt liegt.
+function travelAuto() {
+  const c = new Map(), k = new Map();
+  const add = (m, iso, src, date) => {
+    const v = m.get(iso) || { diary: 0, notes: 0, lastDiary: '', lastNotes: '' };
+    v[src]++;
+    const lk = src === 'diary' ? 'lastDiary' : 'lastNotes';
+    if (date > v[lk]) v[lk] = date;
+    m.set(iso, v);
+  };
+  const visit = (l, src, date) => {
+    const iso = countryOf(l);
+    if (!iso) return;
+    add(c, iso, src, date);
+    if (distKm(l, WORLD.byIso.get(iso).cap) <= CAP_KM) add(k, iso, src, date);
+  };
+  const today = todayIso();
+  for (const d of S.diary.values()) { const l = validLoc(d.loc); if (l && d.date <= today) visit(l, 'diary', d.date); }
+  for (const e of S.entries) { const l = validLoc(e.loc); if (l && noteById(e.noteId) && eStatus(e) === 'done') visit(l, 'notes', endOf(e)); }
+  return { c, k };
+}
+
+// Von Hand eingetragen, pro Profil: { c: { DE: { v: true, at } }, k: { … } }. at entscheidet beim Zusammenführen zweier Geräte.
+const travelMan = () => S.profile?.travel || { c: {}, k: {} };
+
+function travelState() {
+  const auto = travelAuto(), man = travelMan();
+  const list = WORLD.countries.map(co => {
+    const capAuto = auto.k.get(co.iso) || null;
+    const cAuto = auto.c.get(co.iso) || null;
+    const cap = !!capAuto || !!man.k?.[co.iso]?.v;
+    // Wer in der Hauptstadt war, war auch im Land
+    const been = !!cAuto || !!man.c?.[co.iso]?.v || cap;
+    return { co, been, cap, cAuto, capAuto };
+  });
+  return { list, byIso: new Map(list.map(r => [r.co.iso, r])) };
+}
+
+async function setTravel(changes) {
+  // Frisch gelesen und zusammengeführt: Was gerade vom anderen Gerät kam, bleibt erhalten
+  const t = mergeTravel((await DB.get('profiles', S.profile.id))?.travel, travelMan());
+  const now = Date.now();
+  for (const [m, iso, v] of changes) t[m][iso] = { v: !!v, at: now };
+  S.profile.travel = t;
+  await DB.put('profiles', S.profile);
+}
+
+const autoNote = a => (a.diary ? `aus deinem Tagebuch, zuletzt ${fmtShort(a.lastDiary)}` : `aus deinen Notizen, zuletzt ${fmtShort(a.lastNotes)}`);
+const pct = (n, of) => Math.round((n / of) * 100);
+
+function travelDash(st) {
+  const total = WORLD.countries.length;
+  const been = st.list.filter(r => r.been).length, caps = st.list.filter(r => r.cap).length;
+  const bar = (n, label) => `<div class="t-bar" role="progressbar" aria-label="${label}" aria-valuemin="0" aria-valuemax="${total}" aria-valuenow="${n}" aria-valuetext="${pct(n, total)} Prozent"><i style="width:${n ? Math.max(2, (n / total) * 100) : 0}%"></i></div>`;
+  const rows = CONTINENTS.map(k => {
+    const all = st.list.filter(r => r.co.cont === k);
+    const b = all.filter(r => r.been).length, c = all.filter(r => r.cap).length;
+    return `<li><span class="t-k">${k}</span><span class="t-n"><b>${b}</b> von ${all.length}</span><span class="t-c">${c === 1 ? '1 Hauptstadt' : `${c} Hauptstädte`}</span></li>`;
+  }).join('');
+  return `
+    <div class="t-stats">
+      <div class="t-stat">
+        <p class="t-big"><b>${been}</b><span>von ${total} Ländern</span><em>${pct(been, total)} %</em></p>
+        ${bar(been, 'Länder')}
+        <p class="t-sub">${total - been === 0 ? 'Alle Länder besucht' : `${total - been} fehlen noch`}</p>
+      </div>
+      <div class="t-stat">
+        <p class="t-big"><b>${caps}</b><span>von ${total} Hauptstädten</span><em>${pct(caps, total)} %</em></p>
+        ${bar(caps, 'Hauptstädte')}
+        <p class="t-sub">${total - caps === 0 ? 'Alle Hauptstädte besucht' : `${total - caps} fehlen noch`}</p>
+      </div>
+    </div>
+    <ul class="t-cont" aria-label="Nach Kontinent">${rows}</ul>`;
+}
+
+const fold = s => s.toLocaleLowerCase('de').normalize('NFD').replace(/[̀-ͯ]/g, '');
+
+// Namen, unter denen man ein Land auch sucht
+const SEARCH_ALIAS = {
+  GB: 'england schottland wales nordirland großbritannien grossbritannien uk', NL: 'holland', US: 'usa amerika vereinigte staaten',
+  CZ: 'tschechei', CN: 'volksrepublik', TW: 'republik china', CI: 'elfenbeinkuste ivory coast', MM: 'birma burma',
+  SZ: 'swasiland', MK: 'mazedonien', TL: 'osttimor', CV: 'kap verde', VA: 'vatikan', KR: 'korea', KP: 'korea',
+  AE: 'emirate dubai', CD: 'kongo', CG: 'kongo', RU: 'russland',
+};
+const firstLetter = co => fold(co.name)[0].toUpperCase();
+
+// Buchstaben, mit denen mindestens ein Land beginnt (Ä, Ö zählen zu A, O)
+function travelLetters() {
+  const have = new Set(WORLD.countries.map(firstLetter));
+  return [...have].sort().map(l => `<button type="button" data-action="travel-letter" data-l="${l}" aria-pressed="${TRAVEL.letter === l}">${l}</button>`).join('');
+}
+
+// Die Liste zeigt erst etwas, wenn man sucht, einen Buchstaben wählt oder alle Länder aufklappt
+function travelRows(st) {
+  const q = fold(TRAVEL.q.trim());
+  const row = r => {
+    const auto = r.cAuto || r.capAuto;
+    return `<li><button class="t-row" data-action="travel-country" data-iso="${r.co.iso}">
+      <i class="t-sw${r.been ? ' on' : ''}" aria-hidden="true"></i>
+      <span class="t-rn"><b>${esc(r.co.name)}</b><small>${esc(r.co.cap.name)}${r.cap ? ', Hauptstadt besucht' : ''}</small></span>
+      ${auto ? `<span class="t-auto">${auto.diary ? 'aus deinem Tagebuch' : 'aus deinen Notizen'}</span>` : ''}
+      <span class="sr">${r.been ? 'besucht' : 'noch nicht besucht'}</span>
+    </button></li>`;
+  };
+  if (q) {
+    const hits = st.list.filter(r => fold(r.co.name).includes(q) || fold(r.co.cap.name).includes(q) || SEARCH_ALIAS[r.co.iso]?.includes(q));
+    return hits.length ? hits.map(row).join('') : `<li class="t-none">Kein Land und keine Hauptstadt passt zu „${esc(TRAVEL.q.trim())}“.</li>`;
+  }
+  if (TRAVEL.all) {
+    return CONTINENTS.map(k => {
+      const all = st.list.filter(r => r.co.cont === k);
+      return `<li class="t-group"><h3>${k} <span>${all.filter(r => r.been).length} von ${all.length}</span></h3><ul>${all.map(row).join('')}</ul></li>`;
+    }).join('');
+  }
+  if (TRAVEL.letter) return st.list.filter(r => firstLetter(r.co) === TRAVEL.letter).map(row).join('');
+  return '<li class="t-none">Suche ein Land oder wähle oben einen Buchstaben.</li>';
+}
+
+// Liste und Bedienelemente auf den aktuellen Stand bringen
+function travelListUpdate() {
+  if (!WORLD || !$('#t-rows')) return;
+  $('#t-rows').innerHTML = travelRows(travelState());
+  document.querySelectorAll('[data-action=travel-letter]').forEach(b => b.setAttribute('aria-pressed', String(!TRAVEL.q.trim() && !TRAVEL.all && TRAVEL.letter === b.dataset.l)));
+  const all = $('#t-all');
+  if (all) { all.setAttribute('aria-expanded', String(TRAVEL.all)); all.textContent = TRAVEL.all ? 'Alle Länder ausblenden' : 'Alle Länder anzeigen'; }
+}
+
+const T_ON = '#F08A24';
+const T_OFF = '#6F757C';
+function travelStyle(r) {
+  return { fillColor: r.been ? T_ON : T_OFF, fillOpacity: 1, color: '#FFFFFF', weight: 0.6, opacity: 0.9 };
+}
+function capStyle(r) {
+  return r.cap
+    ? { radius: 3.5, fillColor: '#000000', fillOpacity: 1, color: '#000000', weight: 1 }
+    : { radius: 2.2, fillColor: '#FFFFFF', fillOpacity: 1, color: '#FFFFFF', weight: 0.5 };
+}
+
+async function renderTravel(el) {
+  if (MAP.map) { MAP.map.remove(); MAP.map = null; }
+  el.classList.add('travel');
+  el.style.height = '';
+  if (!$('#tmap', el)) {
+    el.innerHTML = `${mapBar('visited')}
+      <section class="t-dash" id="t-dash" aria-label="Übersicht"><p class="t-wait">Länder werden geladen …</p></section>
+      <div class="t-mapbox"><div id="tmap" class="tmap" role="region" aria-label="Weltkarte: besuchte Länder orange, die anderen grau, Hauptstädte als Punkte"></div></div>
+      <div class="t-legend" aria-hidden="true">
+        <p><span><i class="t-sw on"></i>Land besucht</span><span><i class="t-sw"></i>Land noch nicht</span></p>
+        <p><span><i class="t-dot on"></i>Hauptstadt besucht</span><span><i class="t-dot"></i>Hauptstadt noch nicht</span></p>
+      </div>
+      <section class="t-list" aria-labelledby="t-list-h">
+        <h2 id="t-list-h">Länder eintragen</h2>
+        <p class="help">Tippe ein Land an, um es einzutragen. Länder aus deinem Tagebuch und aus erledigten Notizen mit Standort zählen automatisch.</p>
+        <label class="sr" for="t-q">Land oder Hauptstadt suchen</label>
+        <input id="t-q" type="search" autocomplete="off" enterkeyhint="search" placeholder="Land oder Hauptstadt suchen" value="${esc(TRAVEL.q)}">
+        <div class="t-abc" id="t-abc" role="group" aria-label="Länder nach Anfangsbuchstabe"></div>
+        <button type="button" class="btn soft t-allbtn" id="t-all" data-action="travel-all" aria-expanded="false" aria-controls="t-rows">Alle Länder anzeigen</button>
+        <ul class="t-rows" id="t-rows" aria-live="polite"></ul>
+      </section>`;
+    $('#t-q', el).addEventListener('input', e => { TRAVEL.q = e.target.value; travelListUpdate(); });
+  } else {
+    el.querySelectorAll('[data-action=map-filter]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.f === 'visited')));
+  }
+  let ok = true;
+  try { await Promise.all([loadWorld(), loadLeaflet()]); } catch { ok = false; }
+  const dash = $('#t-dash', el);
+  if (!dash) return;
+  if (!ok) { dash.innerHTML = '<p class="t-wait">Die Länderkarte konnte nicht geladen werden. Öffne die App einmal mit Internet, danach geht sie auch offline.</p>'; return; }
+  refreshTravel();
+}
+
+// Zahlen, Liste und Kartenfarben neu, ohne die Seite neu aufzubauen: Karte und Scrollstand bleiben, wo sie sind
+function refreshTravel() {
+  const el = $('#view'), dash = $('#t-dash', el || document);
+  if (!WORLD || !dash || !el.classList.contains('travel')) return;
+  const st = travelState();
+  dash.innerHTML = travelDash(st);
+  const abc = $('#t-abc', el);
+  if (abc && !abc.firstChild) abc.innerHTML = travelLetters();
+  travelListUpdate();
+  paintTravelMap($('#tmap', el), st);
+}
+
+const WORLD_VIEW = [[-56, -168], [74, 178]];
+
+function paintTravelMap(box, st) {
+  if (TRAVEL.map && TRAVEL.map.getContainer() !== box) { TRAVEL.map.remove(); TRAVEL.map = null; }
+  if (!TRAVEL.map) {
+    // Eine Zeichenfläche für alles und etwas Spielraum beim Tippen, damit Flächen und kleine Punkte gut zu treffen sind.
+    // Das Mausrad zoomt erst nach einem Klick in die Karte, vorher scrollt es die Seite.
+    const m = L.map(box, {
+      renderer: L.canvas({ tolerance: 8 }), minZoom: 0.5, maxZoom: 7, zoomSnap: 0.5, worldCopyJump: false,
+      maxBounds: [[-62, -200], [86, 200]], maxBoundsViscosity: 0.8, scrollWheelZoom: false, zoomControl: false,
+    });
+    L.control.zoom({ zoomInTitle: 'Vergrößern', zoomOutTitle: 'Verkleinern' }).addTo(m);
+    const Home = L.Control.extend({
+      onAdd() {
+        const b = L.DomUtil.create('button', 't-home');
+        b.type = 'button';
+        b.textContent = 'Ganze Welt';
+        L.DomEvent.disableClickPropagation(b);
+        L.DomEvent.on(b, 'click', () => m.fitBounds(WORLD_VIEW));
+        return b;
+      },
+    });
+    new Home({ position: 'topright' }).addTo(m);
+    m.attributionControl.setPrefix(false).addAttribution('Grenzen: <a href="https://www.naturalearthdata.com" target="_blank" rel="noopener">Natural Earth</a>');
+    box.addEventListener('pointerdown', () => m.scrollWheelZoom.enable());
+    box.addEventListener('mouseleave', () => m.scrollWheelZoom.disable());
+    m.fitBounds(WORLD_VIEW);
+    TRAVEL.map = m;
+    TRAVEL.layers = new Map();
+    for (const o of WORLD.other) L.polygon(o.polys, { fillColor: '#A9AEB3', fillOpacity: 1, color: '#FFFFFF', weight: 0.4, opacity: 0.6, interactive: false }).addTo(m);
+    // Reihenfolge = Zeichenreihenfolge: erst Flächen, dann Punkte für kleine Staaten, oben die Hauptstädte
+    const entries = WORLD.countries.map(co => {
+      const r = st.byIso.get(co.iso);
+      const open = () => openTravelCountry(co.iso);
+      const poly = co.polys.length ? L.polygon(co.polys, travelStyle(r)).bindTooltip(co.name, { sticky: true, className: 't-tip' }).on('click', open).addTo(m) : null;
+      return { co, r, open, poly };
+    });
+    for (const e of entries) {
+      // Kleine Staaten bekommen zusätzlich einen Punkt, damit man sie überhaupt antippen kann
+      e.small = e.co.small ? L.circleMarker([e.co.label[0], e.co.label[1]], { ...travelStyle(e.r), radius: 4.5, weight: 1 }).bindTooltip(e.co.name, { className: 't-tip' }).on('click', e.open).addTo(m) : null;
+    }
+    for (const e of entries) {
+      e.cap = L.circleMarker([e.co.cap.lat, e.co.cap.lon], capStyle(e.r)).bindTooltip(`${e.co.cap.name} (${e.co.name})`, { className: 't-tip' }).on('click', e.open).addTo(m);
+      TRAVEL.layers.set(e.co.iso, { poly: e.poly, small: e.small, cap: e.cap });
+    }
+    TRAVEL.labels = L.layerGroup().addTo(m);
+    m.on('zoomend moveend', placeCapLabels);
+    placeCapLabels();
+    return;
+  }
+  for (const [iso, ly] of TRAVEL.layers) {
+    const r = st.byIso.get(iso);
+    ly.poly?.setStyle(travelStyle(r));
+    ly.small?.setStyle({ ...travelStyle(r), weight: 1 });
+    ly.cap.setStyle(capStyle(r));
+    ly.cap.setRadius(capStyle(r).radius);
+  }
+}
+
+// Hauptstadtnamen ab einer mittleren Zoomstufe, nur so viele, wie ohne Überlappen hinpassen.
+// Besuchte Hauptstädte und große Länder zuerst.
+function placeCapLabels() {
+  const m = TRAVEL.map;
+  if (!m || !TRAVEL.labels) return;
+  TRAVEL.labels.clearLayers();
+  if (m.getZoom() < 3) return;
+  const st = travelState(), size = m.getSize(), taken = [];
+  const order = WORLD.countries.slice().sort((a, b) => (st.byIso.get(b.iso).cap - st.byIso.get(a.iso).cap) || (a.small - b.small));
+  for (const co of order) {
+    const pt = m.latLngToContainerPoint([co.cap.lat, co.cap.lon]);
+    const w = co.cap.name.length * 6.4 + 6, h = 15;
+    const box = [pt.x + 5, pt.y - h / 2, pt.x + 5 + w, pt.y + h / 2];
+    if (box[2] < 0 || box[0] > size.x || box[3] < 0 || box[1] > size.y) continue;
+    if (taken.some(t => box[0] < t[2] + 3 && box[2] + 3 > t[0] && box[1] < t[3] && box[3] > t[1])) continue;
+    taken.push(box, [pt.x - 4, pt.y - 4, pt.x + 4, pt.y + 4]);
+    L.marker([co.cap.lat, co.cap.lon], {
+      interactive: false, keyboard: false,
+      icon: L.divIcon({ className: 't-cap', html: esc(co.cap.name), iconSize: null, iconAnchor: [-5, 8] }),
+    }).addTo(TRAVEL.labels);
+  }
+}
+
+function openTravelCountry(iso) {
+  const co = WORLD?.byIso.get(iso);
+  if (!co) return;
+  const body = () => {
+    const r = travelState().byIso.get(iso);
+    const cLock = r.cAuto || r.capAuto, kLock = r.capAuto;
+    const cNote = cLock ? `Automatisch ${autoNote(cLock)}` : r.cap ? 'Zählt, weil du in der Hauptstadt warst' : '';
+    const kNote = kLock ? `Automatisch ${autoNote(kLock)}` : `Zählt automatisch, sobald ein Standort höchstens ${CAP_KM} km von ${co.cap.name} entfernt liegt`;
+    return `
+      <div class="t-opts">
+        <label class="t-opt${cLock ? ' locked' : ''}">
+          <input type="checkbox" role="switch" data-k="c" aria-label="Hier war ich"${cNote ? ' aria-describedby="t-cn"' : ''} ${r.been ? 'checked' : ''} ${cLock ? 'disabled' : ''}>
+          <span><b>Hier war ich</b>${cNote ? `<small id="t-cn">${cLock ? '<i class="t-lock" aria-hidden="true"></i>' : ''}${esc(cNote)}</small>` : ''}</span>
+        </label>
+        <label class="t-opt${kLock ? ' locked' : ''}">
+          <input type="checkbox" role="switch" data-k="k" aria-label="In der Hauptstadt ${esc(co.cap.name)} war ich" aria-describedby="t-kn" ${r.cap ? 'checked' : ''} ${kLock ? 'disabled' : ''}>
+          <span><b>In der Hauptstadt war ich</b><small id="t-kn">${kLock ? '<i class="t-lock" aria-hidden="true"></i>' : ''}${esc(kNote)}</small></span>
+        </label>
+      </div>
+      ${cLock ? '<p class="help">Automatisch erkannte Länder kannst du hier nicht abwählen. Entferne dafür den Standort am Tagebuchtag oder am Eintrag.</p>' : ''}`;
+  };
+  const bind = () => modalLayer.querySelectorAll('[data-k]').forEach(inp => inp.addEventListener('change', async () => {
+    const on = inp.checked, k = inp.dataset.k;
+    // Land aus: auch die Hauptstadt aus. Hauptstadt an: das Land gleich mit eintragen.
+    const ch = k === 'c' ? (on ? [['c', iso, true]] : [['c', iso, false], ['k', iso, false]]) : (on ? [['k', iso, true], ['c', iso, true]] : [['k', iso, false]]);
+    await setTravel(ch);
+    refreshTravel();
+    // Nur den Inhalt austauschen, das Fenster bleibt offen und ruhig
+    const wrap = modalLayer.querySelector('.t-mbody');
+    if (!wrap) return;
+    wrap.innerHTML = body();
+    bind();
+    wrap.querySelector(`[data-k="${k}"]`)?.focus();
+  }));
+  openModal(`
+    <h2 class="m-title">${esc(co.name)}</h2>
+    <p class="t-msub">${esc(co.cont)}, Hauptstadt ${esc(co.cap.name)}</p>
+    <div class="t-mbody">${body()}</div>
+    <div class="m-actions"><button class="btn primary" data-action="close-modal">Fertig</button></div>`);
+  bind();
 }
 
 /* ---------- Modals & Toast ---------- */
@@ -2139,6 +2580,21 @@ const actions = {
   'entry-loc': el => entryLoc(el.dataset.id),
   'diary-loc': () => diaryLoc(),
   'diary-loc-remove': () => setDiaryLoc(S.selected, null),
+  'travel-country': el => openTravelCountry(el.dataset.iso),
+  'travel-letter': el => {
+    TRAVEL.letter = TRAVEL.letter === el.dataset.l && !TRAVEL.all && !TRAVEL.q.trim() ? '' : el.dataset.l;
+    TRAVEL.all = false;
+    TRAVEL.q = '';
+    $('#t-q').value = '';
+    travelListUpdate();
+  },
+  'travel-all': () => {
+    TRAVEL.all = !TRAVEL.all;
+    TRAVEL.q = '';
+    $('#t-q').value = '';
+    travelListUpdate();
+    if (!TRAVEL.all) $('#t-all').scrollIntoView({ block: 'nearest' });
+  },
   'map-filter': el => { S.mapFilter = el.dataset.f; store.set('hk.mapFilter', S.mapFilter); renderMap($('#view'), true); },
   'toggle-note': el => { S.openNote = S.openNote === el.dataset.id ? null : el.dataset.id; renderView(); },
   'new-note': newNoteDialog,

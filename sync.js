@@ -145,7 +145,7 @@ const mediaPath = (pid, m, encrypted) => `profiles/${pid}/media/${m.id}.${encryp
 function cloudDoc(profile, snap) {
   return {
     app: 'haushalt-kalender', version: 1, kind: 'online-backup',
-    profile: { id: profile.id, name: profile.name, color: profile.color, pin: profile.pin || null, createdAt: profile.createdAt },
+    profile: { id: profile.id, name: profile.name, color: profile.color, pin: profile.pin || null, createdAt: profile.createdAt, ...(profile.travel ? { travel: profile.travel } : {}) },
     notes: snap.notes, entries: snap.entries,
     diary: snap.diary.map(d => ({ ...d })),
     media: snap.media.map(m => ({ id: m.id, date: m.date, type: m.type, mime: m.mime, duration: m.duration || 0, createdAt: m.createdAt })),
@@ -185,12 +185,36 @@ function mergeFields(st, base, other) {
   }
   return out;
 }
+// „Wo war ich“: pro Land und Hauptstadt gewinnt die neuere Änderung, auch ein Abwählen
+function mergeTravel(a, b) {
+  const out = { c: {}, k: {} };
+  for (const m of ['c', 'k']) for (const src of [a?.[m], b?.[m]]) {
+    for (const [iso, v] of Object.entries(src && typeof src === 'object' ? src : {})) {
+      if (!/^[A-Z]{2}$/.test(iso) || !v || !Number.isFinite(v.at)) continue;
+      if (!out[m][iso] || v.at > out[m][iso].at) out[m][iso] = { v: !!v.v, at: v.at };
+    }
+  }
+  return out;
+}
+const sameTravel = (a, b) => ['c', 'k'].every(m => { const x = a?.[m] || {}, y = b?.[m] || {}; return Object.keys(x).length === Object.keys(y).length && Object.keys(x).every(k => y[k] && y[k].v === x[k].v && y[k].at === x[k].at); });
+
 const sameObj = (a, b) => JSON.stringify(Object.entries(a).sort()) === JSON.stringify(Object.entries(b).sort());
 
 // Führt die Online-Fassung eines anderen Geräts in die lokalen Daten ein. Neueres gewinnt, Gelöschtes bleibt gelöscht.
 async function mergeRemote(pid, remote, pc) {
   const deleted = { ...(remote.deleted || {}), ...tombs(pid) };
   store.set(tombKey(pid), deleted);
+  let travelChanged = false;
+  if (remote.profile?.travel) {
+    const prof = await DB.get('profiles', pid);
+    // Auch was gerade erst in dieser Sitzung eingetragen wurde, mit hineinnehmen
+    const t = prof && mergeTravel(mergeTravel(prof.travel, S.profile?.id === pid ? S.profile.travel : null), remote.profile.travel);
+    if (t && !sameTravel(t, prof.travel)) {
+      await rawPut('profiles', { ...prof, travel: t });
+      if (S.profile?.id === pid) S.profile.travel = t;
+      travelChanged = true;
+    }
+  }
   const snap = await DB.snapshotProfile(pid);
   const changes = {};
   for (const st of ['notes', 'entries', 'diary']) {
@@ -219,7 +243,10 @@ async function mergeRemote(pid, remote, pc) {
   }
   const mdel = snap.media.filter(m => deleted[m.id]).map(m => m.id);
   if (mput.length || mdel.length) changes.media = { put: mput, del: mdel };
-  if (!Object.keys(changes).length) return false;
+  if (!Object.keys(changes).length) {
+    if (travelChanged && S.profile?.id === pid && S.screen === 'app' && S.view === 'map') refreshTravel();
+    return travelChanged;
+  }
   for (const [st, c] of Object.entries(changes)) await rawBulk(st, c);
   // Medienanzahl je Tag neu zählen
   const media = await DB.byProfile('media', pid);
@@ -320,7 +347,7 @@ async function cloudSyncInner(pid, force, depth) {
       setPCloud(pid, { ...pCloud(pid), lastHash: hash, dataSha: res?.content?.sha || null });
     }
     setPCloud(pid, { ...pCloud(pid), lastSyncAt: Date.now(), lastError: null });
-    if (S.profile?.id === pid) { S.profile.lastBackupAt = Date.now(); await rawPut('profiles', { ...profile, lastBackupAt: Date.now() }); }
+    if (S.profile?.id === pid) { S.profile.lastBackupAt = Date.now(); await rawPut('profiles', { ...((await DB.get('profiles', pid)) || profile), lastBackupAt: Date.now() }); }
     updateCloudStatus();
     return true;
   } catch (err) {
@@ -599,6 +626,7 @@ async function cloudRestore() {
   const diary = (doc.diary || []).map(d => ({ ...d, profileId: pid, id: `${pid}|${d.date}`, mediaCount: counts.get(d.date) || 0 }));
   for (const [date, n] of counts) if (!diary.some(d => d.date === date)) diary.push({ id: `${pid}|${date}`, profileId: pid, date, text: '', mediaCount: n, updatedAt: Date.now() });
   const profile = { ...(exists || {}), id: pid, name: prof.name, color: prof.color, pin: prof.pin || null, createdAt: prof.createdAt || Date.now(), lastBackupAt: Date.now() };
+  if (prof.travel) profile.travel = mergeTravel(exists?.travel, prof.travel);
   try {
     await rawPut('profiles', profile);
     await DB.replaceProfileData(pid, {
