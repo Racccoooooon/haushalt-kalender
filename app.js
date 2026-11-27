@@ -182,6 +182,8 @@ const ICON = {
   lock: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/></svg>',
   plus: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
   back: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H5m6-6.5L4.5 12l6.5 6.5"/></svg>',
+  map: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4.5 3.5 6.5v13L9 17.5l6 2 5.5-2v-13L15 6.5z"/><path d="M9 4.5v13M15 6.5v13"/></svg>',
+  pin: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-6.5-6-6.5-11a6.5 6.5 0 0 1 13 0c0 5-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.3"/></svg>',
 };
 
 /* ---------- Zustand ---------- */
@@ -207,6 +209,7 @@ const S = {
   urls: [],
   hiddenAt: 0,
   pinInput: '',
+  mapFilter: store.get('hk.mapFilter', 'all'),
 };
 
 const appEl = $('#app');
@@ -257,7 +260,7 @@ async function loadProfileData() {
 }
 
 const noteById = id => S.notes.find(n => n.id === id);
-const hasDiary = ds => { const d = S.diary.get(ds); return !!d && (!!(d.text || '').trim() || d.mediaCount > 0); };
+const hasDiary = ds => { const d = S.diary.get(ds); return !!d && (!!(d.text || '').trim() || d.mediaCount > 0 || !!d.loc); };
 
 function entriesByDate(days) {
   const map = new Map();
@@ -340,7 +343,7 @@ function renderApp() {
   const p = S.profile;
   appEl.innerHTML = `
     <header class="topbar">
-      <span class="topbar-title">${S.view === 'calendar' ? 'Kalender' : 'Notizen'}</span>
+      <span class="topbar-title">${{ calendar: 'Kalender', notes: 'Notizen', map: 'Karte' }[S.view]}</span>
       <button class="avatar-btn" data-action="profile-menu" aria-label="Profil ${esc(p.name)}: Einstellungen und Backup${backupDue() ? ', Backup empfohlen' : ''}">${avatar(p)}${backupDue() ? '<i class="due-dot" aria-hidden="true"></i>' : ''}</button>
     </header>
     ${installHintHTML()}
@@ -348,6 +351,7 @@ function renderApp() {
     <nav class="tabbar" aria-label="Bereiche">
       <button class="tab" data-action="tab" data-tab="calendar" aria-current="${S.view === 'calendar' ? 'page' : 'false'}">${ICON.cal}<span>Kalender</span></button>
       <button class="tab" data-action="tab" data-tab="notes" aria-current="${S.view === 'notes' ? 'page' : 'false'}">${ICON.list}<span>Notizen</span></button>
+      <button class="tab" data-action="tab" data-tab="map" aria-current="${S.view === 'map' ? 'page' : 'false'}">${ICON.map}<span>Karte</span></button>
     </nav>`;
   renderView();
 }
@@ -367,6 +371,7 @@ function installHintHTML() {
 function renderView() {
   const el = $('#view');
   if (!el) return;
+  if (S.view === 'map') { renderMap(el); return; }
   const y = window.scrollY;
   el.innerHTML = S.view === 'calendar' ? calendarHTML() : notesHTML();
   window.scrollTo(0, y);
@@ -498,7 +503,7 @@ function calendarHTML() {
         <span class="wdate"><span class="wd">${d.toLocaleDateString('de-DE', { weekday: 'short' }).replace('.', '')}</span><span class="wn">${d.getDate()}</span></span>
         <span class="wcontent">
           ${list.length ? `<span class="chips wide">${bars}${list.filter(e => !isRange(e)).map(chip).join('')}</span>` : '<span class="wempty">Nichts eingetragen</span>'}
-          ${hasDiary(ds) ? `<span class="wdiary"><i class="dot"></i>${text ? esc(text.slice(0, 90)) + (text.length > 90 ? '…' : '') : 'Tagebuch mit Medien'}</span>` : ''}
+          ${hasDiary(ds) ? `<span class="wdiary"><i class="dot"></i>${text ? esc(text.slice(0, 90)) + (text.length > 90 ? '…' : '') : di.loc && !di.mediaCount ? `Tagebuch: ${esc(di.loc.name)}` : 'Tagebuch mit Medien'}</span>` : ''}
         </span>
       </button>`;
     }).join('')}</div>`;
@@ -616,8 +621,9 @@ function noteCard(n) {
         <ul class="dlist">${es.length ? es.map(e => `
           <li class="drow ${statusClass(e)}">
             ${checkBtn(e, '')}
-            <button class="d-date" data-action="${isRange(e) ? 'edit-range' : 'goto-day'}" data-${isRange(e) ? `id="${e.id}"` : `date="${e.date}"`}${isRange(e) ? ` aria-label="Zeitraum ${sayRange(e)} bearbeiten"` : ''}>${isRange(e) ? `${fmtSpan(e)}<small class="d-span">${spanDays(e)} Tage</small>` : `${fmt(e.date, { weekday: 'short' })} ${fmtShort(e.date)}`}</button>
+            <button class="d-date" data-action="${isRange(e) ? 'edit-range' : 'goto-day'}" data-${isRange(e) ? `id="${e.id}"` : `date="${e.date}"`}${isRange(e) ? ` aria-label="Zeitraum ${sayRange(e)} bearbeiten"` : ''}>${isRange(e) ? `<span class="nw">${fmtSpan(e)}</span><small class="d-span">${spanDays(e)} Tage</small>` : `<span class="nw">${fmt(e.date, { weekday: 'short' })} ${fmtShort(e.date)}</span>`}${locLine(e.loc)}</button>
             <span class="tag">${statusLabel(e)}</span>
+            ${locBtn(e, n.title)}
             <button class="icon-btn sm" data-action="delete-entry" data-id="${e.id}" aria-label="${isRange(e) ? `Zeitraum ${sayRange(e)}` : `Datum ${fmtShort(e.date)}`} löschen">${ICON.x}</button>
           </li>`).join('') : `<li class="empty">${n.recur ? 'Noch nichts abgehakt. Die wiederkehrenden Termine stehen im Kalender, dort hakst du sie ab.' : 'Noch keine Daten. Trag oben ein, wann du das gemacht hast oder machen willst.'}</li>`}
         </ul>
@@ -639,8 +645,9 @@ function relLabel(ds) {
   return String(parse(ds).getFullYear());
 }
 
-async function openDay(ds) {
+async function openDay(ds, keepReturn = false) {
   if (S.rec) stopRec();
+  if (!keepReturn) S.returnView = null;
   S.selected = ds;
   S.addStatus = ds <= todayIso() ? 'done' : 'planned';
   S.addEnd = null;
@@ -669,6 +676,7 @@ async function openDay(ds) {
           <label class="sr" for="diary-text">Tagebucheintrag</label>
           <textarea id="diary-text" rows="5" placeholder="Was war heute los?">${esc(di?.text || '')}</textarea>
           <p class="saved" id="saved-ind" aria-live="polite"></p>
+          <div id="diary-loc"></div>
           <div id="media-area"></div>
         </section>
       </div>
@@ -676,6 +684,7 @@ async function openDay(ds) {
   sheetLayer.hidden = false;
   document.body.classList.add('sheet-open');
   renderDayTasks();
+  renderDiaryLoc();
   renderMedia();
   renderView();
   requestAnimationFrame(() => sheetLayer.classList.add('in'));
@@ -694,8 +703,9 @@ function renderDayTasks() {
       const n = noteById(e.noteId);
       return `<li class="drow ${statusClass(e)}" style="--c:${colorOf(n.color)}">
         ${checkBtn(e, `${esc(n.title)}: `)}
-        <span class="d-title"><i class="sw"></i><span class="d-name">${esc(n.title)}${isRange(e) ? `<small class="d-span">${fmtSpan(e)}, Tag ${dayDiff(ds, e.date) + 1} von ${spanDays(e)}${n.pause ? ' · Wiederholungen pausiert' : ''}</small>` : ''}</span>${e.virtual ? `<span class="rep-ic" title="Wiederkehrend">${ICON_REPEAT}<span class="sr">wiederkehrend</span></span>` : ''}</span>
+        <span class="d-title"><i class="sw"></i><span class="d-name">${esc(n.title)}${isRange(e) ? `<small class="d-span">${fmtSpan(e)}, Tag ${dayDiff(ds, e.date) + 1} von ${spanDays(e)}${n.pause ? ' · Wiederholungen pausiert' : ''}</small>` : ''}${locLine(e.loc)}</span>${e.virtual ? `<span class="rep-ic" title="Wiederkehrend">${ICON_REPEAT}<span class="sr">wiederkehrend</span></span>` : ''}</span>
         <span class="tag">${statusLabel(e)}</span>
+        ${e.virtual ? '' : locBtn(e, n.title)}
         <button class="icon-btn sm" data-action="delete-entry" data-id="${e.id}" aria-label="${e.virtual ? `${esc(n.title)}: diesen Termin überspringen` : isRange(e) ? `${esc(n.title)}: ganzen Zeitraum löschen` : `${esc(n.title)} von diesem Tag entfernen`}">${ICON.x}</button>
       </li>`;
     }).join('')}</ul>` : '<p class="empty">Für diesen Tag ist noch keine Notiz eingetragen.</p>'}
@@ -772,6 +782,13 @@ function closeSheet() {
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) done(); else setTimeout(done, 220);
   const ds = S.selected;
   S.selected = null;
+  if (S.returnView) {
+    S.view = S.returnView;
+    S.returnView = null;
+    store.set('hk.view', S.view);
+    renderApp();
+    return;
+  }
   renderView();
   const target = ds && document.querySelector(`[data-date="${ds}"]`);
   if (target) target.focus({ preventScroll: true });
@@ -786,7 +803,8 @@ function diaryRecord(ds) {
 }
 
 async function saveDiaryText(ds, text) {
-  const rec = { ...diaryRecord(ds), text, updatedAt: Date.now() };
+  const old = diaryRecord(ds);
+  const rec = { ...old, text, updatedAt: Date.now(), ...(text !== old.text ? { textAt: Date.now() } : {}) };
   S.diary.set(ds, rec);
   await DB.put('diary', rec);
   const ind = $('#saved-ind');
@@ -815,7 +833,7 @@ async function changeMediaCount(ds, delta) {
   const rec = diaryRecord(ds);
   const ta = $('#diary-text');
   const text = ta && S.selected === ds ? ta.value : rec.text;
-  const next = { ...rec, text, mediaCount: Math.max(0, (rec.mediaCount || 0) + delta), updatedAt: Date.now() };
+  const next = { ...rec, text, mediaCount: Math.max(0, (rec.mediaCount || 0) + delta), updatedAt: Date.now(), ...(text !== rec.text ? { textAt: Date.now() } : {}) };
   S.diary.set(ds, next);
   await DB.put('diary', next);
 }
@@ -1630,8 +1648,8 @@ async function importBackup(file) {
   const noteMap = new Map();
   const notes = data.notes.map(n => { const id = uid(); noteMap.set(n.id, id); return { id, profileId: p.id, title: String(n.title || 'Ohne Namen').slice(0, 60), color: COLORS.some(c => c[0] === n.color) ? n.color : nextColor(), recur: validRecur(n.recur), recurPast: (Array.isArray(n.recurPast) ? n.recurPast.map(validRecur).filter(Boolean) : []), ...(n.pause === true ? { pause: true } : {}), createdAt: n.createdAt || Date.now() }; });
   const isDate = s => /^\d{4}-\d{2}-\d{2}$/.test(s);
-  const entries = data.entries.filter(e => noteMap.has(e.noteId) && isDate(e.date)).map(e => ({ id: uid(), profileId: p.id, noteId: noteMap.get(e.noteId), date: e.date, ...(isDate(e.end) && e.end > e.date ? { end: e.end } : {}), status: e.status === 'planned' ? 'planned' : 'done', createdAt: e.createdAt || Date.now() }));
-  const diary = (data.diary || []).filter(d => isDate(d.date)).map(d => ({ id: `${p.id}|${d.date}`, profileId: p.id, date: d.date, text: String(d.text || ''), mediaCount: 0, updatedAt: d.updatedAt || Date.now() }));
+  const entries = data.entries.filter(e => noteMap.has(e.noteId) && isDate(e.date)).map(e => ({ id: uid(), profileId: p.id, noteId: noteMap.get(e.noteId), date: e.date, ...(isDate(e.end) && e.end > e.date ? { end: e.end } : {}), ...(validLoc(e.loc) ? { loc: validLoc(e.loc) } : {}), status: e.status === 'planned' ? 'planned' : 'done', createdAt: e.createdAt || Date.now() }));
+  const diary = (data.diary || []).filter(d => isDate(d.date)).map(d => ({ id: `${p.id}|${d.date}`, profileId: p.id, date: d.date, text: String(d.text || ''), ...(validLoc(d.loc) ? { loc: validLoc(d.loc) } : {}), mediaCount: 0, updatedAt: d.updatedAt || Date.now() }));
   const diaryMap = new Map(diary.map(d => [d.date, d]));
   const media = [];
   for (const m of data.media || []) {
@@ -1658,6 +1676,313 @@ async function importBackup(file) {
     await loadProfileData();
     render();
   });
+}
+
+/* ---------- Standorte ---------- */
+
+// Ein Standort: { name, lat, lon }. Hängt an einem Tagebuchtag (diary.loc) oder an einem Eintrag bzw. Zeitraum (entry.loc).
+const GEO = 'https://nominatim.openstreetmap.org';
+const validLoc = l => (l && typeof l.name === 'string' && Number.isFinite(+l.lat) && Number.isFinite(+l.lon) && Math.abs(l.lat) <= 90 && Math.abs(l.lon) <= 180
+  ? { name: l.name.trim().slice(0, 120) || 'Standort', lat: Math.round(l.lat * 1e4) / 1e4, lon: Math.round(l.lon * 1e4) / 1e4 } : null);
+const gmapsUrl = l => `https://www.google.com/maps/search/?api=1&query=${l.lat.toFixed(6)},${l.lon.toFixed(6)}`;
+const locLine = l => (l ? `<small class="d-loc">${ICON.pin}<span>${esc(l.name)}</span></small>` : '');
+const locBtn = (e, title) => `<button class="icon-btn sm loc-btn ${e.loc ? 'on' : ''}" data-action="entry-loc" data-id="${e.id}" title="${e.loc ? `Ort: ${esc(e.loc.name)}` : 'Ort hinzufügen'}" aria-label="${esc(title)}: ${e.loc ? `Standort ${esc(e.loc.name)} ändern` : 'Standort hinzufügen'}">${ICON.pin}</button>`;
+
+// Kurzer Name aus einem Treffer der Ortssuche: erster Teil und Land, z. B. „Riva del Garda, Italien“
+function geoName(r) {
+  const parts = String(r.display_name || '').split(',').map(x => x.trim()).filter(Boolean);
+  const first = r.name || parts[0] || 'Standort';
+  const country = r.address?.country || parts[parts.length - 1];
+  const city = r.address?.city || r.address?.town || r.address?.village || r.address?.municipality;
+  const mid = city && city !== first ? city : '';
+  return [first, mid, country !== first ? country : ''].filter(Boolean).join(', ');
+}
+
+// Nominatim-Richtlinie: Ergebnisse zwischenspeichern, höchstens eine Anfrage pro Sekunde
+const geoCache = new Map();
+let geoQueue = Promise.resolve();
+function geoFetch(path) {
+  if (geoCache.has(path)) return Promise.resolve(geoCache.get(path));
+  if (!navigator.onLine) return Promise.reject(new Error('offline'));
+  const run = geoQueue.then(async () => {
+    const res = await fetch(`${GEO}${path}${path.includes('?') ? '&' : '?'}format=jsonv2&addressdetails=1&accept-language=de`);
+    if (!res.ok) throw new Error('geo');
+    const data = await res.json();
+    geoCache.set(path, data);
+    if (geoCache.size > 60) geoCache.delete(geoCache.keys().next().value);
+    return data;
+  });
+  geoQueue = run.catch(() => {}).then(() => new Promise(r => setTimeout(r, 1100)));
+  return run;
+}
+
+// Dialog: Ortssuche oder „Mein Standort“. Gibt {name, lat, lon}, 'remove' oder null (abgebrochen) zurück.
+function pickLocation({ title, current }) {
+  return new Promise(resolve => {
+    openModal(`
+      <h2 class="m-title">${esc(title)}</h2>
+      ${current ? `<p class="loc-now">${ICON.pin}<span>Jetzt: <b>${esc(current.name)}</b></span></p>` : ''}
+      <form class="loc-search" novalidate>
+        <label class="sr" for="loc-q">Ort oder Adresse</label>
+        <input id="loc-q" name="q" type="search" enterkeyhint="search" autocomplete="off" maxlength="120" placeholder="z. B. Gardasee">
+        <button class="btn primary">Suchen</button>
+      </form>
+      <button type="button" class="btn soft loc-gps" data-gps>${ICON.pin}Meinen Standort verwenden</button>
+      <p class="m-error" role="alert"></p>
+      <ul class="loc-results" aria-label="Suchergebnisse"></ul>
+      <p class="loc-fine">Die Ortssuche läuft über OpenStreetMap. Daten © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a></p>
+      <div class="m-actions">
+        ${current ? '<button type="button" class="btn danger" data-remove>Standort entfernen</button>' : ''}
+        <button type="button" class="btn soft" data-cancel>Abbrechen</button>
+      </div>`, { onClose: () => resolve(null) });
+    const box = $('.modal', modalLayer);
+    const errEl = $('.m-error', box), list = $('.loc-results', box);
+    const done = v => { modalClose = null; closeModal(); resolve(v); };
+    const fail = err => {
+      list.innerHTML = '';
+      errEl.textContent = err?.message === 'offline' ? 'Keine Internetverbindung. Die Ortssuche braucht Internet.' : 'Die Ortssuche hat gerade nicht geklappt. Versuch es gleich noch einmal.';
+    };
+    let busy = false;
+    $('[data-cancel]', box).addEventListener('click', () => closeModal());
+    $('[data-remove]', box)?.addEventListener('click', () => done('remove'));
+    $('.loc-search', box).addEventListener('submit', async ev => {
+      ev.preventDefault();
+      const q = $('#loc-q').value.trim();
+      errEl.textContent = '';
+      if (q.length < 2) { errEl.textContent = 'Gib einen Ort oder eine Adresse ein.'; $('#loc-q').focus(); return; }
+      if (busy) return;
+      busy = true;
+      list.innerHTML = '<li class="loc-wait">Suche läuft …</li>';
+      try {
+        const res = await geoFetch(`/search?q=${encodeURIComponent(q.toLowerCase())}&limit=6`);
+        if (!res.length) { list.innerHTML = ''; errEl.textContent = `Nichts gefunden für „${q}“. Versuch es mit einem anderen Namen oder mit Ort und Land.`; return; }
+        const seen = new Set();
+        const uniq = res.filter(r => { const k = geoName(r); if (seen.has(k)) return false; seen.add(k); return true; });
+        list.innerHTML = uniq.map((r, i) => `<li><button type="button" class="loc-hit" data-i="${i}"><b>${esc(geoName(r))}</b><small>${esc(r.display_name)}</small></button></li>`).join('');
+        list.querySelectorAll('.loc-hit').forEach(b => b.addEventListener('click', () => {
+          const r = uniq[+b.dataset.i];
+          done(validLoc({ name: geoName(r), lat: r.lat, lon: r.lon }));
+        }));
+      } catch (err) { fail(err); } finally { busy = false; }
+    });
+    $('[data-gps]', box).addEventListener('click', () => {
+      if (busy) return;
+      busy = true;
+      errEl.textContent = '';
+      if (!navigator.geolocation) { busy = false; errEl.textContent = 'Dieses Gerät kann seinen Standort nicht ermitteln. Suche den Ort stattdessen.'; return; }
+      list.innerHTML = '<li class="loc-wait">Standort wird ermittelt …</li>';
+      navigator.geolocation.getCurrentPosition(async pos => {
+        const lat = Math.round(pos.coords.latitude * 1e4) / 1e4, lon = Math.round(pos.coords.longitude * 1e4) / 1e4;
+        let name = 'Mein Standort';
+        try { const r = await geoFetch(`/reverse?lat=${lat}&lon=${lon}&zoom=16`); if (r && !r.error) name = geoName(r); } catch { /* ohne Namen weiter */ }
+        busy = false;
+        if (modalLayer.contains(box)) done(validLoc({ name, lat, lon }));
+      }, err => {
+        busy = false;
+        list.innerHTML = '';
+        errEl.textContent = err.code === 1
+          ? 'Der Standort ist nicht freigegeben. Erlaube ihn in den Einstellungen deines Handys bzw. Browsers oder suche den Ort.'
+          : 'Der Standort konnte nicht ermittelt werden. Versuch es draußen noch einmal oder suche den Ort.';
+      }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
+    });
+  });
+}
+
+function renderDiaryLoc() {
+  const el = $('#diary-loc');
+  if (!el) return;
+  const l = S.diary.get(S.selected)?.loc;
+  el.innerHTML = l ? `
+    <div class="loc-row">
+      <button class="loc-name" data-action="diary-loc" aria-label="Standort ${esc(l.name)} ändern">${ICON.pin}<span>${esc(l.name)}</span></button>
+      <a class="btn link sm" href="${gmapsUrl(l)}" target="_blank" rel="noopener">Google Maps</a>
+      <button class="icon-btn sm" data-action="diary-loc-remove" aria-label="Standort entfernen">${ICON.x}</button>
+    </div>` : `<button class="btn soft loc-add" data-action="diary-loc">${ICON.pin}Standort hinzufügen</button>`;
+}
+
+async function diaryLoc() {
+  const ds = S.selected;
+  const l = await pickLocation({ title: `Tagebuch-Standort, ${fmtLong(ds)}`, current: S.diary.get(ds)?.loc });
+  if (l === null || S.selected !== ds) return;
+  await setDiaryLoc(ds, l === 'remove' ? null : l);
+}
+
+async function setDiaryLoc(ds, loc) {
+  flushDiary();
+  const rec = diaryRecord(ds);
+  const ta = $('#diary-text');
+  const before = rec.loc || null;
+  const text = ta && S.selected === ds ? ta.value : rec.text;
+  // Eigene Zeitstempel für Text und Ort: Ändert ein zweites Gerät gleichzeitig das andere Feld, bleibt beides erhalten
+  const next = { ...rec, text, updatedAt: Date.now(), locAt: Date.now(), ...(text !== rec.text ? { textAt: Date.now() } : {}) };
+  if (loc) next.loc = loc; else delete next.loc;
+  S.diary.set(ds, next);
+  await DB.put('diary', next);
+  renderDiaryLoc();
+  renderView();
+  if (loc) { toast(`Standort gespeichert: ${loc.name}`); locPrivacyHint(); }
+  else if (before) toast('Standort entfernt', () => setDiaryLoc(ds, before));
+}
+
+async function entryLoc(id) {
+  let e = S.entries.find(x => x.id === id);
+  if (!e) return;
+  const n = noteById(e.noteId);
+  const l = await pickLocation({ title: `Standort für ${n.title}, ${isRange(e) ? fmtSpan(e) : fmtShort(e.date)}`, current: e.loc });
+  if (l === null) return;
+  // Die Sicherung kann die Einträge inzwischen neu geladen haben
+  e = S.entries.find(x => x.id === id);
+  if (!e) { toast('Dieser Eintrag wurde inzwischen gelöscht.'); return; }
+  const before = e.loc || null;
+  const set = async v => { if (v) e.loc = v; else delete e.loc; e.locAt = Date.now(); await DB.put('entries', e); refreshAll(); };
+  await set(l === 'remove' ? null : l);
+  if (e.loc) { toast(`Standort gespeichert: ${e.loc.name}`); locPrivacyHint(); }
+  else if (before) toast('Standort entfernt', () => set(before));
+}
+
+// Einmal pro Profil: Standorte liegen bei unverschlüsselter Online-Sicherung lesbar im GitHub-Speicher
+function locPrivacyHint() {
+  const pid = S.profile?.id;
+  const pc = typeof pCloud === 'function' ? pCloud(pid) : null;
+  if (!pc?.enabled || pc.encrypted || store.get(`hk.locHint.${pid}`, false)) return;
+  store.set(`hk.locHint.${pid}`, true);
+  openModal(`
+    <h2 class="m-title">Hinweis zu Standorten</h2>
+    <p class="m-text">Deine Online-Sicherung ist nicht mit einem Passwort verschlüsselt. Standorte liegen dort deshalb lesbar in deinem privaten GitHub-Speicher, genau wie Notizen und Tagebuch. Wer Zugriff auf diesen Speicher hat, kann sehen, wo du warst.</p>
+    <p class="m-text">Verschlüsseln kannst du so: Profil antippen, „Online-Sicherung“, ausschalten und mit „Mit eigenem Passwort verschlüsseln“ neu einrichten.</p>
+    <div class="m-actions"><button class="btn primary" data-action="close-modal">Verstanden</button></div>`);
+}
+
+/* ---------- Karte ---------- */
+
+let leafletReady = null;
+function loadLeaflet() {
+  if (window.L) return Promise.resolve();
+  leafletReady ??= new Promise((resolve, reject) => {
+    const css = document.createElement('link');
+    css.rel = 'stylesheet';
+    css.href = 'lib/leaflet.css';
+    // vor style.css, damit die eigenen Regeln gewinnen
+    document.head.insertBefore(css, $('link[href="style.css"]'));
+    const js = document.createElement('script');
+    js.src = 'lib/leaflet.js';
+    js.onload = () => resolve();
+    js.onerror = () => { leafletReady = null; js.remove(); reject(new Error('leaflet')); };
+    document.head.append(js);
+  });
+  return leafletReady;
+}
+
+const MAP = { map: null, layer: null };
+
+// Gleiche Orte (auf etwa 10 m genau) werden zu einer Markierung zusammengefasst, getrennt nach Tagebuch und Notizen
+function mapGroups() {
+  const f = S.mapFilter;
+  const groups = new Map();
+  const add = (type, loc, item) => {
+    const k = `${type}|${loc.lat.toFixed(4)},${loc.lon.toFixed(4)}`;
+    if (!groups.has(k)) groups.set(k, { type, loc, items: [], key: k.slice(type.length + 1) });
+    groups.get(k).items.push(item);
+  };
+  if (f !== 'notes') for (const d of S.diary.values()) { const l = validLoc(d.loc); if (l) add('diary', l, { date: d.date, d }); }
+  if (f !== 'diary') for (const e of S.entries) { const l = validLoc(e.loc); if (l && noteById(e.noteId)) add('note', l, { date: e.date, e }); }
+  const out = [...groups.values()];
+  out.forEach(g => g.items.sort((a, b) => b.date.localeCompare(a.date)));
+  return out;
+}
+
+function mapPopup(g) {
+  const n = g.items.length;
+  const rows = g.items.map(it => {
+    if (it.d) {
+      const t = (it.d.text || '').trim();
+      return `<li><button class="mpop-i" data-date="${it.date}"><i class="mk-dot diary"></i><span><b>${fmt(it.date, { weekday: 'short' })} ${fmtShort(it.date)}</b><small>${t ? esc(t.slice(0, 60)) + (t.length > 60 ? '…' : '') : it.d.mediaCount ? 'Tagebuch mit Fotos oder Sprachmemos' : 'Tagebuch, nur Ort'}</small></span></button></li>`;
+    }
+    const note = noteById(it.e.noteId);
+    return `<li><button class="mpop-i" data-date="${it.date}"><i class="mk-dot note" style="--c:${colorOf(note.color)}"></i><span><b>${esc(note.title)}</b><small>${isRange(it.e) ? fmtSpan(it.e) : `${fmt(it.date, { weekday: 'short' })} ${fmtShort(it.date)}`}, ${statusLabel(it.e)}</small></span></button></li>`;
+  }).join('');
+  return `<div class="mpop">
+    <p class="mpop-t">${esc(g.loc.name)}</p>
+    <p class="mpop-k">${g.type === 'diary' ? (n === 1 ? '1 Tagebucheintrag' : `${n} Tagebucheinträge`) : (n === 1 ? '1 Notiz-Eintrag' : `${n} Notiz-Einträge`)}</p>
+    <ul class="mpop-l">${rows}</ul>
+    <a class="btn primary sm mpop-g" href="${gmapsUrl(g.loc)}" target="_blank" rel="noopener">In Google Maps öffnen</a>
+  </div>`;
+}
+
+// Die Karte füllt den Platz bis zur Reiterleiste, auch wenn oben ein Hinweis steht
+function fitMapHeight() {
+  const v = $('.view-map');
+  if (!v) return;
+  const tb = $('.tabbar')?.getBoundingClientRect().height || 0;
+  v.style.height = `${Math.max(320, Math.floor(innerHeight - (v.getBoundingClientRect().top + scrollY) - tb))}px`;
+  MAP.map?.invalidateSize();
+}
+window.addEventListener('resize', fitMapHeight);
+
+async function renderMap(el, refit = false) {
+  const f = S.mapFilter;
+  if (!$('#map', el)) {
+    el.innerHTML = `
+      <div class="map-bar">
+        <div class="seg sm" role="group" aria-label="Was die Karte zeigt">
+          ${[['all', 'Alle'], ['diary', 'Tagebuch'], ['notes', 'Notizen']].map(([k, t]) => `<button data-action="map-filter" data-f="${k}" aria-pressed="${f === k}">${t}</button>`).join('')}
+        </div>
+        <div class="map-legend" aria-hidden="true"><span><i class="mk-dot diary"></i>Tagebuch</span><span><i class="mk-dot note multi"></i>Notizen (in Notizfarbe)</span></div>
+      </div>
+      <div class="map-box"><div id="map" class="map" role="region" aria-label="Karte mit deinen Standorten"></div><p class="map-note" id="map-note" hidden></p></div>`;
+    refit = true;
+    fitMapHeight();
+  } else {
+    el.querySelectorAll('[data-action=map-filter]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.f === f)));
+  }
+  const groups = mapGroups();
+  const note = $('#map-note', el);
+  const say = t => { note.textContent = t; note.hidden = !t; };
+  try { await loadLeaflet(); } catch {
+    say('Die Karte konnte nicht geladen werden. Prüfe die Internetverbindung und öffne den Reiter noch einmal.');
+    return;
+  }
+  const box = $('#map', el);
+  if (!box) return;
+  if (MAP.map && MAP.map.getContainer() !== box) { MAP.map.remove(); MAP.map = null; }
+  if (!MAP.map) {
+    MAP.map = L.map(box, { worldCopyJump: true, minZoom: 2, zoomControl: true, attributionControl: true }).setView([30, 10], 2);
+    MAP.map.attributionControl.setPrefix(false);
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>',
+    }).addTo(MAP.map);
+    MAP.layer = L.layerGroup().addTo(MAP.map);
+    MAP.map.on('popupopen', ev => {
+      ev.popup.getElement().querySelectorAll('.mpop-i').forEach(b => b.addEventListener('click', () => actions['goto-day'](b)));
+    });
+    refit = true;
+  }
+  MAP.layer.clearLayers();
+  const both = new Set(groups.filter(g => g.type === 'diary').map(g => g.key).filter(k => groups.some(g => g.type === 'note' && g.key === k)));
+  for (const g of groups) {
+    const n = g.items.length;
+    const c = g.type === 'note' ? colorOf(noteById(g.items[0].e.noteId).color) : '';
+    // Liegen Tagebuch und Notiz am selben Ort, rücken die beiden Markierungen leicht auseinander
+    const shift = both.has(g.key) ? (g.type === 'diary' ? 26 : 2) : 14;
+    const icon = L.divIcon({
+      className: 'mk-wrap',
+      html: `<span class="mk ${g.type}"${c ? ` style="--c:${c}"` : ''}>${n}</span>`,
+      iconSize: [28, 28], iconAnchor: [shift, 14], popupAnchor: [14 - shift, -14],
+    });
+    L.marker([g.loc.lat, g.loc.lon], { icon, keyboard: true, title: `${g.loc.name}: ${n} ${g.type === 'diary' ? 'Tagebuch' : 'Notizen'}`, riseOnHover: true })
+      .bindPopup(mapPopup(g), { maxWidth: 280, minWidth: 220, autoPanPadding: [16, 16] })
+      .addTo(MAP.layer);
+  }
+  const any = S.entries.some(e => e.loc) || [...S.diary.values()].some(d => d.loc);
+  say(!navigator.onLine ? 'Ohne Internet lädt die Karte keine neuen Kartenbilder.'
+    : !any ? 'Noch keine Standorte. Öffne einen Tag im Kalender und tippe beim Tagebuch auf „Standort hinzufügen“ oder bei einer Notiz auf die Stecknadel.'
+    : !groups.length ? (f === 'diary' ? 'Noch kein Tagebuchtag mit Standort.' : 'Noch kein Notiz-Eintrag mit Standort.') : '');
+  if (refit) {
+    MAP.map.invalidateSize();
+    if (groups.length) MAP.map.fitBounds(L.latLngBounds(groups.map(g => [g.loc.lat, g.loc.lon])), { padding: [48, 48], maxZoom: 12 });
+    else MAP.map.setView([30, 10], 2);
+  }
 }
 
 /* ---------- Modals & Toast ---------- */
@@ -1793,11 +2118,13 @@ const actions = {
   'open-day': el => openDay(el.dataset.date),
   'edit-range': el => editRange(el.dataset.id),
   'goto-day': el => {
+    // Nach dem Schließen des Tages zurück zum Reiter, aus dem man kam (Notizen oder Karte)
+    S.returnView = S.view !== 'calendar' ? S.view : null;
     S.view = 'calendar';
     store.set('hk.view', S.view);
     S.cursor = parse(el.dataset.date);
     renderApp();
-    openDay(el.dataset.date);
+    openDay(el.dataset.date, true);
   },
   'close-sheet': closeSheet,
   'close-modal': closeModal,
@@ -1809,6 +2136,10 @@ const actions = {
     if (now) window.scrollBy(0, now.getBoundingClientRect().top - top);
   },
   'delete-entry': el => deleteEntry(el.dataset.id),
+  'entry-loc': el => entryLoc(el.dataset.id),
+  'diary-loc': () => diaryLoc(),
+  'diary-loc-remove': () => setDiaryLoc(S.selected, null),
+  'map-filter': el => { S.mapFilter = el.dataset.f; store.set('hk.mapFilter', S.mapFilter); renderMap($('#view'), true); },
   'toggle-note': el => { S.openNote = S.openNote === el.dataset.id ? null : el.dataset.id; renderView(); },
   'new-note': newNoteDialog,
   'edit-note': el => editNoteDialog(el.dataset.id),
@@ -1835,7 +2166,7 @@ const actions = {
   'profile-menu': profileMenu,
   'switch-profile': async () => { closeModal(); await stopRec(); closeSheet(); S.profile = null; hideToast(); await loadProfiles(); S.screen = 'profiles'; render(); },
   'pin-forgot': forgotPin,
-  'hide-hint': () => { store.set('hk.hintHidden', Date.now()); $('.install-hint')?.remove(); },
+  'hide-hint': () => { store.set('hk.hintHidden', Date.now()); $('.install-hint')?.remove(); fitMapHeight(); },
   'lock-now': lockNow,
   'edit-profile': () => { closeModal(); editProfile(); },
   'pin-set': () => { closeModal(); setPin(); },

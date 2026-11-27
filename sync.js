@@ -173,6 +173,20 @@ function addTombs(pid, ids) {
 
 const stamp = o => o.updatedAt || o.createdAt || 0;
 
+// Felder mit eigenem Zeitstempel. Ändern zwei Geräte gleichzeitig verschiedene Felder (z. B. Text hier, Ort dort),
+// gewinnt pro Feld die neuere Änderung statt des ganzen Objekts.
+const FIELD_STAMPS = { diary: [['text', 'textAt'], ['loc', 'locAt']], entries: [['loc', 'locAt']] };
+function mergeFields(st, base, other) {
+  const out = { ...base };
+  for (const [f, at] of FIELD_STAMPS[st] || []) {
+    if ((other[at] || 0) <= (base[at] || 0)) continue;
+    if (other[f] === undefined) delete out[f]; else out[f] = other[f];
+    out[at] = other[at];
+  }
+  return out;
+}
+const sameObj = (a, b) => JSON.stringify(Object.entries(a).sort()) === JSON.stringify(Object.entries(b).sort());
+
 // Führt die Online-Fassung eines anderen Geräts in die lokalen Daten ein. Neueres gewinnt, Gelöschtes bleibt gelöscht.
 async function mergeRemote(pid, remote, pc) {
   const deleted = { ...(remote.deleted || {}), ...tombs(pid) };
@@ -185,7 +199,10 @@ async function mergeRemote(pid, remote, pc) {
     for (const o of remote[st] || []) {
       if (deleted[o.id]) continue;
       const l = local.get(o.id);
-      if (!l || stamp(o) > stamp(l)) put.push(st === 'diary' && l ? { ...o, profileId: pid, mediaCount: l.mediaCount } : { ...o, profileId: pid });
+      if (!l) { put.push({ ...o, profileId: pid }); continue; }
+      const m = stamp(o) > stamp(l) ? mergeFields(st, o, l) : mergeFields(st, l, o);
+      const next = st === 'diary' ? { ...m, profileId: pid, mediaCount: l.mediaCount } : { ...m, profileId: pid };
+      if (!sameObj(next, l)) put.push(next);
     }
     for (const o of snap[st]) if (deleted[o.id]) del.push(o.id);
     if (put.length || del.length) changes[st] = { put, del };

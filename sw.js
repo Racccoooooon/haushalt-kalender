@@ -1,6 +1,6 @@
 // Offline-Unterstützung: zuerst Netzwerk, sonst Cache.
-const CACHE = 'hk-v5';
-const SHELL = ['./', 'index.html', 'style.css', 'db.js', 'app.js', 'sync.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
+const CACHE = 'hk-v6';
+const SHELL = ['./', 'index.html', 'style.css', 'db.js', 'app.js', 'sync.js', 'lib/leaflet.js', 'lib/leaflet.css', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
