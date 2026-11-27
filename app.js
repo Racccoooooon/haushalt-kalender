@@ -200,6 +200,7 @@ const S = {
   selected: null,
   addStatus: 'done',
   addEnd: null,
+  addStart: null,
   dayMedia: [],
   openNote: null,
   rec: null,
@@ -643,6 +644,7 @@ async function openDay(ds) {
   S.selected = ds;
   S.addStatus = ds <= todayIso() ? 'done' : 'planned';
   S.addEnd = null;
+  S.addStart = null;
   S.dayMedia = await DB.mediaFor(S.profile.id, ds);
   const di = S.diary.get(ds);
   if (di && (di.mediaCount || 0) !== S.dayMedia.length) {
@@ -685,7 +687,8 @@ function renderDayTasks() {
   if (!el) return;
   const ds = S.selected;
   const list = entriesForDay(ds).sort((a, b) => noteById(a.noteId).title.localeCompare(noteById(b.noteId).title, 'de'));
-  const quick = S.notes.filter(n => !list.some(e => e.noteId === n.id));
+  // Bei „Zeitraum“ alle Notizen anbieten, der Start kann ja ein anderer Tag sein
+  const quick = S.addEnd !== null ? S.notes : S.notes.filter(n => !list.some(e => e.noteId === n.id));
   el.innerHTML = `
     ${list.length ? `<ul class="dlist">${list.map(e => {
       const n = noteById(e.noteId);
@@ -711,8 +714,11 @@ function renderDayTasks() {
           <button data-action="add-range" data-r="1" aria-pressed="${S.addEnd !== null}">Zeitraum</button>
         </div>
       </div>
-      ${S.addEnd !== null ? `<label class="field add-end"><span>Vom ${fmtShort(ds)} bis</span><input type="date" id="add-end" value="${S.addEnd}" min="${iso(addDays(parse(ds), 1))}"></label>
-      <p class="add-hint">${S.addEnd && S.addEnd < ds ? 'Das Ende liegt vor dem Start.' : S.addEnd ? `${dayDiff(S.addEnd, ds) + 1} Tage. Tippe jetzt auf eine Notiz oder gib eine neue ein.` : 'Wähle zuerst das Ende, dann tippe auf eine Notiz.'}</p>` : ''}
+      ${S.addEnd !== null ? `<div class="row dates add-end">
+        <label class="field"><span>Von</span><input type="date" id="add-start" value="${dayStart()}"></label>
+        <label class="field"><span>Bis</span><input type="date" id="add-end" value="${S.addEnd}" min="${iso(addDays(parse(dayStart()), 1))}"></label>
+      </div>
+      <p class="add-hint">${S.addEnd && S.addEnd < dayStart() ? 'Das Ende liegt vor dem Start.' : S.addEnd ? `${fmtSpan({ date: dayStart(), end: S.addEnd })}, ${dayDiff(S.addEnd, dayStart()) + 1} Tage. Tippe jetzt auf eine Notiz oder gib eine neue ein.` : 'Wähle zuerst das Ende, dann tippe auf eine Notiz.'}</p>` : ''}
       ${quick.length ? `<div class="quick">${quick.map(n => `<button class="qchip" data-action="quick-add" data-id="${n.id}" style="--c:${colorOf(n.color)}">${ICON.plus}${esc(n.title)}</button>`).join('')}</div>` : ''}
       <form class="inline-new" data-submit="day-new-note" novalidate>
         <label class="sr" for="day-new-title">Neue Notiz</label>
@@ -988,13 +994,19 @@ async function addEntry(noteId, date, status, end = null) {
 }
 
 // Im Tages-Blatt: Ende des Zeitraums, falls „Zeitraum“ gewählt ist
+// Start eines neuen Eintrags in der Tagesansicht: der angetippte Tag oder bei „Zeitraum“ das gewählte „Von“
+function dayStart() {
+  return S.addEnd !== null && S.addStart ? S.addStart : S.selected;
+}
+
 // false = ungültig (Hinweis wurde gezeigt), null = einzelner Tag
 function dayEnd() {
   if (S.addEnd === null) return null;
   const v = $('#add-end')?.value || '';
+  const start = dayStart();
   if (!v) { toast('Wähle zuerst, bis wann der Zeitraum geht.'); $('#add-end')?.focus(); return false; }
-  if (v < S.selected) { toast('Das Ende liegt vor dem Start.'); $('#add-end')?.focus(); return false; }
-  return v > S.selected ? v : null;
+  if (v < start) { toast('Das Ende liegt vor dem Start.'); $('#add-end')?.focus(); return false; }
+  return v > start ? v : null;
 }
 
 // Wird etwas später erledigt als geplant, fragen, ob der offene Termin damit erledigt ist.
@@ -1810,8 +1822,8 @@ const actions = {
   'quick-add': async el => {
     const end = dayEnd();
     if (end === false) return;
-    const e = await addEntry(el.dataset.id, S.selected, S.addStatus, end);
-    if (e?.end) S.addEnd = null;
+    const e = await addEntry(el.dataset.id, end ? dayStart() : S.selected, S.addStatus, end);
+    if (e?.end) { S.addEnd = null; S.addStart = null; }
     if (e?.end) toast(`„${noteById(e.noteId).title}“ eingetragen: ${fmtSpan(e)}`);
     if (e) refreshAll();
   },
@@ -1855,8 +1867,8 @@ const submits = {
     if (end === false) return;
     let n = S.notes.find(x => x.title.toLowerCase() === title.toLowerCase());
     if (!n) n = await createNote(title);
-    const e = await addEntry(n.id, S.selected, S.addStatus, end);
-    if (e?.end) S.addEnd = null;
+    const e = await addEntry(n.id, end ? dayStart() : S.selected, S.addStatus, end);
+    if (e?.end) { S.addEnd = null; S.addStart = null; }
     if (e) { refreshAll(); toast(`„${n.title}“ eingetragen und unter Notizen angelegt`); }
     $('#day-new-title')?.focus();
   },
@@ -1883,6 +1895,11 @@ document.addEventListener('input', e => {
 document.addEventListener('change', e => {
   if (e.target.name === 'pause') e.target.dataset.touched = '1';
   if (e.target.id === 'add-end') { S.addEnd = e.target.value || ''; renderDayTasks(); }
+  if (e.target.id === 'add-start') {
+    S.addStart = e.target.value || null;
+    if (S.addEnd && S.addEnd <= dayStart()) S.addEnd = '';
+    renderDayTasks();
+  }
   // „Bis“ nie vor dem Start
   if (e.target.name === 'date' && e.target.form?.end && e.target.value) {
     const next = iso(addDays(parse(e.target.value), 1));
