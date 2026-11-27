@@ -721,6 +721,14 @@ form:has(input[name=kind][value=range]:checked) .st-seg { display: none; }
 @media (min-width: 700px) { .t-mapbox { margin: 0; border-radius: var(--r-lg); overflow: hidden; } }
 .t-cap { width: auto !important; height: auto !important; white-space: nowrap; font-size: 11px; font-weight: 600; line-height: 16px; color: #fff; text-shadow: 0 0 3px #2A2E33, 0 0 2px #2A2E33; pointer-events: none; }
 .t-home { font: 600 12.5px/1 var(--font, inherit); padding: 7px 10px; border-radius: 8px; border: 0; background: rgba(255, 255, 255, .92); color: #2A2E33; box-shadow: 0 1px 4px rgba(0, 0, 0, .25); cursor: pointer; }
+.t-ctl { position: relative; }
+.t-home i { display: inline-block; width: 7px; height: 7px; margin-left: 7px; border: solid currentColor; border-width: 0 1.6px 1.6px 0; transform: translateY(-2px) rotate(45deg); }
+.t-menu { position: absolute; right: 0; top: calc(100% + 6px); display: grid; min-width: 200px; padding: 5px; border-radius: 10px; background: #fff; box-shadow: 0 4px 16px rgba(0, 0, 0, .22); }
+.t-menu[hidden] { display: none; }
+.t-menu button { display: flex; align-items: center; gap: 8px; padding: 10px 10px; border: 0; border-radius: 7px; background: none; color: #2A2E33; font: 600 14px/1.2 var(--font); text-align: left; cursor: pointer; }
+.t-menu button::before { content: ""; width: 14px; height: 8px; flex: none; }
+.t-menu button[aria-checked=true]::before { border: solid #E07A12; border-width: 0 0 2px 2px; height: 5px; width: 10px; margin: 0 2px; transform: translateY(-2px) rotate(-45deg); }
+.t-menu button:hover, .t-menu button:focus-visible { background: #F1F2F3; outline: none; }
 .t-home:focus-visible { outline: 2.5px solid var(--accent); outline-offset: 2px; }
 .tmap .leaflet-control-attribution { background: rgba(255, 255, 255, .55); color: #4A5057; font-size: 10px; padding: 0 5px; border-radius: 6px 0 0 0; }
 .tmap .leaflet-control-attribution a { color: inherit; }

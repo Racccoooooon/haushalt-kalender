@@ -2009,7 +2009,8 @@ async function renderMap(el, refit = false) {
 
 // 197 Länder (193 UN-Mitglieder, Vatikanstadt, Palästina, Kosovo, Taiwan) mit Hauptstadt und vereinfachten Grenzen aus Natural Earth (gemeinfrei).
 // Die Datei liegt in der App und wird erst beim ersten Öffnen geladen, die Karte braucht kein Internet.
-const TRAVEL = { map: null, layers: new Map(), q: '', letter: '', all: false };
+// mode: was die Karte zeigt, 'countries' (Standard), 'caps' oder 'both'
+const TRAVEL = { map: null, layers: new Map(), q: '', letter: '', all: false, mode: 'countries' };
 const CONTINENTS = ['Europa', 'Asien', 'Afrika', 'Nordamerika', 'Südamerika', 'Ozeanien'];
 const CAP_KM = 10;
 let WORLD = null;
@@ -2251,6 +2252,9 @@ const T_OFF = '#6F757C';
 function travelStyle(r) {
   return { fillColor: r.been ? T_ON : T_OFF, fillOpacity: 1, color: '#FFFFFF', weight: 0.6, opacity: 0.9 };
 }
+// Punkt für kleine Staaten: ohne Rand, damit er nicht wie eine Hauptstadt aussieht
+const smallStyle = r => ({ fillColor: r.been ? T_ON : T_OFF, fillOpacity: 1, stroke: false, radius: 4.5 });
+const TRAVEL_MODES = [['countries', 'Nur Länder'], ['caps', 'Nur Hauptstädte'], ['both', 'Länder und Hauptstädte']];
 function capStyle(r) {
   return r.cap
     ? { radius: 3.5, fillColor: '#000000', fillOpacity: 1, color: '#000000', weight: 1 }
@@ -2264,11 +2268,8 @@ async function renderTravel(el) {
   if (!$('#tmap', el)) {
     el.innerHTML = `${mapBar('visited')}
       <section class="t-dash" id="t-dash" aria-label="Übersicht"><p class="t-wait">Länder werden geladen …</p></section>
-      <div class="t-mapbox"><div id="tmap" class="tmap" role="region" aria-label="Weltkarte: besuchte Länder orange, die anderen grau, Hauptstädte als Punkte"></div></div>
-      <div class="t-legend" aria-hidden="true">
-        <p><span><i class="t-sw on"></i>Land besucht</span><span><i class="t-sw"></i>Land noch nicht</span></p>
-        <p><span><i class="t-dot on"></i>Hauptstadt besucht</span><span><i class="t-dot"></i>Hauptstadt noch nicht</span></p>
-      </div>
+      <div class="t-mapbox"><div id="tmap" class="tmap" role="region" aria-label="Weltkarte der besuchten Länder und Hauptstädte"></div></div>
+      <div class="t-legend" id="t-legend" aria-hidden="true"></div>
       <section class="t-list" aria-labelledby="t-list-h">
         <h2 id="t-list-h">Länder eintragen</h2>
         <p class="help">Tippe ein Land an, um es einzutragen. Länder aus deinem Tagebuch und aus erledigten Notizen mit Standort zählen automatisch.</p>
@@ -2314,14 +2315,41 @@ function paintTravelMap(box, st) {
       maxBounds: [[-62, -200], [86, 200]], maxBoundsViscosity: 0.8, scrollWheelZoom: false, zoomControl: false,
     });
     L.control.zoom({ zoomInTitle: 'Vergrößern', zoomOutTitle: 'Verkleinern' }).addTo(m);
+    // Oben rechts: „Ganze Welt“ öffnet eine Auswahl, was die Karte zeigt. Eine Wahl zeigt die ganze Welt in dieser Ansicht.
     const Home = L.Control.extend({
       onAdd() {
-        const b = L.DomUtil.create('button', 't-home');
-        b.type = 'button';
-        b.textContent = 'Ganze Welt';
-        L.DomEvent.disableClickPropagation(b);
-        L.DomEvent.on(b, 'click', () => m.fitBounds(WORLD_VIEW));
-        return b;
+        const d = L.DomUtil.create('div', 't-ctl');
+        d.innerHTML = `<button type="button" class="t-home" aria-haspopup="true" aria-expanded="false" aria-controls="t-menu">Ganze Welt<i aria-hidden="true"></i></button>
+          <div class="t-menu" id="t-menu" role="menu" aria-label="Karte zeigt" hidden>${TRAVEL_MODES.map(([k, t]) => `<button type="button" role="menuitemradio" data-mode="${k}" aria-checked="${TRAVEL.mode === k}">${t}</button>`).join('')}</div>`;
+        L.DomEvent.disableClickPropagation(d);
+        L.DomEvent.disableScrollPropagation(d);
+        const btn = d.querySelector('.t-home'), menu = d.querySelector('.t-menu');
+        const show = on => {
+          menu.hidden = !on;
+          btn.setAttribute('aria-expanded', String(on));
+          if (on) menu.querySelector('[aria-checked=true]')?.focus();
+        };
+        btn.addEventListener('click', () => show(menu.hidden));
+        menu.addEventListener('click', e => {
+          const it = e.target.closest('[data-mode]');
+          if (!it) return;
+          TRAVEL.mode = it.dataset.mode;
+          menu.querySelectorAll('[data-mode]').forEach(b => b.setAttribute('aria-checked', String(b === it)));
+          show(false);
+          btn.focus();
+          applyTravelMode();
+          m.fitBounds(WORLD_VIEW);
+        });
+        d.addEventListener('keydown', e => {
+          if (e.key === 'Escape' && !menu.hidden) { show(false); btn.focus(); }
+          if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && !menu.hidden) {
+            const items = [...menu.querySelectorAll('[data-mode]')], i = items.indexOf(document.activeElement);
+            items[(i + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length].focus();
+            e.preventDefault();
+          }
+        });
+        document.addEventListener('pointerdown', e => { if (!menu.hidden && !d.contains(e.target)) show(false); });
+        return d;
       },
     });
     new Home({ position: 'topright' }).addTo(m);
@@ -2341,24 +2369,38 @@ function paintTravelMap(box, st) {
     });
     for (const e of entries) {
       // Kleine Staaten bekommen zusätzlich einen Punkt, damit man sie überhaupt antippen kann
-      e.small = e.co.small ? L.circleMarker([e.co.label[0], e.co.label[1]], { ...travelStyle(e.r), radius: 4.5, weight: 1 }).bindTooltip(e.co.name, { className: 't-tip' }).on('click', e.open).addTo(m) : null;
+      e.small = e.co.small ? L.circleMarker([e.co.label[0], e.co.label[1]], smallStyle(e.r)).bindTooltip(e.co.name, { className: 't-tip' }).on('click', e.open) : null;
     }
     for (const e of entries) {
-      e.cap = L.circleMarker([e.co.cap.lat, e.co.cap.lon], capStyle(e.r)).bindTooltip(`${e.co.cap.name} (${e.co.name})`, { className: 't-tip' }).on('click', e.open).addTo(m);
+      e.cap = L.circleMarker([e.co.cap.lat, e.co.cap.lon], capStyle(e.r)).bindTooltip(`${e.co.cap.name} (${e.co.name})`, { className: 't-tip' }).on('click', e.open);
       TRAVEL.layers.set(e.co.iso, { poly: e.poly, small: e.small, cap: e.cap });
     }
     TRAVEL.labels = L.layerGroup().addTo(m);
     m.on('zoomend moveend', placeCapLabels);
-    placeCapLabels();
-    return;
   }
+  applyTravelMode(st);
+}
+
+// Farben und sichtbare Punkte je nach Auswahl: Nur Länder (Standard), Nur Hauptstädte oder beides
+function applyTravelMode(st = travelState()) {
+  const m = TRAVEL.map;
+  if (!m) return;
+  const showC = TRAVEL.mode !== 'caps', showK = TRAVEL.mode !== 'countries';
   for (const [iso, ly] of TRAVEL.layers) {
     const r = st.byIso.get(iso);
-    ly.poly?.setStyle(travelStyle(r));
-    ly.small?.setStyle({ ...travelStyle(r), weight: 1 });
+    // Bei „Nur Hauptstädte“ bleiben alle Länder grau, damit nur die Punkte etwas aussagen
+    ly.poly?.setStyle(showC ? travelStyle(r) : { ...travelStyle(r), fillColor: T_OFF });
+    if (ly.small) { ly.small.setStyle(smallStyle(r)); if (showC) ly.small.addTo(m); else ly.small.remove(); }
     ly.cap.setStyle(capStyle(r));
     ly.cap.setRadius(capStyle(r).radius);
+    if (showK) ly.cap.addTo(m); else ly.cap.remove();
   }
+  // Hauptstädte immer obenauf zeichnen
+  if (showK) for (const ly of TRAVEL.layers.values()) ly.cap.bringToFront();
+  placeCapLabels();
+  const lg = $('#t-legend');
+  if (lg) lg.innerHTML = (showC ? '<p><span><i class="t-sw on"></i>Land besucht</span><span><i class="t-sw"></i>Land noch nicht</span></p>' : '')
+    + (showK ? '<p><span><i class="t-dot on"></i>Hauptstadt besucht</span><span><i class="t-dot"></i>Hauptstadt noch nicht</span></p>' : '');
 }
 
 // Hauptstadtnamen ab einer mittleren Zoomstufe, nur so viele, wie ohne Überlappen hinpassen.
@@ -2367,7 +2409,7 @@ function placeCapLabels() {
   const m = TRAVEL.map;
   if (!m || !TRAVEL.labels) return;
   TRAVEL.labels.clearLayers();
-  if (m.getZoom() < 3) return;
+  if (TRAVEL.mode === 'countries' || m.getZoom() < 3) return;
   const st = travelState(), size = m.getSize(), taken = [];
   const order = WORLD.countries.slice().sort((a, b) => (st.byIso.get(b.iso).cap - st.byIso.get(a.iso).cap) || (a.small - b.small));
   for (const co of order) {
