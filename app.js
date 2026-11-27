@@ -2009,8 +2009,8 @@ async function renderMap(el, refit = false) {
 
 // 197 Länder (193 UN-Mitglieder, Vatikanstadt, Palästina, Kosovo, Taiwan) mit Hauptstadt und vereinfachten Grenzen aus Natural Earth (gemeinfrei).
 // Die Datei liegt in der App und wird erst beim ersten Öffnen geladen, die Karte braucht kein Internet.
-// mode: was die Karte zeigt, 'countries' (Standard), 'caps' oder 'both'
-const TRAVEL = { map: null, layers: new Map(), q: '', letter: '', all: false, mode: 'countries' };
+// show: was die Karte zeigt, Länder (an) und Hauptstädte (aus)
+const TRAVEL = { map: null, layers: new Map(), q: '', letter: '', all: false, show: { c: true, k: false } };
 const CONTINENTS = ['Europa', 'Asien', 'Afrika', 'Nordamerika', 'Südamerika', 'Ozeanien'];
 const CAP_KM = 10;
 let WORLD = null;
@@ -2254,7 +2254,6 @@ function travelStyle(r) {
 }
 // Punkt für kleine Staaten: ohne Rand, damit er nicht wie eine Hauptstadt aussieht
 const smallStyle = r => ({ fillColor: r.been ? T_ON : T_OFF, fillOpacity: 1, stroke: false, radius: 4.5 });
-const TRAVEL_MODES = [['countries', 'Nur Länder'], ['caps', 'Nur Hauptstädte'], ['both', 'Länder und Hauptstädte']];
 function capStyle(r) {
   return r.cap
     ? { radius: 3.5, fillColor: '#000000', fillOpacity: 1, color: '#000000', weight: 1 }
@@ -2279,7 +2278,19 @@ async function renderTravel(el) {
         <button type="button" class="btn soft t-allbtn" id="t-all" data-action="travel-all" aria-expanded="false" aria-controls="t-rows">Alle Länder anzeigen</button>
         <ul class="t-rows" id="t-rows" aria-live="polite"></ul>
       </section>`;
-    $('#t-q', el).addEventListener('input', e => { TRAVEL.q = e.target.value; travelListUpdate(); });
+    $('#t-q', el).addEventListener('input', e => {
+      TRAVEL.q = e.target.value;
+      travelListUpdate();
+      // Kurz warten, bis fertig getippt ist, dann zeigt die Karte das gefundene Land
+      clearTimeout(TRAVEL.seek);
+      TRAVEL.seek = setTimeout(travelSeek, 350);
+    });
+    // Enter: zusätzlich zur Karte hochscrollen
+    $('#t-q', el).addEventListener('keydown', e => {
+      if (e.key !== 'Enter') return;
+      clearTimeout(TRAVEL.seek);
+      if (travelSeek()) $('.t-mapbox')?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'center' });
+    });
   } else {
     el.querySelectorAll('[data-action=map-filter]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.f === 'visited')));
   }
@@ -2315,35 +2326,44 @@ function paintTravelMap(box, st) {
       maxBounds: [[-62, -200], [86, 200]], maxBoundsViscosity: 0.8, scrollWheelZoom: false, zoomControl: false,
     });
     L.control.zoom({ zoomInTitle: 'Vergrößern', zoomOutTitle: 'Verkleinern' }).addTo(m);
-    // Oben rechts: „Ganze Welt“ öffnet eine Auswahl, was die Karte zeigt. Eine Wahl zeigt die ganze Welt in dieser Ansicht.
+    // Oben rechts: „Anzeigen“ öffnet eine Liste mit Häkchen für Länder und Hauptstädte und dem Sprung zur ganzen Welt
     const Home = L.Control.extend({
       onAdd() {
         const d = L.DomUtil.create('div', 't-ctl');
-        d.innerHTML = `<button type="button" class="t-home" aria-haspopup="true" aria-expanded="false" aria-controls="t-menu">Ganze Welt<i aria-hidden="true"></i></button>
-          <div class="t-menu" id="t-menu" role="menu" aria-label="Karte zeigt" hidden>${TRAVEL_MODES.map(([k, t]) => `<button type="button" role="menuitemradio" data-mode="${k}" aria-checked="${TRAVEL.mode === k}">${t}</button>`).join('')}</div>`;
+        d.innerHTML = `<button type="button" class="t-home" aria-haspopup="true" aria-expanded="false" aria-controls="t-menu">Anzeigen<i aria-hidden="true"></i></button>
+          <div class="t-menu" id="t-menu" role="menu" aria-label="Was die Karte zeigt" hidden>
+            <button type="button" role="menuitemcheckbox" data-show="c" aria-checked="${TRAVEL.show.c}">Länder</button>
+            <button type="button" role="menuitemcheckbox" data-show="k" aria-checked="${TRAVEL.show.k}">Hauptstädte</button>
+            <hr>
+            <button type="button" role="menuitem" class="t-world">Ganze Welt</button>
+          </div>`;
         L.DomEvent.disableClickPropagation(d);
         L.DomEvent.disableScrollPropagation(d);
         const btn = d.querySelector('.t-home'), menu = d.querySelector('.t-menu');
         const show = on => {
           menu.hidden = !on;
           btn.setAttribute('aria-expanded', String(on));
-          if (on) menu.querySelector('[aria-checked=true]')?.focus();
+          if (on) menu.querySelector('button')?.focus();
         };
         btn.addEventListener('click', () => show(menu.hidden));
         menu.addEventListener('click', e => {
-          const it = e.target.closest('[data-mode]');
+          const it = e.target.closest('button');
           if (!it) return;
-          TRAVEL.mode = it.dataset.mode;
-          menu.querySelectorAll('[data-mode]').forEach(b => b.setAttribute('aria-checked', String(b === it)));
-          show(false);
-          btn.focus();
-          applyTravelMode();
-          m.fitBounds(WORLD_VIEW);
+          if (it.dataset.show) {
+            // Häkchen setzen oder entfernen, die Liste bleibt offen
+            TRAVEL.show[it.dataset.show] = !TRAVEL.show[it.dataset.show];
+            it.setAttribute('aria-checked', String(TRAVEL.show[it.dataset.show]));
+            applyTravelMode();
+          } else {
+            show(false);
+            btn.focus();
+            m.fitBounds(WORLD_VIEW);
+          }
         });
         d.addEventListener('keydown', e => {
           if (e.key === 'Escape' && !menu.hidden) { show(false); btn.focus(); }
           if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && !menu.hidden) {
-            const items = [...menu.querySelectorAll('[data-mode]')], i = items.indexOf(document.activeElement);
+            const items = [...menu.querySelectorAll('button')], i = items.indexOf(document.activeElement);
             items[(i + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length].focus();
             e.preventDefault();
           }
@@ -2381,15 +2401,15 @@ function paintTravelMap(box, st) {
   applyTravelMode(st);
 }
 
-// Farben und sichtbare Punkte je nach Auswahl: Nur Länder (Standard), Nur Hauptstädte oder beides
+// Farben und sichtbare Punkte je nach Häkchen: Länder (Standard an), Hauptstädte (Standard aus)
 function applyTravelMode(st = travelState()) {
   const m = TRAVEL.map;
   if (!m) return;
-  const showC = TRAVEL.mode !== 'caps', showK = TRAVEL.mode !== 'countries';
+  const showC = TRAVEL.show.c, showK = TRAVEL.show.k;
   for (const [iso, ly] of TRAVEL.layers) {
     const r = st.byIso.get(iso);
-    // Bei „Nur Hauptstädte“ bleiben alle Länder grau, damit nur die Punkte etwas aussagen
-    ly.poly?.setStyle(showC ? travelStyle(r) : { ...travelStyle(r), fillColor: T_OFF });
+    // Ohne Häkchen bei Länder bleiben alle Länder grau, damit nur die Hauptstädte etwas aussagen
+    ly.poly?.setStyle({ ...(showC ? travelStyle(r) : { ...travelStyle(r), fillColor: T_OFF }), ...(TRAVEL.hi === iso ? T_HI : {}) });
     if (ly.small) { ly.small.setStyle(smallStyle(r)); if (showC) ly.small.addTo(m); else ly.small.remove(); }
     ly.cap.setStyle(capStyle(r));
     ly.cap.setRadius(capStyle(r).radius);
@@ -2403,13 +2423,53 @@ function applyTravelMode(st = travelState()) {
     + (showK ? '<p><span><i class="t-dot on"></i>Hauptstadt besucht</span><span><i class="t-dot"></i>Hauptstadt noch nicht</span></p>' : '');
 }
 
+// Gefundenes Land: dunkler, dicker Rand
+const T_HI = { color: '#1F2328', weight: 2.2, opacity: 1 };
+
+// Bestes Suchergebnis: genauer Treffer beim Land, dann bei der Hauptstadt, dann Land, das so anfängt, dann irgendein Treffer
+function travelBestHit() {
+  const q = fold(TRAVEL.q.trim());
+  if (q.length < 2 || !WORLD) return null;
+  const cs = WORLD.countries;
+  const byCap = c => fold(c.cap.name) === q || fold(c.cap.name).startsWith(q);
+  const co = cs.find(c => fold(c.name) === q) || cs.find(c => fold(c.cap.name) === q)
+    || cs.find(c => fold(c.name).startsWith(q)) || cs.find(c => SEARCH_ALIAS[c.iso]?.split(' ').includes(q)) || cs.find(c => fold(c.cap.name).startsWith(q))
+    || cs.find(c => fold(c.name).includes(q) || fold(c.cap.name).includes(q) || SEARCH_ALIAS[c.iso]?.includes(q));
+  return co ? { co, cap: !fold(co.name).startsWith(q) && byCap(co) } : null;
+}
+
+// Karte zum gesuchten Land (bzw. zur gesuchten Hauptstadt) bewegen und das Land hervorheben
+function travelSeek() {
+  const m = TRAVEL.map, hit = travelBestHit();
+  const prev = TRAVEL.hi;
+  TRAVEL.hi = hit?.co.iso || null;
+  if (!m) return false;
+  if (prev !== TRAVEL.hi) applyTravelMode();
+  if (!hit) return false;
+  const { co } = hit;
+  const anim = { animate: !matchMedia('(prefers-reduced-motion: reduce)').matches };
+  if (hit.cap || !co.polys.length) { m.setView([co.cap.lat, co.cap.lon], Math.max(m.getZoom(), hit.cap ? 6 : 5.5), anim); return true; }
+  // Größte Teilfläche nehmen, damit Überseegebiete (z. B. bei Frankreich) die Ansicht nicht aufblähen
+  let best = null, area = -1;
+  for (const p of co.polys) {
+    const b = L.latLngBounds(p[0]);
+    const a = (b.getNorth() - b.getSouth()) * (b.getEast() - b.getWest());
+    if (a > area) { area = a; best = b; }
+  }
+  m.fitBounds(best, { ...anim, maxZoom: 6, padding: [24, 24] });
+  // Hervorgehobenen Rand über die Nachbarn legen, Hauptstädte bleiben obenauf
+  TRAVEL.layers.get(co.iso)?.poly?.bringToFront();
+  if (TRAVEL.show.k) for (const ly of TRAVEL.layers.values()) ly.cap.bringToFront();
+  return true;
+}
+
 // Hauptstadtnamen ab einer mittleren Zoomstufe, nur so viele, wie ohne Überlappen hinpassen.
 // Besuchte Hauptstädte und große Länder zuerst.
 function placeCapLabels() {
   const m = TRAVEL.map;
   if (!m || !TRAVEL.labels) return;
   TRAVEL.labels.clearLayers();
-  if (TRAVEL.mode === 'countries' || m.getZoom() < 3) return;
+  if (!TRAVEL.show.k || m.getZoom() < 3) return;
   const st = travelState(), size = m.getSize(), taken = [];
   const order = WORLD.countries.slice().sort((a, b) => (st.byIso.get(b.iso).cap - st.byIso.get(a.iso).cap) || (a.small - b.small));
   for (const co of order) {
