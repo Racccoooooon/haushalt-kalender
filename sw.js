@@ -1,5 +1,5 @@
 // Offline-Unterstützung: zuerst Netzwerk, sonst Cache. Dateien unter lib/ zuerst aus dem Cache.
-const CACHE = 'hk-v11';
+const CACHE = 'hk-v13';
 const SHELL = ['./', 'index.html', 'style.css', 'db.js', 'app.js', 'sync.js', 'lib/leaflet.js', 'lib/leaflet.css', 'lib/world.json', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', e => {
@@ -13,7 +13,8 @@ self.addEventListener('activate', e => {
 self.addEventListener('fetch', e => {
   const req = e.request;
   if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;
-  const fromCache = () => caches.match(req, { ignoreSearch: true }).then(r => r || caches.match('index.html'));
+  // Nur Seitenaufrufe bekommen ersatzweise die Startseite, nie fehlende Skripte, Bilder oder Daten
+  const fromCache = () => caches.match(req, { ignoreSearch: true }).then(r => r || (req.mode === 'navigate' ? caches.match('index.html') : undefined));
   // Bibliotheken und Länderdaten ändern sich nur mit neuer Cache-Version: direkt aus dem Speicher
   if (new URL(req.url).pathname.includes('/lib/')) {
     e.respondWith(caches.match(req, { ignoreSearch: true }).then(r => r || fetch(req)));

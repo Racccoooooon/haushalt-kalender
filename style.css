@@ -6,13 +6,13 @@
   --surface-2: #ECEEEA;
   --ink: #1C232E;
   --ink-2: #4A5260;
-  --muted: #6E7683;
+  --muted: #5F6774;
   --line: #E1E4DF;
   --line-strong: #CDD2CB;
   --accent: #2E7A68;
   --accent-ink: #FFFFFF;
   --accent-soft: #DCEBE5;
-  --danger: #C8443A;
+  --danger: #B23A31;
   --danger-soft: #F8E3E0;
   --toast-accent: #8FD9C4;
   --shadow: 0 1px 2px rgba(28, 35, 46, .06), 0 8px 24px rgba(28, 35, 46, .07);
@@ -52,6 +52,8 @@
 }
 
 *, *::before, *::after { box-sizing: border-box; }
+/* Notizfarbe als Fläche unter weißer Schrift: abgedunkelt, damit jede Farbe mindestens 4,5:1 erreicht */
+* { --c-solid: color-mix(in srgb, var(--c) 75%, #000); }
 html { -webkit-text-size-adjust: 100%; }
 body {
   margin: 0;
@@ -120,7 +122,7 @@ h1, h2, h3, p { margin: 0; }
   --size: 36px;
   width: var(--size); height: var(--size); border-radius: 50%;
   display: inline-grid; place-items: center; flex: none;
-  background: var(--c); color: #fff;
+  background: var(--c-solid); color: #fff;
   font: 700 calc(var(--size) * .44)/1 var(--font-round);
 }
 .avatar.lg { --size: 48px; }
@@ -239,7 +241,7 @@ h1, h2, h3, p { margin: 0; }
   font-size: 10.5px; font-weight: 600; line-height: 1;
 }
 .chip-t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.chip.done { background: var(--c); color: #fff; }
+.chip.done { background: var(--c-solid); color: #fff; }
 .chip.planned { box-shadow: inset 0 0 0 1.5px var(--c); color: var(--ink); background: color-mix(in srgb, var(--c) 8%, transparent); }
 .chip.overdue { box-shadow: inset 0 0 0 1.5px var(--danger); color: var(--danger); background: var(--danger-soft); }
 .chip.overdue::before { content: "!"; font-weight: 800; margin-right: 3px; }
@@ -528,11 +530,12 @@ select:focus { outline: none; border-color: var(--accent); }
 .recur .r-more, .recur .r-days { display: none; }
 .recur:not([data-freq=""]) .r-more { display: flex; }
 .recur:not([data-freq=""]) p.r-more { display: block; }
-.recur[data-freq="weekly"] .r-days { display: flex; }
-.r-days { flex-wrap: wrap; gap: 6px; }
+.recur[data-freq="weekly"] .r-days { display: grid; }
+/* Sieben gleich breite Spalten: „So“ rutscht auch in schmalen Fenstern nicht in eine neue Zeile */
+.r-days { grid-template-columns: repeat(7, minmax(0, 38px)); gap: 4px; justify-content: start; }
 .dchk { position: relative; cursor: pointer; }
 .dchk input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
-.dchk span { display: grid; place-items: center; width: 38px; height: 38px; border-radius: 50%; font-size: 13.5px; font-weight: 700; background: var(--bg); color: var(--ink-2); }
+.dchk span { display: grid; place-items: center; width: 100%; max-width: 38px; aspect-ratio: 1; height: auto; border-radius: 50%; font-size: 13.5px; font-weight: 700; background: var(--bg); color: var(--ink-2); }
 .dchk input:checked + span { background: var(--accent); color: var(--accent-ink); }
 .dchk input:focus-visible + span { outline: 2.5px solid var(--accent); outline-offset: 2px; }
 .recur .row .field { flex: 1 1 130px; }
@@ -606,7 +609,8 @@ form:has(input[name=kind][value=range]:checked) .st-seg { display: none; }
 }
 .add-hint { margin: -4px 0 12px; font-size: 13.5px; color: var(--muted); }
 /* Laufender Zeitraum: kräftiger gefüllt als ein geplanter */
-.chip.bar.planned.run { background: color-mix(in srgb, var(--c) 42%, var(--surface)); }
+/* ohne Rahmen, damit er nicht wie „überfällig“ (roter Rahmen) aussieht */
+.chip.bar.planned.run { background: color-mix(in srgb, var(--c) 42%, var(--surface)); border-color: transparent; }
 .check-ph { width: 44px; flex: none; }
 .pause-row small { display: block; font-weight: 400; color: var(--muted); margin-top: 2px; }
 .m-form:has(.recur:not([data-freq=""])) .pause-row { display: none; }
@@ -659,7 +663,7 @@ form:has(input[name=kind][value=range]:checked) .st-seg { display: none; }
   border: 2.5px solid #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, .35);
 }
 .mk.diary { border-radius: 50%; background: var(--accent); color: var(--accent-ink); }
-.mk.note { border-radius: 6px; background: var(--c); }
+.mk.note { border-radius: 6px; background: var(--c-solid); }
 .mk-dot { display: inline-block; width: 12px; height: 12px; flex: none; }
 .mk-dot.diary { border-radius: 50%; background: var(--accent); }
 .mk-dot.note { border-radius: 3px; background: var(--c, var(--muted)); }
@@ -817,7 +821,7 @@ input[type=time] { min-width: 0; width: 100%; -webkit-appearance: none; appearan
 .dp-hour:focus-visible { outline-offset: -2px; }
 .dp-now { position: absolute; left: 46px; right: 0; height: 2px; background: var(--danger); z-index: 2; pointer-events: none; }
 .dp-now::before { content: ""; position: absolute; left: -4px; top: -3px; width: 8px; height: 8px; border-radius: 50%; background: var(--danger); }
-.dp-ev { position: absolute; z-index: 1; display: flex; flex-direction: column; justify-content: flex-start; gap: 1px; padding: 3px 7px; overflow: hidden; border-radius: 6px; text-align: left; font-size: 12px; line-height: 1.2; color: var(--ink); background: color-mix(in srgb, var(--c) 18%, var(--surface)); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--c) 70%, transparent); }
+.dp-ev { position: absolute; z-index: 1; display: flex; flex-direction: column; justify-content: flex-start; gap: 1px; padding: 2px 7px; overflow: hidden; border-radius: 6px; text-align: left; font-size: 12px; line-height: 1.15; color: var(--ink); background: color-mix(in srgb, var(--c) 18%, var(--surface)); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--c) 70%, transparent); }
 .dp-ev b { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dp-ev small { font-size: 11px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
 .dp-ev.short { flex-direction: row; align-items: center; gap: 6px; padding-block: 0; }
@@ -853,3 +857,49 @@ button.d-title { background: none; border: 0; padding: 6px 0; text-align: left; 
 .cf-sum li { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 9px 12px; border-radius: 12px; background: var(--surface); box-shadow: var(--shadow); font-size: 14px; }
 .cf-sum span { color: var(--ink-2); }
 .dp-item:not(:has(.check)) { padding-left: 34px; }
+
+/* Mehrere Einträge derselben Notiz am Tag: Uhrzeit (Woche) bzw. Anzahl (Monat) am Chip */
+.chip-tm { flex-shrink: 0; margin-right: 6px; font-variant-numeric: tabular-nums; font-weight: 700; opacity: .85; }
+.chip-n { flex-shrink: 0; margin-left: 3px; font-variant-numeric: tabular-nums; font-weight: 800; }
+/* Tagesplan: Hinweis auf Termine außerhalb des Ausschnitts */
+.dp-wrap { position: relative; }
+.dp-more { position: absolute; left: 50%; z-index: 3; transform: translateX(-50%); padding: 4px 12px; border-radius: 999px; font-size: 12.5px; font-weight: 600; color: var(--ink); background: var(--surface-2); box-shadow: 0 1px 4px rgb(0 0 0 / .25), inset 0 0 0 1px var(--line); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.dp-more.up { top: 6px; }
+.dp-more.down { bottom: 6px; }
+.dp-more[hidden] { display: none; }
+/* Hinweis beim Eintragen direkt unter den Feldern */
+.add-time .add-hint { margin: 6px 0 0; }
+.add-msg { margin: 0 0 12px; padding: 8px 12px; border-radius: 8px; font-size: 13.5px; line-height: 1.35; color: var(--danger); background: var(--danger-soft); }
+.add-msg[hidden] { display: none; }
+/* Sonntag: ein weiterlaufender Balken endet am Zellenrand statt über den Kalender hinaus */
+.chip.bar.re { margin-right: 0; }
+/* Im Bearbeiten-Modus hebt sich die Status-Pille sonst kaum vom getönten Hintergrund ab */
+.drow.editing .tag { box-shadow: inset 0 0 0 1px var(--line-strong); }
+.add-hint.err { color: var(--danger); font-weight: 600; }
+.d-edit .t-err { margin: 4px 0 8px; }
+/* Schwebender Knopf zum Eintragen im Kalender, über der Tab-Leiste */
+.fab {
+  position: fixed; right: max(16px, calc((100vw - 1080px) / 2 + 16px)); bottom: calc(var(--tabbar-h) + var(--safe-b) + 16px); z-index: 15;
+  display: flex; align-items: center; gap: 6px; min-height: 52px; padding: 0 20px 0 16px; border-radius: 26px;
+  background: var(--accent); color: var(--accent-ink); font-weight: 700; font-size: 15px; box-shadow: var(--shadow-lg);
+}
+.fab svg { width: 22px; height: 22px; }
+.fab:active { transform: scale(.97); }
+.view:has(.fab) { padding-bottom: calc(var(--tabbar-h) + var(--safe-b) + 84px); }
+
+/* Große Bildschirme: mehr Termine je Tag sichtbar (passend zu MAXC in calendarHTML) */
+@media (min-width: 900px) and (min-height: 700px) {
+  .day { min-height: clamp(110px, calc((100dvh - 320px) / 6), 140px); }
+}
+@media (min-width: 1100px) and (min-height: 820px) {
+  .day { min-height: clamp(130px, calc((100dvh - 320px) / 6), 166px); }
+}
+
+/* Datumsfelder nebeneinander dürfen schrumpfen, statt sich auf dem Handy zu überlappen */
+.row .field input[type=date] { min-width: 0; width: 100%; }
+.row .field { min-width: 0; }
+/* Der Farbring der gewählten Farbe wird am Rand nicht abgeschnitten */
+.swatches { padding: 5px; margin: -5px; }
+/* Tagesplan: das Blatt nutzt die Höhe, damit der Stundenplan nicht in einem halben Fenster steckt */
+.sheet:has(#pane-plan:not([hidden])) { height: 92dvh; }
+.recur .row { align-items: flex-end; }

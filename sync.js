@@ -70,6 +70,9 @@ function cloudErrorText(status) {
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
+// GitHub erlaubt mit einem persönlichen Zugangsschlüssel etwa 5000 Anfragen pro Stunde, Schreibzugriffe zusätzlich
+// nur gebremst (ungefähr 80 pro Minute, 500 pro Stunde). Fotos werden einzeln hochgeladen: Bei vielen auf einmal
+// greift das Ratenlimit unten, und der Rest geht in der nächsten Runde hoch.
 async function gh(method, path, opts = {}) {
   for (let attempt = 0; ; attempt++) {
     try { return await ghOnce(method, path, opts); } catch (err) {
@@ -145,7 +148,7 @@ const mediaPath = (pid, m, encrypted) => `profiles/${pid}/media/${m.id}.${encryp
 function cloudDoc(profile, snap) {
   return {
     app: 'haushalt-kalender', version: 1, kind: 'online-backup',
-    profile: { id: profile.id, name: profile.name, color: profile.color, pin: profile.pin || null, createdAt: profile.createdAt, ...(profile.travel ? { travel: profile.travel } : {}) },
+    profile: { id: profile.id, name: profile.name, color: profile.color, metaAt: profile.metaAt || 0, pin: profile.pin || null, createdAt: profile.createdAt, ...(profile.travel ? { travel: profile.travel } : {}) },
     notes: snap.notes, entries: snap.entries,
     diary: snap.diary.map(d => ({ ...d })),
     media: snap.media.map(m => ({ id: m.id, date: m.date, type: m.type, mime: m.mime, duration: m.duration || 0, createdAt: m.createdAt })),
@@ -175,9 +178,24 @@ const stamp = o => o.updatedAt || o.createdAt || 0;
 
 // Felder mit eigenem Zeitstempel. Ändern zwei Geräte gleichzeitig verschiedene Felder (z. B. Text hier, Ort dort),
 // gewinnt pro Feld die neuere Änderung statt des ganzen Objekts.
-const FIELD_STAMPS = { diary: [['text', 'textAt'], ['loc', 'locAt']], entries: [['loc', 'locAt'], ['time', 'timeAt']] };
+const FIELD_STAMPS = { diary: [['text', 'textAt'], ['loc', 'locAt']], entries: [['loc', 'locAt'], ['time', 'timeAt'], ['status', 'statusAt']] };
+// Übersprungene Wiederholungstage: pro Tag gewinnt die neuere Wahl (skipAt), egal welche Fassung sonst gewinnt
+function mergeSkips(out, other) {
+  const at = other.skipAt || {};
+  const newer = Object.keys(at).filter(d => at[d] > (out.skipAt?.[d] || 0));
+  if (!newer.length) return;
+  if (out.recur) out.recur = { ...out.recur, skips: [...(out.recur.skips || [])] };
+  out.recurPast = (out.recurPast || []).map(r => ({ ...r, skips: [...(r.skips || [])] }));
+  out.skipAt = { ...(out.skipAt || {}) };
+  for (const d of newer) {
+    const on = !!ruleFor(other, d)?.skips?.includes(d), r = ruleFor(out, d);
+    if (r) r.skips = on ? [...new Set([...r.skips, d])] : r.skips.filter(x => x !== d);
+    out.skipAt[d] = at[d];
+  }
+}
 function mergeFields(st, base, other) {
   const out = { ...base };
+  if (st === 'notes') mergeSkips(out, other);
   for (const [f, at] of FIELD_STAMPS[st] || []) {
     if ((other[at] || 0) <= (base[at] || 0)) continue;
     if (other[f] === undefined) delete out[f]; else out[f] = other[f];
@@ -204,7 +222,19 @@ const sameObj = (a, b) => JSON.stringify(Object.entries(a).sort()) === JSON.stri
 async function mergeRemote(pid, remote, pc) {
   const deleted = { ...(remote.deleted || {}), ...tombs(pid) };
   store.set(tombKey(pid), deleted);
-  let travelChanged = false;
+  let travelChanged = false, profChanged = false;
+  // Name und Farbe: die neuere Änderung gewinnt. Die PIN bleibt je Gerät.
+  const rp = remote.profile;
+  if (rp && Number.isFinite(rp.metaAt) && typeof rp.name === 'string' && rp.name.trim()) {
+    const prof = await DB.get('profiles', pid);
+    if (prof && rp.metaAt > (prof.metaAt || 0) && (rp.name !== prof.name || rp.color !== prof.color)) {
+      const next = { ...prof, name: rp.name.trim().slice(0, 40), color: COLORS.some(c => c[0] === rp.color) ? rp.color : prof.color, metaAt: rp.metaAt };
+      await rawPut('profiles', next);
+      if (S.profile?.id === pid) Object.assign(S.profile, { name: next.name, color: next.color, metaAt: next.metaAt });
+      await loadProfiles();
+      profChanged = true;
+    }
+  }
   if (remote.profile?.travel) {
     const prof = await DB.get('profiles', pid);
     // Auch was gerade erst in dieser Sitzung eingetragen wurde, mit hineinnehmen
@@ -231,6 +261,52 @@ async function mergeRemote(pid, remote, pc) {
     for (const o of snap[st]) if (deleted[o.id]) del.push(o.id);
     if (put.length || del.length) changes[st] = { put, del };
   }
+  // Zwei Geräte haben offline dieselbe Notiz am selben Tag zur selben Uhrzeit eingetragen: nur einen behalten
+  const ec = changes.entries || { put: [], del: [] };
+  const finalE = new Map(snap.entries.map(o => [o.id, o]));
+  ec.del.forEach(id => finalE.delete(id));
+  ec.put.forEach(o => finalE.set(o.id, o));
+  const groups = new Map();
+  for (const o of finalE.values()) {
+    if (o.end && o.end > o.date) continue;
+    const k = `${o.noteId}|${o.date}|${validTime(o.time)?.from || ''}`;
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(o);
+  }
+  const dupes = new Set();
+  for (const g of groups.values()) {
+    if (g.length < 2) continue;
+    // Auf beiden Geräten dieselbe Wahl: erledigt vor geplant, dann die kleinere id
+    g.sort((a, b) => (a.status === 'done' ? 0 : 1) - (b.status === 'done' ? 0 : 1) || (a.id < b.id ? -1 : 1));
+    g.slice(1).forEach(o => dupes.add(o.id));
+  }
+  // Ein Gerät hat offline „ohne Uhrzeit“ eingetragen, das andere denselben Tag mit Uhrzeit: der Eintrag mit Uhrzeit
+  // ist der genauere. Nur wenn beide unabhängig entstanden sind (je nur auf einer Seite vorhanden).
+  const localIds = new Set(snap.entries.map(o => o.id)), remoteIds = new Set((remote.entries || []).map(o => o.id));
+  const oneSide = o => localIds.has(o.id) !== remoteIds.has(o.id);
+  const byDay = new Map();
+  for (const o of finalE.values()) {
+    if ((o.end && o.end > o.date) || dupes.has(o.id) || o.occ) continue;
+    const k = `${o.noteId}|${o.date}`;
+    if (!byDay.has(k)) byDay.set(k, []);
+    byDay.get(k).push(o);
+  }
+  for (const g of byDay.values()) {
+    const timed = g.filter(o => validTime(o.time)), plain = g.filter(o => !validTime(o.time));
+    if (timed.length !== 1 || !plain.length || !oneSide(timed[0])) continue;
+    for (const o of plain) {
+      if (!oneSide(o) || localIds.has(o.id) === localIds.has(timed[0].id)) continue;
+      if (o.status === 'done' && timed[0].status !== 'done') continue;
+      dupes.add(o.id);
+    }
+  }
+  if (dupes.size) {
+    dupes.forEach(id => { deleted[id] = Date.now(); });
+    store.set(tombKey(pid), deleted);
+    ec.put = ec.put.filter(o => !dupes.has(o.id));
+    ec.del = [...new Set([...ec.del, ...[...dupes].filter(id => snap.entries.some(o => o.id === id))])];
+    changes.entries = ec;
+  }
   // Medien: fehlende vom anderen Gerät herunterladen
   const haveMedia = new Set(snap.media.map(m => m.id));
   const mput = [];
@@ -245,7 +321,8 @@ async function mergeRemote(pid, remote, pc) {
   if (mput.length || mdel.length) changes.media = { put: mput, del: mdel };
   if (!Object.keys(changes).length) {
     if (travelChanged && S.profile?.id === pid && S.screen === 'app' && S.view === 'map') refreshTravel();
-    return travelChanged;
+    if (profChanged && (S.screen === 'profiles' || (S.profile?.id === pid && S.screen === 'app'))) render();
+    return travelChanged || profChanged;
   }
   for (const [st, c] of Object.entries(changes)) await rawBulk(st, c);
   // Medienanzahl je Tag neu zählen
@@ -257,8 +334,10 @@ async function mergeRemote(pid, remote, pc) {
   for (const [date, n] of counts) if (!diary.some(d => d.date === date)) fix.push({ id: `${pid}|${date}`, profileId: pid, date, text: '', mediaCount: n, updatedAt: 0 });
   if (fix.length) await rawBulk('diary', { put: fix });
   setPCloud(pid, { ...pCloud(pid), mediaDone: [...new Set([...(pCloud(pid).mediaDone || []), ...mput.map(m => m.id)])] });
+  if (profChanged && S.screen === 'profiles') render();
   if (S.profile?.id === pid && S.screen === 'app') {
     await loadProfileData();
+    if (profChanged) renderApp();
     renderView();
     if (S.selected) renderDayTasks();
     toast('Änderungen von einem anderen Gerät übernommen');
@@ -277,14 +356,26 @@ async function readRemoteDoc(path, pc) {
   return doc;
 }
 
-let cloudTimer = null;
+let cloudTimer = null, cloudTimerPid = null;
 let cloudBusy = null;
+
+// Eine noch ausstehende Sicherung sofort ausführen (z. B. beim Profilwechsel oder wenn die App in den Hintergrund geht)
+function cloudFlush() {
+  if (!cloudTimer) return;
+  clearTimeout(cloudTimer);
+  const pid = cloudTimerPid;
+  cloudTimer = cloudTimerPid = null;
+  if (pid) cloudSync(pid).catch(() => {});
+}
 
 function cloudSoon(delay = CLOUD_DELAY_MS) {
   const pid = S.profile?.id;
   if (!pid || !pCloud(pid)?.enabled) return;
+  // Wartet noch eine Sicherung für ein anderes Profil, geht sie nicht verloren
+  if (cloudTimer && cloudTimerPid !== pid) cloudFlush();
   clearTimeout(cloudTimer);
-  cloudTimer = setTimeout(() => { cloudTimer = null; cloudSync(pid).catch(() => {}); }, delay);
+  cloudTimerPid = pid;
+  cloudTimer = setTimeout(() => { cloudTimer = cloudTimerPid = null; cloudSync(pid).catch(() => {}); }, delay);
 }
 
 async function cloudSync(pid, { force = false } = {}) {
@@ -316,7 +407,25 @@ async function cloudSyncInner(pid, force, depth) {
       }
       done.add(m.id);
       await sleep(800); // GitHub erlaubt etwa 80 Uploads pro Minute
-      setPCloud(pid, { ...pCloud(pid), mediaDone: [...done] });
+      const paths = { ...(pCloud(pid).mediaPaths || {}), [m.id]: mediaPath(pid, m, pc.encrypted) };
+      setPCloud(pid, { ...pCloud(pid), mediaDone: [...done], mediaPaths: paths });
+    }
+    // 1b. Gelöschte Fotos und Sprachmemos auch online entfernen, frühestens 10 Minuten nach dem Löschen
+    // (so bleibt Zeit für „Rückgängig“). In der Versionsgeschichte des Speichers bleiben sie trotzdem.
+    {
+      const t = tombs(pid), have = new Set(snap.media.map(m => m.id));
+      const paths = { ...(pCloud(pid).mediaPaths || {}) };
+      let changed = false;
+      for (const [id, path] of Object.entries(paths)) {
+        if (have.has(id) || !t[id] || Date.now() - t[id] < 600000) continue;
+        const meta = await gh('GET', path);
+        if (meta?.sha) await gh('DELETE', path, { body: { message: 'Gelöscht', sha: meta.sha } });
+        delete paths[id];
+        done.delete(id);
+        changed = true;
+        await sleep(800);
+      }
+      if (changed) setPCloud(pid, { ...pCloud(pid), mediaDone: [...done], mediaPaths: paths });
     }
     // 2. Hat ein anderes Gerät inzwischen gesichert? Dann erst zusammenführen, nie blind überschreiben.
     const path = `profiles/${pid}/data.json`;
@@ -363,14 +472,22 @@ const rawBulk = DB.bulk;
 const STAMPED = ['notes', 'entries'];
 {
   const { put, del, bulk, replaceProfileData } = DB;
-  DB.put = async (st, o) => { if (STAMPED.includes(st)) o.updatedAt = Date.now(); const r = await put(st, o); cloudSoon(); return r; };
+  // Was (wieder) gespeichert wird, ist nicht mehr gelöscht – sonst löscht der nächste Abgleich ein „Rückgängig“ wieder
+  const untomb = ids => {
+    const t = S.profile && tombs(S.profile.id);
+    if (t && ids.some(id => t[id])) { ids.forEach(id => delete t[id]); store.set(tombKey(S.profile.id), t); }
+  };
+  DB.put = async (st, o) => {
+    if (STAMPED.includes(st)) o.updatedAt = Date.now();
+    if (st !== 'profiles') untomb([o.id]);
+    const r = await put(st, o); cloudSoon(); return r;
+  };
   DB.del = async (st, id) => { if (st !== 'profiles') addTombs(S.profile?.id, [id]); const r = await del(st, id); cloudSoon(); return r; };
   DB.bulk = async (st, ops) => {
     if (STAMPED.includes(st)) (ops.put || []).forEach(o => { o.updatedAt = Date.now(); });
     if (st !== 'profiles') addTombs(S.profile?.id, ops.del || []);
     // Wiederhergestelltes (Rückgängig) ist nicht mehr gelöscht
-    const t = S.profile && tombs(S.profile.id);
-    if (t && (ops.put || []).some(o => t[o.id])) { (ops.put || []).forEach(o => delete t[o.id]); store.set(tombKey(S.profile.id), t); }
+    if (st !== 'profiles') untomb((ops.put || []).map(o => o.id));
     const r = await bulk(st, ops); cloudSoon(); return r;
   };
   DB.replaceProfileData = async (pid, data = {}) => {
@@ -385,7 +502,7 @@ const STAMPED = ['notes', 'entries'];
   };
 }
 window.addEventListener('online', () => cloudSoon(1000));
-document.addEventListener('visibilitychange', () => { if (document.hidden && cloudTimer) { clearTimeout(cloudTimer); cloudTimer = null; cloudSync(S.profile?.id).catch(() => {}); } });
+document.addEventListener('visibilitychange', () => { if (document.hidden) cloudFlush(); });
 setInterval(() => { if (!document.hidden) cloudSoon(1000); }, 5 * 60000);
 
 function cloudState(pid = S.profile?.id) {
@@ -444,10 +561,12 @@ async function cloudDialog() {
   const pc = pCloud(p.id);
   if (pc?.enabled) return cloudManageDialog();
   const cfg = cloudCfg();
+  let existingEnc = null;
   const fd = await formDialog({
     title: 'Online-Sicherung einrichten',
     body: `
       <p class="help">Sichert „${esc(p.name)}“ automatisch in einem privaten GitHub-Speicher, sobald das Gerät online ist, mit Fotos und Sprachmemos. Geht das Handy verloren, holst du alles auf einem neuen Gerät zurück.</p>
+      <p class="help">Was du löschst, verschwindet auch aus der Online-Sicherung. Ältere Stände bleiben aber in der Versionsgeschichte des GitHub-Speichers, bis du ihn dort löschst.</p>
       ${tokenFields(cfg)}
       <fieldset class="field opt enc">
         <label class="check-row"><input type="checkbox" name="encrypt"><span><b>Mit eigenem Passwort verschlüsseln</b><small>Empfohlen, wenn der Online-Speicher einer anderen Person gehört. Dann kann nur lesen, wer das Passwort kennt. Vergisst du es, sind die Online-Daten nicht mehr lesbar. Lässt sich später nur durch Aus- und neu Einschalten ändern.</small></span></label>
@@ -457,14 +576,33 @@ async function cloudDialog() {
         </div>
       </fieldset>`,
     ok: 'Einrichten und sichern',
-    validate: fd => {
-      if (!readTokenFields(fd).token) return 'Bitte füge den Zugangsschlüssel von GitHub ein.';
-      if (!/^[\w.-]+\/[\w.-]+$/.test(readTokenFields(fd).repo)) return 'Der Speicherort hat die Form „Name/Repository“.';
+    validate: async fd => {
+      const cfgIn = readTokenFields(fd);
+      if (!cfgIn.token) return 'Bitte füge den Zugangsschlüssel von GitHub ein.';
+      if (!/^[\w.-]+\/[\w.-]+$/.test(cfgIn.repo)) return 'Der Speicherort hat die Form „Name/Repository“.';
       if (fd.get('encrypt')) {
         if ((fd.get('pw') || '').length < 8) return 'Das Passwort braucht mindestens 8 Zeichen.';
         if (fd.get('pw') !== fd.get('pw2')) return 'Die beiden Passwörter sind nicht gleich.';
       }
-      return checkRepoMsg(readTokenFields(fd));
+      const repoErr = await checkRepoMsg(cfgIn);
+      if (repoErr) return repoErr;
+      // Liegt schon eine verschlüsselte Sicherung dieses Profils online (z. B. vom anderen Gerät),
+      // gilt deren Salt. Sonst entstünde ein neuer Schlüssel und die Sicherung bräche mit „anderes Passwort“ ab.
+      existingEnc = null;
+      let remote = null;
+      try {
+        const raw = await gh('GET', `profiles/${p.id}/data.json`, { raw: true, cfg: cfgIn });
+        remote = raw && JSON.parse(new TextDecoder().decode(raw));
+      } catch { remote = null; }
+      if (!remote?.encrypted) return '';
+      if (!fd.get('encrypt')) return 'Online liegt schon eine verschlüsselte Sicherung von diesem Profil. Setz den Haken und gib das Passwort von damals ein.';
+      $('.m-form .m-error').textContent = 'Passwort wird geprüft …';
+      try {
+        const key = await deriveKey(fd.get('pw'), remote.salt, remote.iter || 310000);
+        await decryptBytes(key, b64ToBytes(remote.data));
+        existingEnc = { key, salt: remote.salt, iter: remote.iter || 310000 };
+        return '';
+      } catch { return 'Das Passwort passt nicht zur vorhandenen Online-Sicherung von diesem Profil.'; }
     },
   });
   if (!fd) return;
@@ -473,9 +611,12 @@ async function cloudDialog() {
   const conf = { enabled: true, encrypted: false, mediaDone: [], lastHash: null, dataSha: null, lastSyncAt: null, lastError: null };
   if (fd.get('encrypt')) {
     conf.encrypted = true;
-    conf.salt = bytesToB64(crypto.getRandomValues(new Uint8Array(16)));
-    conf.iter = KDF_ITER;
-    conf.key = await deriveKey(fd.get('pw'), conf.salt);
+    if (existingEnc) Object.assign(conf, existingEnc);
+    else {
+      conf.salt = bytesToB64(crypto.getRandomValues(new Uint8Array(16)));
+      conf.iter = KDF_ITER;
+      conf.key = await deriveKey(fd.get('pw'), conf.salt);
+    }
   }
   // Liegt schon eine Sicherung dieses Profils dort, wird sie beim ersten Lauf zusammengeführt (dataSha bleibt leer).
   setPCloud(p.id, conf);
@@ -509,7 +650,7 @@ async function cloudManageDialog() {
       <div class="menu-group">
         <button class="mitem danger" data-action="cloud-off">Online-Sicherung ausschalten</button>
       </div>
-      <button class="btn soft wide" data-action="close-modal">Schließen</button>
+      <button class="btn soft wide" data-action="profile-menu">Zurück</button>
     </div>`);
 }
 
@@ -612,20 +753,23 @@ async function cloudRestore() {
   const iter = pick.doc.iter || 310000;
   const before = exists ? await DB.snapshotProfile(pid) : null;
   const media = [];
+  let broken = 0;
   for (let i = 0; i < doc.media.length; i++) {
     const m = doc.media[i];
     toast(`Fotos und Sprachmemos werden geladen: ${i + 1} von ${doc.media.length}`);
     let bytes;
     try { bytes = await gh('GET', mediaPath(pid, m, !!key), { raw: true }); } catch (err) { toast(err.message); return; }
-    if (!bytes) continue;
-    if (key) bytes = await decryptBytes(key, bytes);
+    if (!bytes) { broken++; continue; }
+    // Eine einzelne beschädigte Datei bricht nicht das ganze Wiederherstellen ab
+    if (key) { try { bytes = await decryptBytes(key, bytes); } catch { broken++; continue; } }
     media.push({ ...m, profileId: pid, blob: new Blob([bytes], { type: m.mime || (m.type === 'audio' ? 'audio/mp4' : 'image/jpeg') }) });
   }
   const counts = new Map();
   media.forEach(m => counts.set(m.date, (counts.get(m.date) || 0) + 1));
   const diary = (doc.diary || []).map(d => ({ ...d, profileId: pid, id: `${pid}|${d.date}`, mediaCount: counts.get(d.date) || 0 }));
   for (const [date, n] of counts) if (!diary.some(d => d.date === date)) diary.push({ id: `${pid}|${date}`, profileId: pid, date, text: '', mediaCount: n, updatedAt: Date.now() });
-  const profile = { ...(exists || {}), id: pid, name: prof.name, color: prof.color, pin: prof.pin || null, createdAt: prof.createdAt || Date.now(), lastBackupAt: Date.now() };
+  // Die PIN gehört zum Gerät: ein vorhandenes Profil behält seine, ein neu angelegtes übernimmt die gesicherte
+  const profile = { ...(exists || {}), id: pid, name: prof.name, color: prof.color, metaAt: prof.metaAt || 0, pin: exists ? exists.pin || null : prof.pin || null, createdAt: prof.createdAt || Date.now(), lastBackupAt: Date.now() };
   if (prof.travel) profile.travel = mergeTravel(exists?.travel, prof.travel);
   try {
     await rawPut('profiles', profile);
@@ -638,6 +782,7 @@ async function cloudRestore() {
     toast(err?.name === 'QuotaExceededError' ? 'Wiederherstellen abgebrochen: Der Speicher reicht nicht.' : 'Wiederherstellen abgebrochen.');
     return;
   }
+  const beforeTombs = store.get(tombKey(pid), {}), beforeCloud = pCloud(pid);
   const plainHash = await sha256Hex(textBytes(JSON.stringify(cloudDoc(profile, await DB.snapshotProfile(pid)))));
   store.set(tombKey(pid), doc.deleted || {});
   setPCloud(pid, { enabled: true, encrypted: !!key, key, salt, iter, mediaDone: media.map(m => m.id), lastHash: plainHash, dataSha: null, lastSyncAt: Date.now(), lastError: null });
@@ -647,9 +792,17 @@ async function cloudRestore() {
   S.profile = null;
   await loadProfiles();
   await pickProfile(pid);
-  toast(`„${profile.name}“ wiederhergestellt`, before && (async () => {
+  const msg = `„${profile.name}“ wiederhergestellt${broken ? `. ${broken === 1 ? 'Ein Foto oder Sprachmemo ließ' : `${broken} Fotos oder Sprachmemos ließen`} sich nicht laden.` : ''}`;
+  toast(msg, before && (async () => {
+    // Alles wie vorher: Daten, Profil (Name, Farbe, PIN) und der Stand der Online-Sicherung
+    await rawPut('profiles', exists);
     await DB.replaceProfileData(pid, before);
-    if (S.profile?.id === pid) { await loadProfileData(); render(); }
+    store.set(tombKey(pid), beforeTombs);
+    setPCloud(pid, beforeCloud);
+    if (S.profile?.id === pid) Object.assign(S.profile, exists);
+    await loadProfiles();
+    if (S.profile?.id === pid) await loadProfileData();
+    render();
   }));
 }
 
