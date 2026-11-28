@@ -903,3 +903,25 @@ button.d-title { background: none; border: 0; padding: 6px 0; text-align: left; 
 /* Tagesplan: das Blatt nutzt die Höhe, damit der Stundenplan nicht in einem halben Fenster steckt */
 .sheet:has(#pane-plan:not([hidden])) { height: 92dvh; }
 .recur .row { align-items: flex-end; }
+
+/* Handy: der Tag füllt den ganzen Bildschirm. Zurück zum Kalender nur über das X. */
+@media (max-width: 699px), (pointer: coarse) and (max-height: 500px) {
+  .sheet, .sheet:has(#pane-plan:not([hidden])) {
+    top: 0; height: 100dvh; max-height: none; border-radius: 0; box-shadow: none;
+    padding-top: var(--safe-t);
+  }
+  .grabber { display: none; }
+  .sheet-head { padding-top: 14px; }
+  #sheet-layer .backdrop { pointer-events: none; }
+  /* Der Stundenplan nutzt die freie Höhe, statt nach 8 Stunden zu enden */
+  .dp-scroll { max-height: calc(100dvh - var(--safe-t) - 330px); min-height: 264px; }
+  /* Der Kalender dahinter scrollt nicht mit (iOS ignoriert overflow: hidden am body) */
+  body.sheet-open { position: fixed; left: 0; right: 0; overflow: hidden; }
+}
+.drow.flash { animation: rowflash 1.6s ease-out; }
+@keyframes rowflash { 0%, 40% { background: var(--accent-soft); } 100% { background: transparent; } }
+@media (prefers-reduced-motion: reduce) { .drow.flash { animation: none; background: var(--accent-soft); } }
+.add-recur { margin-top: 4px; }
+.add-recur .recur { margin: 0; }
+.d-edit-note { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+.note { scroll-margin-top: calc(var(--safe-t) + 64px); scroll-margin-bottom: calc(var(--tabbar-h) + var(--safe-b) + 16px); }

@@ -35,6 +35,8 @@ const store = {
   del(k) { try { localStorage.removeItem(k); } catch { /* egal */ } },
 };
 
+const MONTH_SHORT = ['Jan', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'];
+const MONTH_LONG = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
 function isoWeek(d) {
   const t = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
   const day = t.getUTCDay() || 7;
@@ -556,7 +558,7 @@ function calendarHTML() {
         </div>
         <div class="cal-nav">
           <button class="icon-btn" data-action="cal-prev" aria-label="${S.calMode === 'month' ? 'Vorheriger Monat' : 'Vorherige Woche'}">${ICON.left}</button>
-          <button class="btn soft sm" data-action="cal-today">Heute</button>
+          <button class="btn soft sm" data-action="cal-today" aria-label="${S.calMode === 'month' ? `Zum aktuellen Monat, ${MONTH_LONG[new Date().getMonth()]}` : `Zur aktuellen Woche, KW ${isoWeek(new Date())}`}">${S.calMode === 'month' ? MONTH_SHORT[new Date().getMonth()] : `KW ${isoWeek(new Date())}`}</button>
           <button class="icon-btn" data-action="cal-next" aria-label="${S.calMode === 'month' ? 'Nächster Monat' : 'Nächste Woche'}">${ICON.right}</button>
         </div>
       </div>
@@ -776,6 +778,8 @@ async function openDay(ds, keepReturn = false) {
   S.addEnd = null;
   S.addStart = null;
   S.addTime = null;
+  S.addRecur = false;
+  S.addRecurVal = null;
   S.dayTab = 'plan';
   S.editEntry = null;
   S.planScrolled = false;
@@ -817,6 +821,11 @@ async function openDay(ds, keepReturn = false) {
     </div>`;
   sheetLayer.hidden = false;
   sheetOpen = true;
+  if (!document.body.classList.contains('sheet-open')) {
+    // Auf dem Handy ist der body solange fixiert: die Scrollposition des Kalenders merken
+    S.sheetScrollY = scrollY;
+    document.body.style.top = `-${scrollY}px`;
+  }
   document.body.classList.add('sheet-open');
   // Die Zurück-Taste (Browser, Android) schließt den Tag statt die App zu verlassen
   if (history.state?.hk !== 'sheet') history.pushState({ hk: 'sheet' }, '');
@@ -834,6 +843,9 @@ function renderDayTasks() {
   // Schon getippter Name einer neuen Notiz bleibt beim Neuzeichnen erhalten (z. B. nach Ändern von „Bis“)
   const typed = $('#day-new-title')?.value || '';
   const focusId = el.contains(document.activeElement) ? document.activeElement.id : '';
+  // Halb ausgefüllte Wiederholung bleibt beim Neuzeichnen erhalten
+  const rf = S.addRecur && $('#add-recur-form');
+  if (rf) S.addRecurVal = readRecur(new FormData(rf)) || { freq: '', start: S.selected };
   renderDayTasksInner(el);
   if (focusId) $(`#${focusId}`)?.focus({ preventScroll: true });
   if (typed && $('#day-new-title') && S.selected === S.typedFor) $('#day-new-title').value = typed;
@@ -845,7 +857,7 @@ function renderDayTasksInner(el) {
   // Erst Termine ohne Uhrzeit, dann nach Uhrzeit, sonst nach Name
   const list = entriesForDay(ds).sort((a, b) => (timeOf(a)?.from || '').localeCompare(timeOf(b)?.from || '') || noteById(a.noteId).title.localeCompare(noteById(b.noteId).title, 'de'));
   // Bei „Zeitraum“ alle Notizen anbieten, der Start kann ja ein anderer Tag sein
-  const quick = S.addEnd !== null ? S.notes : S.notes.filter(n => !list.some(e => e.noteId === n.id && !timeOf(e)));
+  const quick = S.addEnd !== null || S.addRecur ? S.notes : S.notes.filter(n => !list.some(e => e.noteId === n.id && !timeOf(e)));
   el.innerHTML = `
     ${list.length ? `<ul class="dlist">${list.map(e => {
       const n = noteById(e.noteId);
@@ -859,7 +871,7 @@ function renderDayTasksInner(el) {
       </li>${editing ? entryEditor(e, n) : ''}`;
     }).join('')}</ul>` : '<p class="empty">Für diesen Tag ist noch kein Termin eingetragen.</p>'}
     <div class="add-box">
-      ${S.addEnd !== null ? '' : `<div class="add-row">
+      ${S.addEnd !== null || S.addRecur ? '' : `<div class="add-row">
         <span class="add-label">Eintragen als</span>
         <div class="seg sm" role="group" aria-label="Status für neue Einträge">
           <button data-action="add-status" data-s="done" aria-pressed="${S.addStatus === 'done'}">Erledigt</button>
@@ -868,16 +880,19 @@ function renderDayTasksInner(el) {
       </div>`}
       <div class="add-row">
         <span class="add-label">Für</span>
-        <div class="seg sm" role="group" aria-label="Einzelner Tag oder Zeitraum">
-          <button data-action="add-range" data-r="0" aria-pressed="${S.addEnd === null}">Einzelner Tag</button>
+        <div class="seg sm" role="group" aria-label="Einzelner Tag, Zeitraum oder Wiederholung">
+          <button data-action="add-range" data-r="0" aria-pressed="${S.addEnd === null && !S.addRecur}">Einzelner Tag</button>
           <button data-action="add-range" data-r="1" aria-pressed="${S.addEnd !== null}">Zeitraum</button>
+          <button data-action="add-range" data-r="2" aria-pressed="${!!S.addRecur}">Wiederholen</button>
         </div>
       </div>
       ${S.addEnd !== null ? `<div class="row dates add-end">
         <label class="field"><span>Von</span><input type="date" id="add-start" value="${dayStart()}"></label>
         <label class="field"><span>Bis</span><input type="date" id="add-end" value="${S.addEnd}" min="${iso(addDays(parse(dayStart()), 1))}"></label>
       </div>
-      <p class="add-hint${S.addEnd && S.addEnd < dayStart() ? ' err" role="alert' : ''}">${S.addEnd && S.addEnd < dayStart() ? 'Das Ende liegt vor dem Start.' : S.addEnd ? `${fmtSpan({ date: dayStart(), end: S.addEnd })}, ${dayDiff(S.addEnd, dayStart()) + 1} Tage. Tippe jetzt auf eine Notiz oder gib eine neue ein.` : 'Wähle zuerst das Ende, dann tippe auf eine Notiz.'}</p>` : `
+      <p class="add-hint${S.addEnd && S.addEnd < dayStart() ? ' err" role="alert' : ''}">${S.addEnd && S.addEnd < dayStart() ? 'Das Ende liegt vor dem Start.' : S.addEnd ? `${fmtSpan({ date: dayStart(), end: S.addEnd })}, ${dayDiff(S.addEnd, dayStart()) + 1} Tage. Tippe jetzt auf eine Notiz oder gib eine neue ein.` : 'Wähle zuerst das Ende, dann tippe auf eine Notiz.'}</p>` : S.addRecur ? `
+      <form id="add-recur-form" class="add-recur" novalidate onsubmit="return false">${recurFields(S.addRecurVal || { freq: 'weekly', start: ds, days: [wdIdx(parse(ds))] }, true)}</form>
+      <p class="add-hint">Tippe jetzt auf eine Notiz oder gib eine neue ein. Sie wiederholt sich dann so wie oben eingestellt.</p>` : `
       <fieldset class="field add-time">
         <legend>Uhrzeit (optional)</legend>
         <div class="row times">
@@ -901,7 +916,7 @@ function renderDayTasksInner(el) {
 function entryEditor(e, n) {
   if (isRange(e)) {
     return `<li class="d-edit"><p class="help">Zeiträume über mehrere Tage haben keine Uhrzeit.</p>
-      <div class="d-edit-act"><button type="button" class="btn ghost sm" data-action="edit-range" data-id="${e.id}">Zeitraum ändern</button></div></li>`;
+      <div class="d-edit-act"><button type="button" class="btn ghost sm" data-action="edit-range" data-id="${e.id}">Zeitraum ändern</button></div>${noteActions(n)}</li>`;
   }
   const t = timeOf(e);
   return `<li class="d-edit"><form data-submit="entry-time" data-id="${e.id}" novalidate>
@@ -915,7 +930,16 @@ function entryEditor(e, n) {
       ${t ? `<button type="button" class="btn ghost sm" data-action="entry-time-clear" data-id="${e.id}">Ohne Uhrzeit</button>` : ''}
       <button class="btn primary sm">Uhrzeit speichern</button>
     </div>
-  </form></li>`;
+  </form>${noteActions(n)}</li>`;
+}
+
+// Dieselben Möglichkeiten wie unter „Notizen“: Notiz bearbeiten (Name, Farbe, Wiederholung), dort öffnen, löschen
+function noteActions(n) {
+  return `<div class="d-edit-note">
+    <button type="button" class="btn ghost sm" data-action="edit-note" data-id="${n.id}">Notiz bearbeiten</button>
+    <button type="button" class="btn ghost sm" data-action="open-in-notes" data-id="${n.id}">In Notizen öffnen</button>
+    <button type="button" class="btn danger sm" data-action="delete-note" data-id="${n.id}">Notiz löschen</button>
+  </div>`;
 }
 
 // Uhrzeit eines Termins speichern. Bei einem wiederkehrenden Termin an der Wiederholung, sonst am Eintrag.
@@ -1065,15 +1089,19 @@ function showDayTab() {
   if (S.dayTab === 'plan') renderDayPlan();
 }
 
-function openEntryEditor(id) {
+// Ein Termin aus dem Tagesplan: in der normalen Terminliste zeigen und kurz hervorheben, ohne gleich zu bearbeiten
+function showEntryInList(id) {
   S.dayTab = 'tasks';
-  S.editEntry = id;
+  S.editEntry = null;
   renderDayTasks();
   showDayTab();
   const row = document.querySelector(`.drow[data-row="${CSS.escape(id)}"]`);
-  row?.scrollIntoView({ block: 'center', behavior: 'instant' });
-  (row?.nextElementSibling?.querySelector('input[name=from]') || row?.querySelector('.d-title'))?.focus({ preventScroll: true });
+  if (!row) return;
+  row.scrollIntoView({ block: 'center', behavior: 'instant' });
+  row.classList.add('flash');
+  row.querySelector('.d-title')?.focus({ preventScroll: true });
 }
+
 
 function renderMedia() {
   const el = $('#media-area');
@@ -1113,6 +1141,9 @@ function closeSheet() {
   if (S.rec) stopRec();
   sheetLayer.classList.remove('in');
   document.body.classList.remove('sheet-open');
+  document.body.style.top = '';
+  if (S.sheetScrollY) scrollTo(0, S.sheetScrollY);
+  S.sheetScrollY = 0;
   const done = () => {
     if (sheetOpen) return; // inzwischen wieder geöffnet
     sheetLayer.hidden = true;
@@ -1324,6 +1355,70 @@ async function deleteMedia(id) {
 }
 
 /* ---------- Notizen & Einträge ändern ---------- */
+
+// Wiederholung aus dem Tagesfenster lesen. Fehler stehen direkt unter dem Formular.
+function dayRecurInput() {
+  const f = $('#add-recur-form');
+  if (!f) return null;
+  const fd = new FormData(f);
+  let err = fd.get('freq') ? recurError(fd) : 'Wähle aus, wie oft sich der Termin wiederholt.';
+  const un = fd.get('runtil');
+  if (!err && un && un < todayIso()) err = 'Das Enddatum liegt in der Vergangenheit. Wiederholungen gelten erst ab heute.';
+  const box = $('#add-msg');
+  if (box) { box.textContent = err; box.hidden = !err; }
+  if (err) return null;
+  // Auch an einem vergangenen Tag gilt die Wiederholung erst ab heute: keine rückwirkend verpassten Termine.
+  // Der gewählte Tag bleibt der Bezugspunkt (anchor), damit Wochen- und Monatsrhythmus stimmen.
+  const r = readRecur(fd);
+  if (r.start < todayIso()) r.start = todayIso();
+  return r;
+}
+
+// Eine Notiz wiederholt sich ab dem gewählten Tag. Eine bestehende Wiederholung wird ersetzt, aber nur
+// für die Zukunft: Frühere Termine bleiben, wie sie waren.
+async function applyDayRecur(n, r = dayRecurInput()) {
+  if (!r) return;
+  const today = todayIso(), from = r.start > today ? r.start : today;
+  if (n.recur && sameRecur(r, n.recur) && JSON.stringify(r.time || null) === JSON.stringify(n.recur.time || null)) {
+    toast(`„${n.title}“ wiederholt sich schon so: ${recurText(n.recur)}`);
+    return;
+  }
+  if (n.recur) {
+    const ok = await confirmDialog({
+      title: `Wiederholung von „${n.title}“ ersetzen?`,
+      text: `„${n.title}“ wiederholt sich schon: ${recurText(n.recur)}. Ab ${fmtShort(from)} gilt dann: ${recurText(r)}. Frühere Termine bleiben, wie sie waren.`,
+      ok: 'Wiederholung ersetzen',
+      danger: false,
+    });
+    if (!ok) return;
+  }
+  const n2 = noteById(n.id);
+  if (!n2) { toast(`„${n.title}“ wurde inzwischen gelöscht.`); return; }
+  const before = structuredClone({ recur: n2.recur ?? null, recurPast: n2.recurPast || [] });
+  const old = n2.recur;
+  if (old && old.start < from) {
+    const until = iso(addDays(parse(from), -1));
+    n2.recurPast = [...(n2.recurPast || []), { ...old, until: old.until && old.until < until ? old.until : until }];
+    n2.recur = { ...r, start: from };
+  } else {
+    n2.recur = old ? { ...r, start: from } : r;
+  }
+  // Schon übersprungene Tage ab dem Wechsel bleiben übersprungen
+  if (old) n2.recur.skips = (old.skips || []).filter(d => d >= n2.recur.start);
+  await DB.put('notes', n2);
+  S.addRecur = false;
+  S.addRecurVal = null;
+  refreshAll();
+  $('#day-new-title')?.focus({ preventScroll: true });
+  toast(`„${n2.title}“ wiederholt sich jetzt: ${recurText(n2.recur)}`, async () => {
+    const n3 = noteById(n.id);
+    if (!n3) return;
+    n3.recur = before.recur;
+    n3.recurPast = before.recurPast;
+    await DB.put('notes', n3);
+    refreshAll();
+  });
+}
 
 async function createNote(title, color, recur = null, pause = PAUSE_WORDS.test(title)) {
   const n = { id: uid(), profileId: S.profile.id, title: title.trim(), color: color || nextColor(), recur, createdAt: Date.now() };
@@ -1612,16 +1707,16 @@ function noteForm(n) {
     </fieldset>`}`;
 }
 
-function recurFields(r) {
+function recurFields(r, inline = false) {
   const freq = r?.freq || '';
   const start = r?.anchor || r?.start || todayIso();
   const days = r?.days || [wdIdx(new Date())];
   return `
     <fieldset class="field opt recur" data-freq="${freq}">
-      <legend>Wiederholen</legend>
+      ${inline ? '' : '<legend>Wiederholen</legend>'}
       <div class="row">
         <select name="freq" aria-label="Wie oft">
-          <option value="" ${freq === '' ? 'selected' : ''}>Nicht wiederholen</option>
+          ${inline ? '' : `<option value="" ${freq === '' ? 'selected' : ''}>Nicht wiederholen</option>`}
           <option value="daily" ${freq === 'daily' ? 'selected' : ''}>Nach Tagen</option>
           <option value="weekly" ${freq === 'weekly' ? 'selected' : ''}>An Wochentagen</option>
           <option value="monthly" ${freq === 'monthly' ? 'selected' : ''}>Jeden Monat am selben Tag</option>
@@ -1676,6 +1771,7 @@ const recurKey = r => r && JSON.stringify([r.freq, r.interval, r.freq === 'weekl
 const sameRecur = (a, b) => recurKey(a) === recurKey(b);
 
 document.addEventListener('change', e => {
+  if (e.target.closest('#add-recur-form')) { const m = $('#add-msg'); if (m && !m.hidden) { m.hidden = true; m.textContent = ''; } }
   const fs = e.target.closest('.recur');
   if (!fs) return;
   if (e.target.name === 'freq') {
@@ -1744,11 +1840,12 @@ async function editNoteDialog(id) {
   n.updatedAt = Date.now();
   await DB.put('notes', n);
   S.notes.sort((a, b) => a.title.localeCompare(b.title, 'de'));
-  renderView();
+  refreshAll();
   toast(fromToday ? 'Gespeichert. Die geänderte Wiederholung gilt ab heute, frühere Termine bleiben, wie sie waren.' : 'Änderungen gespeichert');
 }
 
 async function deleteNote(id) {
+  if (!noteById(id)) return;
   const n = noteById(id);
   const es = S.entries.filter(e => e.noteId === id);
   const ok = await confirmDialog({
@@ -1756,20 +1853,22 @@ async function deleteNote(id) {
     text: es.length ? `Die Notiz und ${es.length === 1 ? 'das eingetragene Datum' : `alle ${es.length} eingetragenen Daten`} verschwinden aus dem Kalender${n.recur ? ', ebenso die wiederkehrenden Termine' : ''}.` : n.recur ? 'Die Notiz und ihre wiederkehrenden Termine verschwinden aus dem Kalender.' : 'Die Notiz wird gelöscht.',
     ok: 'Notiz löschen',
   });
-  if (!ok) return;
+  if (!ok || !noteById(id)) return;
   await DB.del('notes', id);
   await DB.bulk('entries', { del: es.map(e => e.id) });
   S.notes = S.notes.filter(x => x.id !== id);
   S.entries = S.entries.filter(e => e.noteId !== id);
   if (S.openNote === id) S.openNote = null;
-  renderView();
+  if (S.editEntry && es.some(e => e.id === S.editEntry)) S.editEntry = null;
+  refreshAll();
+  if (sheetOpen) $('#day-new-title')?.focus({ preventScroll: true });
   toast(`„${n.title}“ gelöscht`, async () => {
     await DB.put('notes', n);
     await DB.bulk('entries', { put: es });
     S.notes.push(n);
     S.notes.sort((a, b) => a.title.localeCompare(b.title, 'de'));
     S.entries.push(...es);
-    renderView();
+    refreshAll();
   });
 }
 
@@ -3214,6 +3313,7 @@ const actions = {
   'add-status': el => { S.addStatus = el.dataset.s; renderDayTasks(); },
   'add-range': el => {
     S.addEnd = el.dataset.r === '1' ? (S.addEnd || '') : null;
+    S.addRecur = el.dataset.r === '2';
     renderDayTasks();
     if (S.addEnd !== null) $('#add-end')?.focus();
   },
@@ -3223,7 +3323,19 @@ const actions = {
     // Auf dem Handy nicht sofort die Tastatur öffnen: erst beim Antippen des Textfelds
     if (S.dayTab === 'diary' && !matchMedia('(pointer: coarse)').matches) $('#diary-text')?.focus({ preventScroll: true });
   },
-  'plan-open': el => openEntryEditor(el.dataset.id),
+  'plan-open': el => showEntryInList(el.dataset.id),
+  'open-in-notes': el => {
+    const id = el.dataset.id;
+    S.returnView = null;
+    closeSheet();
+    S.view = 'notes';
+    store.set('hk.view', S.view);
+    S.openNote = id;
+    renderApp();
+    const card = document.querySelector(`.note-head[data-id="${CSS.escape(id)}"]`);
+    card?.closest('.note')?.scrollIntoView({ block: 'start', behavior: 'instant' });
+    card?.focus({ preventScroll: true });
+  },
   'plan-add': () => {
     S.addEnd = null;
     S.editEntry = null;
@@ -3258,11 +3370,12 @@ const actions = {
   'entry-edit': el => {
     S.editEntry = S.editEntry === el.dataset.id ? null : el.dataset.id;
     renderDayTasks();
-    if (S.editEntry) document.querySelector(`.drow[data-row="${CSS.escape(S.editEntry)}"]`)?.nextElementSibling?.querySelector('input')?.focus();
-    else document.querySelector(`.drow[data-row="${CSS.escape(el.dataset.id)}"] .d-title`)?.focus();
+    // Der Fokus bleibt auf dem Termin: nicht gleich ins Uhrzeitfeld springen (öffnet auf dem Handy sonst die Zeitauswahl)
+    document.querySelector(`.drow[data-row="${CSS.escape(el.dataset.id)}"] .d-title`)?.focus({ preventScroll: true });
   },
   'entry-time-clear': el => setEntryTime(el.dataset.id, null),
   'quick-add': el => onceAdding(async () => {
+    if (S.addRecur) { const n = noteById(el.dataset.id); if (n) await applyDayRecur(n); return; }
     const end = dayEnd();
     if (end === false) return;
     const time = addTime();
@@ -3328,6 +3441,28 @@ const submits = {
   'day-new-note': form => onceAdding(async () => {
     const title = new FormData(form).get('title').trim();
     if (!title) { toast('Gib einen Namen für die neue Notiz ein, zum Beispiel „Wäsche gemacht“.'); $('#day-new-title')?.focus(); return; }
+    if (S.addRecur) {
+      const r = dayRecurInput();
+      if (!r) return;
+      const ex = S.notes.find(x => x.title.toLowerCase() === title.toLowerCase());
+      if (ex) { await applyDayRecur(ex, r); if (!S.addRecur && $('#day-new-title')) $('#day-new-title').value = ''; return; }
+      const n = await createNote(title, null, r);
+      $('#day-new-title').value = '';
+      S.addRecur = false;
+      S.addRecurVal = null;
+      refreshAll();
+      $('#day-new-title')?.focus({ preventScroll: true });
+      toast(`„${n.title}“ angelegt: ${recurText(r)}`, async () => {
+        // Auch Daten, die inzwischen zu dieser Notiz eingetragen wurden, mit entfernen
+        const es = S.entries.filter(e => e.noteId === n.id);
+        await DB.del('notes', n.id);
+        if (es.length) await DB.bulk('entries', { del: es.map(e => e.id) });
+        S.notes = S.notes.filter(x => x.id !== n.id);
+        S.entries = S.entries.filter(e => e.noteId !== n.id);
+        refreshAll();
+      });
+      return;
+    }
     const end = dayEnd();
     if (end === false) return;
     const time = addTime();
@@ -3422,6 +3557,9 @@ document.addEventListener('change', e => {
 
 $('#photo-input').addEventListener('change', e => { handlePhotos([...e.target.files]); e.target.value = ''; });
 $('#import-input').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) importBackup(f); });
+
+// Die App stellt die Scrollposition selbst wieder her (Tag schließen, In Notizen öffnen)
+if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
 
 // Zurück-Taste: erst ein offenes Fenster schließen, dann den Tag
 window.addEventListener('popstate', () => {
