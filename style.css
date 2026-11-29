@@ -648,9 +648,16 @@ form:has(input[name=kind][value=range]:checked) .st-seg { display: none; }
 .map-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; padding: 2px 0 10px; }
 .map-legend { display: flex; gap: 14px; font-size: 12.5px; font-weight: 600; color: var(--muted); }
 .map-legend span { display: inline-flex; align-items: center; gap: 6px; }
+/* Eigene Ebene für die Karte: Suchfeld, Hinweise und Kartenteile bleiben unter Profilmenü, Fenstern und Leisten */
+.view-map { isolation: isolate; }
 .map-find { position: relative; z-index: 700; margin: 0 0 10px; }
+.map-find-row { display: flex; gap: 8px; }
+.map-find-row input[type=search] { flex: 1; min-width: 0; }
+.map-day { position: relative; flex: none; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 12px; border: 1.5px solid var(--line-strong); background: var(--surface); color: var(--ink-2); cursor: pointer; }
+.map-day svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.map-day:focus-within { border-color: var(--accent); }
+.map-day input { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; min-height: 0; padding: 0; border: 0; cursor: pointer; }
 .map-find[hidden] { display: none; }
-.map-find input { width: 100%; }
 .map-hits { position: absolute; left: 0; right: 0; top: calc(100% + 6px); margin: 0; padding: 6px; list-style: none; max-height: min(52dvh, 420px); overflow-y: auto; background: var(--surface); border-radius: var(--r); box-shadow: var(--shadow); }
 .map-hits[hidden] { display: none; }
 .map-hit { width: 100%; display: flex; align-items: flex-start; gap: 10px; padding: 10px; border-radius: var(--r-sm); text-align: left; }
@@ -1034,3 +1041,7 @@ form:has(input[name=kind][value=recur]:checked) .st-seg { display: none; }
 .legal-link:hover { color: var(--ink-2); }
 .fineprint.legal-link { margin-top: 0; padding-top: 10px; }
 .menu-legal { display: block; text-align: center; font-size: 13px; padding: 4px 0 12px; }
+
+/* Profilmenü: Griff als Hinweis, dass man es nach unten wegwischen kann (nur auf Touch-Geräten) */
+.menu-grab { display: none; margin: -12px auto 12px; }
+@media (pointer: coarse) { .menu-grab { display: block; } }

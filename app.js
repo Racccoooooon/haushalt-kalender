@@ -2101,6 +2101,7 @@ function profileMenu() {
   const p = S.profile;
   openModal(`
     <div class="menu">
+      <div class="grabber menu-grab" aria-hidden="true"></div>
       <div class="menu-head">${avatar(p, 'lg')}<div><p class="menu-name">${esc(p.name)}</p><p class="menu-sub">${p.pin ? T('Mit PIN geschützt') : T('Ohne PIN')}</p></div></div>
       <div class="menu-group">
         <button class="mitem" data-action="switch-profile">${T('Profil wechseln')}</button>
@@ -2680,20 +2681,43 @@ const mapBar = f => `
     </div>
     ${f === 'visited' ? '' : `<div class="map-legend" aria-hidden="true"><span><i class="mk-dot diary"></i>${T('Tagebuch')}</span><span><i class="mk-dot note multi"></i>${T('Notizen (in Notizfarbe)')}</span></div>`}
   </div>
-  ${f === 'visited' ? '' : `<div class="map-find" ${f === 'diary' ? 'hidden' : ''}>
-    <input id="map-q" type="search" enterkeyhint="search" autocomplete="off" maxlength="80" placeholder="${T('Termine und Notizen durchsuchen')}" aria-label="${T('Termine und Notizen durchsuchen')}" aria-controls="map-hits" value="${esc(MAP.q)}">
+  ${f === 'visited' ? '' : `<div class="map-find">
+    <div class="map-find-row">
+      <input id="map-q" type="search" enterkeyhint="search" autocomplete="off" maxlength="80" placeholder="${T(mapFindLabel(f))}" aria-label="${T(mapFindLabel(f))}" aria-controls="map-hits" value="${esc(MAP.q)}">
+      <label class="map-day" title="${T('Tag wählen')}">${ICON.cal}<input id="map-day" type="date" aria-label="${T('Tag wählen')}"></label>
+    </div>
     <ul id="map-hits" class="map-hits" aria-label="${T('Suchergebnisse')}" hidden></ul>
   </div>`}`;
+const mapFindLabel = f => (f === 'diary' ? 'Tagebuch nach Tag oder Ort durchsuchen' : f === 'notes' ? 'Termine und Notizen durchsuchen' : 'Nach Termin, Tag oder Ort suchen');
 
-// Suche auf der Karte: Termine nach Name der Notiz oder Ort. Mit Ort springt die Karte hin, ohne Ort öffnet sich der Tag.
+// Suche auf der Karte: Termine (Name der Notiz, Ort, Tag) und Tagebuch (Tag, Ort), je nach Filter.
+// Mit Ort springt die Karte hin, ohne Ort öffnet sich der Tag.
+// Ein Tag wie „20.11.“, „20.11.2026“ oder „2026-11-20“ sucht genau diesen Tag; sonst zählen Ort und ausgeschriebenes Datum („November“, „Freitag“).
+function mapQueryDay(q) {
+  let m = q.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  if (m) return { y: +m[1], m: +m[2], d: +m[3] };
+  m = q.match(/^(\d{1,2})\.(\d{1,2})\.?(\d{2}|\d{4})?$/);
+  if (!m) return null;
+  return { d: +m[1], m: +m[2], y: m[3] ? (m[3].length === 2 ? 2000 + +m[3] : +m[3]) : null };
+}
+
 function mapHits(q) {
   const t = q.trim().toLocaleLowerCase(LOC());
   if (!t) return [];
-  return S.entries
-    .map(e => ({ e, n: noteById(e.noteId), l: validLoc(e.loc) }))
-    .filter(x => x.n && (x.n.title.toLocaleLowerCase(LOC()).includes(t) || (x.l?.name || '').toLocaleLowerCase(LOC()).includes(t)))
-    .sort((a, b) => (!!b.l - !!a.l) || b.e.date.localeCompare(a.e.date))
-    .slice(0, 40);
+  const f = S.mapFilter, day = mapQueryDay(t);
+  const longDay = ds => fmt(ds, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).toLocaleLowerCase(LOC());
+  const dayOk = ds => { const [y, m, d] = ds.split('-').map(Number); return d === day.d && m === day.m && (!day.y || y === day.y); };
+  const hit = (ds, ...words) => (day ? dayOk(ds) : longDay(ds).includes(t) || words.some(w => (w || '').toLocaleLowerCase(LOC()).includes(t)));
+  const out = [];
+  if (f !== 'diary') for (const e of S.entries) {
+    const n = noteById(e.noteId), l = validLoc(e.loc);
+    if (n && hit(e.date, n.title, l?.name)) out.push({ kind: 'note', id: e.id, date: e.date, l, e, n });
+  }
+  if (f !== 'notes') for (const d of S.diary.values()) {
+    const l = validLoc(d.loc);
+    if ((l || (d.text || '').trim()) && hit(d.date, l?.name)) out.push({ kind: 'diary', id: d.date, date: d.date, l, d });
+  }
+  return out.sort((a, b) => (!!b.l - !!a.l) || b.date.localeCompare(a.date)).slice(0, 40);
 }
 
 function renderMapHits() {
@@ -2701,21 +2725,24 @@ function renderMapHits() {
   if (!list) return;
   const hits = mapHits(MAP.q);
   list.hidden = !MAP.q.trim();
-  list.innerHTML = !hits.length ? `<li class="map-hit-none">${T('Kein Termin passt zu „{q}“.', { q: esc(MAP.q.trim()) })}</li>`
-    : hits.map(({ e, n, l }) => `<li><button class="map-hit" data-id="${e.id}"><i class="mk-dot note" style="--c:${colorOf(n.color)}"></i><span><b>${esc(n.title)}</b><small>${isRange(e) ? fmtSpan(e) : `${fmt(e.date, { weekday: 'short' })} ${fmtShort(e.date)}`}, ${l ? esc(l.name) : T('ohne Ort, öffnet den Tag')}</small></span></button></li>`).join('');
-  list.querySelectorAll('.map-hit').forEach(b => b.addEventListener('click', () => mapGoTo(b.dataset.id)));
+  const when = x => (x.e && isRange(x.e) ? fmtSpan(x.e) : `${fmt(x.date, { weekday: 'short' })} ${fmtShort(x.date)}`);
+  list.innerHTML = !hits.length ? `<li class="map-hit-none">${T(S.mapFilter === 'diary' ? 'Kein Tagebuchtag passt zu „{q}“.' : 'Nichts passt zu „{q}“.', { q: esc(MAP.q.trim()) })}</li>`
+    : hits.map(x => x.kind === 'note'
+      ? `<li><button class="map-hit" data-kind="note" data-id="${x.id}"><i class="mk-dot note" style="--c:${colorOf(x.n.color)}"></i><span><b>${esc(x.n.title)}</b><small>${when(x)}, ${x.l ? esc(x.l.name) : T('ohne Ort, öffnet den Tag')}</small></span></button></li>`
+      : `<li><button class="map-hit" data-kind="diary" data-id="${x.id}"><i class="mk-dot diary"></i><span><b>${T('Tagebuch')}, ${when(x)}</b><small>${x.l ? esc(x.l.name) : T('ohne Ort, öffnet den Tag')}</small></span></button></li>`).join('');
+  list.querySelectorAll('.map-hit').forEach(b => b.addEventListener('click', () => mapGoTo(b.dataset.kind, b.dataset.id)));
 }
 
-function mapGoTo(id) {
-  const e = S.entries.find(x => x.id === id);
-  if (!e) return;
-  const l = validLoc(e.loc);
+function mapGoTo(kind, id) {
+  const it = kind === 'diary' ? S.diary.get(id) : S.entries.find(x => x.id === id);
+  if (!it) return;
+  const l = validLoc(it.loc);
   MAP.q = '';
   const q = $('#map-q');
   if (q) q.value = '';
   renderMapHits();
-  if (!l || !MAP.map) { actions['goto-day']({ dataset: { date: e.date } }); return; }
-  const m = MAP.marks.get(`${l.lat.toFixed(4)},${l.lon.toFixed(4)}`);
+  if (!l || !MAP.map) { actions['goto-day']({ dataset: { date: it.date } }); return; }
+  const m = MAP.marks.get(`${kind}|${l.lat.toFixed(4)},${l.lon.toFixed(4)}`);
   MAP.map.setView([l.lat, l.lon], Math.max(MAP.map.getZoom(), 14));
   m?.openPopup();
 }
@@ -2733,11 +2760,14 @@ async function renderMap(el, refit = false) {
     const q = $('#map-q', el);
     q?.addEventListener('input', () => { MAP.q = q.value; renderMapHits(); });
     q?.addEventListener('keydown', ev => { if (ev.key === 'Escape' && q.value) { ev.stopPropagation(); q.value = ''; MAP.q = ''; renderMapHits(); } });
+    const dayIn = $('#map-day', el);
+    dayIn?.addEventListener('change', () => { if (!dayIn.value) return; const [y, m, d] = dayIn.value.split('-'); MAP.q = `${+d}.${+m}.${y}`; q.value = MAP.q; renderMapHits(); q.focus(); });
     if (MAP.q) renderMapHits();
   } else {
     el.querySelectorAll('[data-action=map-filter]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.f === f)));
-    const box = $('.map-find', el);
-    if (box) box.hidden = f === 'diary';
+    const q = $('#map-q', el);
+    if (q) { q.placeholder = T(mapFindLabel(f)); q.setAttribute('aria-label', q.placeholder); }
+    renderMapHits();
   }
   const groups = mapGroups();
   const note = $('#map-note', el);
@@ -2781,7 +2811,7 @@ async function renderMap(el, refit = false) {
     const mk = L.marker([g.loc.lat, g.loc.lon], { icon, keyboard: true, title: `${g.loc.name}: ${n} ${g.type === 'diary' ? T('Tagebuch') : T('Notizen')}`, riseOnHover: true })
       .bindPopup(mapPopup(g), { maxWidth: 280, minWidth: 220, autoPanPadding: [16, 16] })
       .addTo(MAP.layer);
-    if (g.type === 'note') MAP.marks.set(g.key, mk);
+    MAP.marks.set(`${g.type}|${g.key}`, mk);
   }
   const any = S.entries.some(e => e.loc) || [...S.diary.values()].some(d => d.loc);
   say(!navigator.onLine ? 'Ohne Internet lädt die Karte keine neuen Kartenbilder.'
@@ -4083,6 +4113,44 @@ function endGesture(cancelled) {
 }
 document.addEventListener('touchend', () => endGesture(false));
 document.addEventListener('touchcancel', () => endGesture(true));
+// Profilmenü: ganz oben angekommen nach unten wischen = schließen
+let menuSwipe = null;
+modalLayer.addEventListener('touchstart', e => {
+  menuSwipe = null;
+  const box = e.target.closest('.modal');
+  if (!box || !box.querySelector(':scope > .menu') || e.touches.length !== 1 || box.scrollTop > 0) return;
+  if (e.target.closest('input, textarea, select, .seg')) return;
+  menuSwipe = { box, y: e.touches[0].clientY, x: e.touches[0].clientX, t: Date.now(), dy: 0, on: false };
+}, { passive: true });
+modalLayer.addEventListener('touchmove', e => {
+  const g = menuSwipe;
+  if (!g) return;
+  const dy = e.touches[0].clientY - g.y, dx = e.touches[0].clientX - g.x;
+  if (!g.on) {
+    if (Math.abs(dy) < 8 && Math.abs(dx) < 8) return;
+    if (dy <= 0 || Math.abs(dx) > dy || g.box.scrollTop > 0) { menuSwipe = null; return; }
+    g.on = true;
+    g.box.style.transition = 'none';
+  }
+  g.dy = Math.max(0, dy);
+  e.preventDefault();
+  g.box.style.transform = `translate(-50%, calc(-50% + ${g.dy}px))`;
+  g.box.style.opacity = String(Math.max(.4, 1 - g.dy / 400));
+}, { passive: false });
+const menuSwipeEnd = () => {
+  const g = menuSwipe;
+  menuSwipe = null;
+  if (!g?.on) return;
+  swallowClick = Date.now();
+  const fast = g.dy / Math.max(1, Date.now() - g.t) > .5;
+  g.box.style.transition = '';
+  if (g.dy > 110 || (fast && g.dy > 40)) { closeModal(); return; }
+  g.box.style.transform = '';
+  g.box.style.opacity = '';
+};
+modalLayer.addEventListener('touchend', menuSwipeEnd);
+modalLayer.addEventListener('touchcancel', menuSwipeEnd);
+
 // Nach einer Wischgeste kein versehentliches Antippen auslösen
 document.addEventListener('click', e => {
   if (Date.now() - swallowClick < 350) { e.preventDefault(); e.stopPropagation(); swallowClick = 0; }

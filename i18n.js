@@ -803,4 +803,9 @@ const EN = {
  "Gib die öffentliche ID der Person ein.": "Enter the person’s public ID.",
  "Das ist deine eigene öffentliche ID.": "That’s your own public ID.",
  "Niemand hat die öffentliche ID „{h}“.": "Nobody has the public ID “{h}”.",
+ "Tagebuch nach Tag oder Ort durchsuchen": "Search diary by day or place",
+ "Nach Termin, Tag oder Ort suchen": "Search by event, day or place",
+ "Tag wählen": "Choose a day",
+ "Kein Tagebuchtag passt zu „{q}“.": "No diary day matches “{q}”.",
+ "Nichts passt zu „{q}“.": "Nothing matches “{q}”.",
 };
