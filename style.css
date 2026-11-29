@@ -370,9 +370,10 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: .85; }
 
 /* ---------- Tages-Sheet ---------- */
 
-#sheet-layer, #modal-layer { position: fixed; inset: 0; z-index: 50; }
+#sheet-layer, #page-layer, #modal-layer { position: fixed; inset: 0; z-index: 50; }
+#page-layer { z-index: 55; }
 #modal-layer { z-index: 60; }
-#sheet-layer:not(.in), #modal-layer:not(.in) { pointer-events: none; }
+#sheet-layer:not(.in), #page-layer:not(.in), #modal-layer:not(.in) { pointer-events: none; }
 .backdrop { position: absolute; inset: 0; background: rgba(12, 16, 22, .38); opacity: 0; transition: opacity .22s; }
 .in .backdrop { opacity: 1; }
 .sheet {
@@ -518,7 +519,7 @@ body.sheet-open #toast.show { transform: translate(-50%, 0); }
 .field.choice input { margin: 3px 0 0; accent-color: var(--accent); width: 18px; height: 18px; flex: none; }
 .field.choice span { display: flex; flex-direction: column; gap: 2px; }
 .field.choice small { color: var(--muted); font-size: 13px; }
-body.privacy #app, body.privacy #sheet-layer, body.privacy #modal-layer { filter: blur(28px); }
+body.privacy #app, body.privacy #sheet-layer, body.privacy #page-layer, body.privacy #modal-layer { filter: blur(28px); }
 
 /* ---------- Wiederholungen ---------- */
 
@@ -809,7 +810,7 @@ form:has(input[name=kind][value=range]:checked) .st-seg { display: none; }
 .t-opt.locked input::after { box-shadow: none; background: rgba(255, 255, 255, .85); }
 .t-lock { display: inline-block; width: 9px; height: 8px; margin-right: 5px; border-radius: 2px; background: currentColor; position: relative; top: -1px; }
 .t-lock::before { content: ""; position: absolute; left: 1.5px; bottom: 6px; width: 4px; height: 4px; border: 1.5px solid currentColor; border-bottom: 0; border-radius: 4px 4px 0 0; }
-body:has(#modal-layer:not([hidden])) { overflow: hidden; }
+body:has(#modal-layer:not([hidden])), body:has(#page-layer:not([hidden])) { overflow: hidden; }
 @media (prefers-color-scheme: dark) {
   .t-auto { color: #FFD3A8; background: #4A2C10; }
 }
@@ -1473,6 +1474,61 @@ body:has(#fab-slot .fab) .view { padding-bottom: calc(var(--tabbar-h) + var(--sa
 .modal.page .menu-name { font: 800 24px/1.15 var(--font); letter-spacing: -.03em; }
 .modal.page .menu-group { background: var(--surface); box-shadow: var(--shadow); border-radius: 16px; }
 @media (prefers-reduced-motion: reduce) { .modal.page, .sheet.full { transition: none; } }
+
+/* Notiz-Seite: eine Ansicht für Notiz und Termin */
+.npage {
+  position: absolute; inset: 0; overflow-y: auto; overscroll-behavior: contain; background: var(--bg);
+  transform: translateX(100%); transition: transform .42s var(--ease-out);
+}
+.in .npage { transform: none; }
+@media (prefers-reduced-motion: reduce) { .npage { transition: none; } }
+.npage .page-head h2 { max-width: 52vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.npage:focus { outline: none; }
+.np-body { box-sizing: border-box; width: 100%; max-width: 620px; margin: 0 auto; padding: 4px 16px 24px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; }
+.np-sec { min-width: 0; }
+.np-h { display: flex; align-items: center; gap: 8px; margin: 0 4px 8px; font: 700 13px/1.2 var(--font); color: var(--muted); letter-spacing: .01em; }
+.np-h .count { font-weight: 600; }
+.np-card { min-width: 0; grid-template-columns: minmax(0, 1fr); background: var(--surface); box-shadow: var(--shadow); border-radius: 16px; padding: 16px; display: grid; gap: 14px; }
+.np-entry .np-card { border-left: 4px solid var(--c); }
+.np-fs { border: 0; margin: 0; padding: 0; min-width: 0; display: grid; gap: 14px; }
+.np-fs:disabled { opacity: .6; }
+.np-fs > fieldset.field > legend { margin-bottom: 10px; }
+.np-card .drow .d-date { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; }
+.np-when { display: flex; align-items: center; gap: 12px; }
+.np-when-t { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.np-when-t b { font: 700 17px/1.25 var(--font); letter-spacing: -.01em; }
+.np-time { margin: 0; }
+.np-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.np-row:empty { display: none; }
+.np-row.end { justify-content: flex-end; }
+.np-card .dt-edit { margin: 0; }
+.np-card .dlist { margin: 0; }
+.np-card .drow .d-date { flex: 1; text-align: left; }
+.np-card .drow.current { background: color-mix(in srgb, var(--c) 16%, transparent); border-radius: 12px; box-shadow: inset 3px 0 0 var(--c); }
+.np-card .drow.current .nw { font-weight: 700; }
+.np-loc { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; }
+.np-loc svg { width: 16px; height: 16px; flex: none; }
+.np-loc span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.np-loc.on { color: var(--accent); }
+.np-auto { margin: 0; }
+/* Neue Notiz: „Andere Aufgaben aussetzen“ nur, wenn das erste Datum ein Zeitraum ist */
+.k-range-only { display: none; }
+form:has(input[name=kind][value=range]:checked) .k-range-only { display: flex; }
+.chev-r { display: inline-flex; color: var(--muted); }
+.chev-r svg { width: 18px; height: 18px; }
+.np-add > summary { list-style: none; cursor: pointer; justify-self: start; display: inline-flex; width: fit-content; }
+.np-add > summary::-webkit-details-marker { display: none; }
+.np-add[open] > summary { margin-bottom: 12px; }
+.np-add .add-date { display: grid; gap: 12px; }
+.np-foot { display: grid; gap: 10px; justify-items: start; padding: 0 4px; }
+.np-bar {
+  position: sticky; bottom: 0; z-index: 2; display: grid; gap: 6px; padding: 10px 16px calc(var(--safe-b) + 12px);
+  background: color-mix(in srgb, var(--bg) 88%, transparent); -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px);
+  border-top: 1px solid var(--line);
+}
+.np-bar .btn { width: 100%; max-width: 588px; justify-self: center; }
+.np-bar .np-err:empty { display: none; }
+.np-bar .np-err { max-width: 588px; justify-self: center; margin: 0; }
 
 /* Reiter im Tagesfenster: fester Grund, damit beim Scrollen nichts durchscheint */
 .day-tabs { background-color: color-mix(in srgb, var(--ink) 7%, var(--bg)); }
