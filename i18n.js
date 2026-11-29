@@ -859,4 +859,12 @@ const EN = {
  "Zum Diktieren braucht der Browser Internet.": "Dictation needs an internet connection.",
  "Das Diktieren wurde unterbrochen.": "Dictation was interrupted.",
  "Das Diktieren ließ sich nicht starten.": "Dictation couldn’t start.",
+ "Alles erledigt. Geplante Termine stehen hier, bis du sie abhakst.": "All done. Planned items stay here until you tick them off.",
+ "Zum Beispiel „Bettwäsche wechseln“. Danach trägst du ein, wann du es gemacht hast oder machen willst. Jeder Tag erscheint im Kalender.": "For example “Change the bed sheets”. Then add when you did it or plan to. Every day shows up in the calendar.",
+ "Für diesen Tag ist noch nichts geplant.": "Nothing planned for this day yet.",
+ "Neuer Termin am {d}": "New item on {d}",
+ "Heute ins Tagebuch schreiben": "Write today’s diary entry",
+ "Tagebuch schreiben": "Write diary entry",
+ "Profil und Einstellungen": "Profile and settings",
+ "Zurück": "Back",
 };

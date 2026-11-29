@@ -252,6 +252,16 @@ const ICON = {
   pin: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-6.5-6-6.5-11a6.5 6.5 0 0 1 13 0c0 5-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.3"/></svg>',
 };
 
+// Flamme für die Tagebuch-Serie: außen kräftig, innen hell
+const FLAME = '<svg viewBox="0 0 24 24" aria-hidden="true"><path class="fl-o" d="M12.2 2.2c.5 3-1.6 4.6-3.3 6.5C7.3 10.5 6 12.4 6 15a6 6 0 0 0 12 0c0-2.3-1-4-2.1-5.3-.2 1.4-.9 2.4-2 2.9.6-3.8-.6-7.7-1.7-10.4z"/><path class="fl-i" d="M12.3 13.2c-1.6 1.3-2.8 2.4-2.8 4.1a2.5 2.5 0 0 0 5 0c0-1.6-.9-2.8-2.2-4.1z"/></svg>';
+
+// Kleine Zeichnungen für leere Zustände, in den Farben der App
+const ART = {
+  notes: '<svg class="empty-art" viewBox="0 0 132 88" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect class="ea-soft" x="30" y="10" width="62" height="72" rx="12" stroke="none"/><rect class="ea-ink" x="22" y="16" width="62" height="66" rx="11"/><path class="ea-green" d="m34 34 4 4 8-8M34 52l4 4 8-8"/><path class="ea-ink" d="M54 34h18M54 52h12M34 70h30"/><circle class="ea-pop" cx="104" cy="22" r="5" stroke="none"/><circle class="ea-pop" cx="114" cy="40" r="3" stroke="none" opacity=".6"/></svg>',
+  open: '<svg class="empty-art" viewBox="0 0 132 88" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle class="ea-soft" cx="66" cy="46" r="34" stroke="none"/><circle class="ea-green" cx="66" cy="46" r="22"/><path class="ea-green" d="m56 46 7 7 14-14"/><circle class="ea-pop" cx="104" cy="18" r="4" stroke="none"/><circle class="ea-pop" cx="26" cy="24" r="3" stroke="none" opacity=".6"/><circle class="ea-pop" cx="108" cy="70" r="2.5" stroke="none" opacity=".5"/></svg>',
+  day: '<svg class="empty-art" viewBox="0 0 132 88" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect class="ea-soft" x="36" y="16" width="64" height="62" rx="12" stroke="none"/><rect class="ea-ink" x="30" y="12" width="64" height="62" rx="12"/><path class="ea-ink" d="M30 30h64M46 6v12M78 6v12"/><circle class="ea-green" cx="62" cy="52" r="9"/><path class="ea-green" d="M62 47v5l3 2"/><circle class="ea-pop" cx="110" cy="26" r="4" stroke="none"/></svg>',
+};
+
 /* ---------- Zustand ---------- */
 
 const S = {
@@ -426,6 +436,7 @@ function renderApp() {
     </header>
     ${installHintHTML()}
     <main id="view" class="view view-${S.view}"></main>
+    <div id="fab-slot"></div>
     <nav class="tabbar" aria-label="${T('Bereiche')}">
       <button class="tab" data-action="tab" data-tab="calendar" aria-current="${S.view === 'calendar' ? 'page' : 'false'}">${ICON.cal}<span>${T('Kalender')}</span></button>
       <button class="tab" data-action="tab" data-tab="diary" aria-current="${S.view === 'diary' ? 'page' : 'false'}">${ICON.book}<span>${T('Tagebuch')}</span></button>
@@ -464,6 +475,8 @@ function installHintHTML() {
 function renderView() {
   const el = $('#view');
   if (!el) return;
+  const fs = $('#fab-slot');
+  if (fs) fs.innerHTML = fabHTML();
   if (S.view === 'map') { renderMap(el); return; }
   if (S.view === 'diary') { if (!sheetOpen) renderDiaryView(el); return; }
   const y = window.scrollY;
@@ -695,8 +708,8 @@ function calendarHTML() {
           const hiddenRanges = list.filter(e => isRange(e) && lanes.lane.get(e.id) >= MAXC).length;
           const room = Math.max(0, MAXC - slots.length);
           const more = singles.length - room + hiddenRanges;
-          const cls = ['day', d.getMonth() !== c.getMonth() && 'out', ds === today && 'today', ds === S.selected && 'sel', list.some(isOverdue) && 'has-overdue'].filter(Boolean).join(' ');
-          return `<button class="${cls}" data-action="open-day" data-date="${ds}" aria-label="${label(ds, list)}">
+          const cls = ['day', d.getMonth() !== c.getMonth() && 'out', ds === today && 'today', ds === calSel() && 'sel', list.some(isOverdue) && 'has-overdue'].filter(Boolean).join(' ');
+          return `<button class="${cls}" data-action="cal-sel" data-date="${ds}" aria-pressed="${ds === calSel()}" aria-label="${label(ds, list)}">
             <span class="num">${d.getDate()}${hasDiary(ds) ? '<i class="dot"></i>' : ''}</span>
             <span class="chips">${slots.join('')}${singles.slice(0, room).map(g => chip(g.e, { count: g.count })).join('')}${more > 0 ? `<span class="more">+${more}</span>` : ''}</span>
           </button>`;
@@ -714,8 +727,8 @@ function calendarHTML() {
       const list = byDate.get(ds) || [];
       const di = S.diary.get(ds);
       const text = (di?.text || '').trim();
-      const cls = ['wrow', ds === today && 'today', ds === S.selected && 'sel'].filter(Boolean).join(' ');
-      return `<button class="${cls}" data-action="open-day" data-date="${ds}" aria-label="${label(ds, list)}">
+      const cls = ['wrow', ds === today && 'today', ds === calSel() && 'sel'].filter(Boolean).join(' ');
+      return `<button class="${cls}" data-action="cal-sel" data-date="${ds}" aria-pressed="${ds === calSel()}" aria-label="${label(ds, list)}">
         <span class="wdate"><span class="wd">${d.toLocaleDateString(LOC(), { weekday: 'short' }).replace('.', '')}</span><span class="wn">${d.getDate()}</span></span>
         <span class="wcontent">
           ${list.length ? `<span class="chips wide">${bars}${list.filter(e => !isRange(e)).sort(byTime).map(e => chip(e, { time: true })).join('')}</span>` : `<span class="wempty">${T('Nichts eingetragen')}</span>`}
@@ -738,9 +751,48 @@ function calendarHTML() {
   const hint = S.notes.length === 0
     ? `<p class="cal-hint">${T("<b>So geht's:</b> Tippe auf einen Tag. Dort trägst du ein, was du gemacht hast oder vorhast, und schreibst dein Tagebuch.")}</p>` : '';
 
-  // Sichtbarer Einstieg zum Eintragen: öffnet den markierten Tag (sonst heute) bei „Termine“
-  const fab = `<button class="fab" data-action="fab-add" aria-label="${T('Für {d} etwas eintragen', { d: esc(fmtLong(S.selected || todayIso())) })}">${ICON.plus}<span>${T('Eintragen')}</span></button>`;
-  return head + calFilterHTML(...span) + hint + `<div class="cal-body" id="cal-body">${body}</div>` + legend + fab;
+  return head + calFilterHTML(...span) + hint + `<div class="cal-split"><div class="cal-body" id="cal-body">${body}</div>${agendaHTML()}</div>` + legend;
+}
+
+// Ausgewählter Tag im Kalender (wie beim iPhone-Kalender): steht unter dem Monat als Liste
+const calSel = () => S.calSel || (S.calSel = todayIso());
+
+function agendaHTML() {
+  const ds = calSel();
+  const list = entriesForDay(ds).filter(calShows).sort((a, b) => (timeOf(a)?.from || '').localeCompare(timeOf(b)?.from || '') || noteById(a.noteId).title.localeCompare(noteById(b.noteId).title, 'de'));
+  const di = S.diary.get(ds);
+  const text = (di?.text || '').trim();
+  const rows = list.map(e => {
+    const n = noteById(e.noteId);
+    const t = timeOf(e);
+    const meta = [t ? fmtTime(t) : '', isRange(e) ? fmtSpan(e) : '', statusLabel(e)].filter(Boolean).join(' · ');
+    return `<li class="ag-row ${statusClass(e)}" style="--c:${colorOf(n.color)}">
+      ${checkBtn(e, `${esc(n.title)}: `)}
+      <button class="ag-main" data-action="ag-edit" data-id="${e.id}" aria-label="${T('{n} bearbeiten', { n: esc(n.title) + (t ? `, ${fmtTime(t)}` : '') })}">
+        <i class="sw" aria-hidden="true"></i><span class="ag-name">${esc(n.title)}<small>${esc(meta)}</small></span>${detailsBadge(e)}<span class="ag-chev" aria-hidden="true">${ICON.right}</span>
+      </button>
+    </li>`;
+  }).join('');
+  return `<section class="agenda" aria-labelledby="ag-title">
+    <header class="ag-head">
+      <div><p class="ag-sub">${relLabel(ds)}</p><h2 id="ag-title">${esc(fmtLong(ds))}</h2></div>
+      <button class="btn soft sm" data-action="ag-open" data-t="plan">${T('Tagesplan')}</button>
+    </header>
+    ${rows ? `<ul class="ag-list">${rows}</ul>` : `<p class="empty-line">${ART.day}<span>${T('Für diesen Tag ist noch nichts geplant.')}</span></p>`}
+    <button class="ag-diary${text || di ? ' has' : ''}" data-action="ag-open" data-t="diary">
+      <span class="ag-dic" aria-hidden="true">${ICON.book}</span>
+      <span class="ag-dtx">${text ? esc(text.slice(0, 120)) + (text.length > 120 ? '…' : '') : T(ds > todayIso() ? 'Tagebuch' : 'Tagebuch schreiben')}</span>
+      <span class="ag-chev" aria-hidden="true">${ICON.right}</span>
+    </button>
+  </section>`;
+}
+
+// Plus-Knopf unten rechts: Kalender = neuer Termin, Tagebuch = heutiger Eintrag, Notizen = neue Notiz
+function fabHTML() {
+  if (S.view === 'calendar') return `<button class="fab round" data-action="fab-add" aria-label="${T('Neuer Termin am {d}', { d: esc(fmtLong(calSel())) })}">${ICON.plus}</button>`;
+  if (S.view === 'diary') return `<button class="fab round" data-action="fab-diary" aria-label="${T('Heute ins Tagebuch schreiben')}">${ICON.plus}</button>`;
+  if (S.view === 'notes') return `<button class="fab round" data-action="new-note" aria-label="${T('Neue Notiz')}">${ICON.plus}</button>`;
+  return '';
 }
 
 /* ---------- Notizen ---------- */
@@ -770,11 +822,11 @@ function notesHTML() {
           </button>
         </li>`;
       }).join('')}</ul>${upcoming.length > OPEN_MAX ? moreToggle('open', !!S.moreOpen, upcoming.length - OPEN_MAX) : ''}`
-    : `<p class="empty">${T('Nichts offen. Wenn du eine Notiz als „geplant“ einträgst, erscheint sie hier, bis du sie abhakst.')}</p>`;
+    : `<p class="empty-line">${ART.open}<span>${T('Alles erledigt. Geplante Termine stehen hier, bis du sie abhakst.')}</span></p>`;
 
   const list = S.notes.length
     ? `<div class="nlist">${(ro => notesShown().map(n => noteCard(n, ro)).join(''))(recurringOpen())}</div>${S.notes.length > NOTES_MAX ? moreToggle('notes', notesAllShown(), S.notes.length - NOTES_MAX) : ''}`
-    : `<div class="empty-card"><p class="empty-title">${T('Noch keine Notizen')}</p><p>${T('Leg eine Notiz an, zum Beispiel „Bettwäsche gewechselt“. Danach trägst du die Tage ein, an denen du es gemacht hast. Jeder Tag erscheint im Kalender.')}</p><button class="btn primary" data-action="new-note">${ICON.plus}${T('Erste Notiz anlegen')}</button></div>`;
+    : `<div class="empty-card">${ART.notes}<p class="empty-title">${T('Noch keine Notizen')}</p><p>${T('Zum Beispiel „Bettwäsche wechseln“. Danach trägst du ein, wann du es gemacht hast oder machen willst. Jeder Tag erscheint im Kalender.')}</p><button class="btn primary" data-action="new-note">${ICON.plus}${T('Erste Notiz anlegen')}</button></div>`;
 
   return `
     <section class="sec">
@@ -885,14 +937,17 @@ function relLabel(ds) {
   return String(parse(ds).getFullYear());
 }
 
-async function openDay(ds, keepReturn = false, tab = 'plan') {
+async function openDay(ds, keepReturn = false, tab = 'tasks') {
   if (S.rec) stopRec();
   flushDetails();
   dictStop();
   if (S.view === 'diary' && !sheetOpen) { flushDiary(); $('#view').innerHTML = ''; }
   if (!keepReturn) S.returnView = null;
   S.selected = ds;
-  S.addStatus = ds <= todayIso() ? 'done' : 'planned';
+  S.calSel = ds;
+  S.calPicked = true;
+  // Heute und später: neue Termine starten als geplant; vergangene Tage als erledigt
+  S.addStatus = ds < todayIso() ? 'done' : 'planned';
   S.addEnd = null;
   S.addStart = null;
   S.addTime = null;
@@ -909,7 +964,7 @@ async function openDay(ds, keepReturn = false, tab = 'plan') {
   }
   sheetLayer.innerHTML = `
     <div class="backdrop" data-action="close-sheet"></div>
-    <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+    <div class="sheet full" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
       <div class="grabber" aria-hidden="true"></div>
       <header class="sheet-head">
         <div><p class="sheet-sub">${relLabel(ds)}</p><h2 id="sheet-title">${esc(fmtLong(ds))}</h2></div>
@@ -917,9 +972,9 @@ async function openDay(ds, keepReturn = false, tab = 'plan') {
       </header>
       <div class="sheet-body">
         <div class="seg day-tabs" role="tablist" aria-label="${T('Ansicht des Tages')}">
-          ${[['plan', 'Tagesplan'], ['tasks', 'Termine'], ['diary', 'Tagebuch']].map(([k, t]) => `<button role="tab" id="tab-${k}" data-action="day-tab" data-t="${k}" aria-controls="pane-${k}" aria-selected="${k === 'plan'}"${k === 'plan' ? '' : ' tabindex="-1"'}>${T(t)}</button>`).join('')}
+          ${[['tasks', 'Termine'], ['diary', 'Tagebuch'], ['plan', 'Tagesplan']].map(([k, t]) => `<button role="tab" id="tab-${k}" data-action="day-tab" data-t="${k}" aria-controls="pane-${k}" aria-selected="${k === tab}"${k === tab ? '' : ' tabindex="-1"'}>${T(t)}</button>`).join('')}
         </div>
-        <section class="ssec" id="pane-plan" role="tabpanel" aria-labelledby="tab-plan">
+        <section class="ssec" id="pane-plan" role="tabpanel" aria-labelledby="tab-plan" hidden>
           <h3 class="sr">${T('Tagesplan')}</h3>
           <div id="day-plan"></div>
         </section>
@@ -931,7 +986,7 @@ async function openDay(ds, keepReturn = false, tab = 'plan') {
           <h3 class="sr">${T('Tagebuch')}</h3>
           ${listBar('diary-text', { checks: false })}
           <label class="sr" for="diary-text">${T('Tagebucheintrag')}</label>
-          <textarea id="diary-text" class="lt-ta" rows="5" placeholder="${T('Was war heute los?')}">${esc(di?.text || '')}</textarea>
+          <textarea id="diary-text" class="lt-ta" data-day="${ds}" rows="5" placeholder="${T('Was war heute los?')}">${esc(di?.text || '')}</textarea>
           <p class="saved" id="saved-ind" aria-live="polite"></p>
           <div id="diary-loc"></div>
           <div id="media-area"></div>
@@ -951,7 +1006,7 @@ async function openDay(ds, keepReturn = false, tab = 'plan') {
   renderDayTasks();
   renderDiaryLoc();
   renderMedia();
-  if (tab !== 'plan') showDayTab();
+  showDayTab();
   renderView();
   requestAnimationFrame(() => sheetLayer.classList.add('in'));
   $('.sheet-head .icon-btn', sheetLayer).focus({ preventScroll: true });
@@ -997,7 +1052,7 @@ function renderDayTasksInner(el) {
         ${e.virtual ? '' : locBtn(e, n.title)}
         <button class="icon-btn sm" data-action="delete-entry" data-id="${e.id}" aria-label="${T(e.virtual ? '{n}: diesen Termin überspringen' : isRange(e) ? '{n}: ganzen Zeitraum löschen' : '{n} von diesem Tag entfernen', { n: esc(n.title) })}" title="${T(e.virtual ? 'Überspringen' : isRange(e) ? 'Ganzen Zeitraum löschen' : 'Von diesem Tag entfernen')}" data-kind="${e.virtual ? 'skip' : 'del'}">${isRange(e) ? ICON.trash : ICON.x}</button>
       </li>${editing ? entryEditor(e, n) : detailsPreview(e) ? `<li class="d-prev" style="--c:${colorOf(n.color)}">${detailsPreview(e)}</li>` : ''}`;
-    }).join('')}</ul>` : `<p class="empty">${T('Für diesen Tag ist noch kein Termin eingetragen.')}</p>`}
+    }).join('')}</ul>` : `<p class="empty-line">${ART.day}<span>${T('Für diesen Tag ist noch nichts geplant.')}</span></p>`}
     <div class="add-box">
       ${S.addEnd !== null || S.addRecur ? '' : `<div class="add-row">
         <span class="add-label">${T('Eintragen als')}</span>
@@ -1323,12 +1378,14 @@ function flushDiary() {
   clearTimeout(diaryTimer);
   diaryTimer = null;
   const ta = $('#diary-text');
-  if (ta && S.selected) saveDiaryText(S.selected, ta.value);
+  const ds = ta?.dataset.day || S.selected;
+  if (ta && ds) saveDiaryText(ds, ta.value);
 }
 
 document.addEventListener('input', e => {
   if (e.target.id !== 'diary-text') return;
-  const ds = S.selected;
+  // Der Tag steht am Feld selbst: schnelles Blättern darf den Text nie einem anderen Tag zuordnen
+  const ds = e.target.dataset.day || S.selected;
   const ind = $('#saved-ind');
   if (ind) ind.textContent = T('Wird gespeichert …');
   clearTimeout(diaryTimer);
@@ -1692,6 +1749,22 @@ function refreshAll() {
 }
 
 const busyEntries = new Set();
+// Abhaken aus Listen und Tagesplan (nach dem kurzen Ploppen, siehe „toggle-entry“)
+async function toggleEntryFrom(el) {
+  if (el.closest('#day-plan')) {
+    const n = el.closest('.dp-item')?.querySelector('.dp-chip')?.textContent;
+    await toggleEntry(el.dataset.id);
+    [...document.querySelectorAll('#day-plan .dp-item')].find(x => x.querySelector('.dp-chip')?.textContent === n)?.querySelector('.check')?.focus();
+    return;
+  }
+  const head = el.closest('.note')?.querySelector('.note-head');
+  const id = head?.dataset.id, top = head?.getBoundingClientRect().top;
+  await toggleEntry(el.dataset.id, { fromOpen: !!el.closest('.olist') });
+  const now = id && document.querySelector(`.note-head[data-id="${id}"]`);
+  if (now) window.scrollBy(0, now.getBoundingClientRect().top - top);
+}
+const REDUCED_MOTION = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+
 async function toggleEntry(id, opts) {
   if (busyEntries.has(id)) return; // Doppeltippen nicht doppelt speichern
   busyEntries.add(id);
@@ -2066,6 +2139,8 @@ async function pickProfile(id) {
 
 async function enterProfile(p) {
   S.profile = p;
+  S.calSel = null;
+  S.calPicked = false;
   S.lockTarget = null;
   S.pinInput = '';
   hideToast();
@@ -2135,8 +2210,11 @@ async function lockNow() {
 function profileMenu() {
   const p = S.profile;
   openModal(`
+    <header class="page-head">
+      <button class="page-back" data-action="close-modal">${ICON.left}<span>${T('Zurück')}</span></button>
+      <h2 id="page-title">${T('Profil und Einstellungen')}</h2>
+    </header>
     <div class="menu">
-      <div class="grabber menu-grab" aria-hidden="true"></div>
       <div class="menu-head">${avatar(p, 'lg')}<div><p class="menu-name">${esc(p.name)}</p><p class="menu-sub">${p.pin ? T('Mit PIN geschützt') : T('Ohne PIN')}</p></div></div>
       <div class="menu-group">
         <button class="mitem" data-action="switch-profile">${T('Profil wechseln')}</button>
@@ -2164,8 +2242,17 @@ function profileMenu() {
         <button class="mitem danger" data-action="acct-delete">${T('Konto löschen')}</button>` : `<button class="mitem danger" data-action="delete-profile">${T('Profil löschen')}</button>`}
       </div>
       <a class="legal-link menu-legal" href="datenschutz.html">${T('Datenschutzerklärung')}</a>
-      <button class="btn soft wide" data-action="close-modal">${T('Schließen')}</button>
-    </div>`);
+    </div>`, { page: true, onClose: () => { if (!S.keepPageHist && history.state?.hk === 'page') { S.ignorePop = true; history.back(); } S.keepPageHist = false; } });
+  // Die Zurück-Geste (Android, Browser) schließt die Einstellungen statt die App
+  if (history.state?.hk !== 'page') history.pushState({ hk: 'page' }, '');
+}
+
+// Nach einem Unterfenster aus den Einstellungen (Name, PIN) zurück in die Einstellungen
+async function fromSettings(fn) {
+  S.keepPageHist = true;
+  closeModal();
+  await fn();
+  if (S.profile && modalLayer.hidden && document.body.dataset.screen === 'app') profileMenu();
 }
 
 async function requireCurrentPin() {
@@ -3415,11 +3502,11 @@ function openTravelCountry(iso) {
 
 let modalClose = null, modalReturn = null;
 
-function openModal(html, { wide = false, onClose } = {}) {
+function openModal(html, { wide = false, page = false, onClose } = {}) {
   closeModal();
   // Nach dem Schließen geht der Fokus dorthin zurück, wo er vorher war
   modalReturn = document.activeElement !== document.body ? document.activeElement : null;
-  modalLayer.innerHTML = `<div class="backdrop" data-action="close-modal"></div><div class="modal ${wide ? 'wide' : ''}" role="dialog" aria-modal="true">${html}</div>`;
+  modalLayer.innerHTML = `<div class="backdrop" data-action="close-modal"></div><div class="modal ${wide ? 'wide' : ''}${page ? ' page' : ''}" role="dialog" aria-modal="true"${page ? ' aria-labelledby="page-title"' : ''}>${html}</div>`;
   modalLayer.hidden = false;
   modalClose = onClose || null;
   requestAnimationFrame(() => modalLayer.classList.add('in'));
@@ -3754,7 +3841,7 @@ function diaryStreakHTML() {
   return `
     <div class="streak${todayDone ? ' done' : ''}">
       <div class="streak-top">
-        <span class="streak-fire" aria-hidden="true">🔥</span>
+        <span class="streak-fire" aria-hidden="true">${FLAME}</span>
         <p class="streak-num"><b>${cur}</b><span>${T(cur === 1 ? 'Tag am Stück' : 'Tage am Stück')}</span></p>
         <p class="streak-side"><span class="streak-st">${status}</span><span class="streak-best">${T('Rekord: {n}', { n: best })}</span></p>
       </div>
@@ -3768,14 +3855,16 @@ async function renderDiaryView(el) {
   const ds = S.diaryDay || (S.diaryDay = S.diaryOpenedFor = todayIso());
   // Schon offen für diesen Tag: nur den Streak auffrischen, das Textfeld nicht neu bauen (sonst springt der Cursor)
   if ($('#diary-text', el)?.dataset.day === ds) {
+    S.selected = ds;
     const st = $('#diary-streak', el);
     if (st) st.innerHTML = diaryStreakHTML();
     return;
   }
   dictStop();
-  S.selected = ds;
-  S.dayMedia = await DB.mediaFor(S.profile.id, ds);
+  const media = await DB.mediaFor(S.profile.id, ds);
   if (S.view !== 'diary' || S.diaryDay !== ds) return;
+  S.selected = ds;
+  S.dayMedia = media;
   const di = S.diary.get(ds);
   if (di && (di.mediaCount || 0) !== S.dayMedia.length) { di.mediaCount = S.dayMedia.length; await DB.put('diary', di); }
   const today = todayIso();
@@ -4048,8 +4137,39 @@ const actions = {
     $('.cal-pick-btn')?.focus({ preventScroll: true });
   },
   'open-day': el => openDay(el.dataset.date),
+  'cal-sel': el => {
+    const ds = el.dataset.date;
+    // Erster Tipp wählt den Tag (auch heute), ein zweiter Tipp auf denselben Tag öffnet ihn
+    if (ds === calSel() && S.calPicked) { openDay(ds); return; }
+    S.calSel = ds;
+    S.calPicked = true;
+    renderView();
+    document.querySelector(`#cal-body [data-date="${ds}"]`)?.focus({ preventScroll: true });
+    // Auf dem Handy steht die Liste unter dem Monat: so weit scrollen, dass ihr Anfang zu sehen ist
+    const ag = $('.agenda');
+    if (ag && innerWidth < 1000 && ag.getBoundingClientRect().top > innerHeight - 200) {
+      scrollBy({ top: ag.getBoundingClientRect().top - innerHeight + 260, behavior: REDUCED_MOTION() ? 'auto' : 'smooth' });
+    }
+  },
+  'ag-open': el => openDay(calSel(), false, el.dataset.t),
+  'ag-edit': async el => {
+    await openDay(calSel(), false, 'tasks');
+    S.editEntry = el.dataset.id;
+    renderDayTasks();
+    const row = document.querySelector(`.drow[data-row="${CSS.escape(el.dataset.id)}"]`);
+    row?.scrollIntoView({ block: 'nearest' });
+    row?.querySelector('.d-title')?.focus({ preventScroll: true });
+  },
+  'fab-diary': async () => {
+    await diaryGo(todayIso());
+    const t = $('#diary-text');
+    if (!t) return;
+    t.focus({ preventScroll: true });
+    t.setSelectionRange(t.value.length, t.value.length);
+    t.scrollIntoView({ block: 'center' });
+  },
   'fab-add': async () => {
-    await openDay(S.selected || todayIso());
+    await openDay(calSel());
     S.dayTab = 'tasks';
     showDayTab();
     const f = $('#day-new-title');
@@ -4085,17 +4205,18 @@ const actions = {
   'close-sheet': closeSheet,
   'close-modal': closeModal,
   'toggle-entry': async el => {
-    if (el.closest('#day-plan')) {
-      const n = el.closest('.dp-item')?.querySelector('.dp-chip')?.textContent;
-      await toggleEntry(el.dataset.id);
-      [...document.querySelectorAll('#day-plan .dp-item')].find(x => x.querySelector('.dp-chip')?.textContent === n)?.querySelector('.check')?.focus();
-      return;
+    // Abhaken: erst kurz das Häkchen ploppen lassen, dann speichern (bei „weniger Bewegung“ sofort)
+    if (el.classList.contains('pop')) return;
+    if (el.closest('.olist')) {
+      if (Date.now() < (S.olistCalm || 0)) return;
+      S.olistCalm = Date.now() + 700;
     }
-    const head = el.closest('.note')?.querySelector('.note-head');
-    const id = head?.dataset.id, top = head?.getBoundingClientRect().top;
-    await toggleEntry(el.dataset.id, { fromOpen: !!el.closest('.olist') });
-    const now = id && document.querySelector(`.note-head[data-id="${id}"]`);
-    if (now) window.scrollBy(0, now.getBoundingClientRect().top - top);
+    const popped = !el.classList.contains('on') && !el.classList.contains('locked') && !REDUCED_MOTION();
+    if (popped) {
+      el.classList.add('on', 'pop');
+      await new Promise(r => setTimeout(r, 300));
+    }
+    try { await toggleEntryFrom(el); } finally { if (popped && el.isConnected) el.classList.remove('on', 'pop'); }
   },
   'delete-entry': el => deleteEntry(el.dataset.id),
   'entry-loc': el => entryLoc(el.dataset.id),
@@ -4209,9 +4330,9 @@ const actions = {
   'pin-forgot': forgotPin,
   'hide-hint': () => { store.set('hk.hintHidden', Date.now()); $('.install-hint')?.remove(); fitMapHeight(); },
   'lock-now': lockNow,
-  'edit-profile': () => { closeModal(); editProfile(); },
-  'pin-set': () => { closeModal(); setPin(); },
-  'pin-remove': () => { closeModal(); removePin(); },
+  'edit-profile': () => fromSettings(editProfile),
+  'pin-set': () => fromSettings(setPin),
+  'pin-remove': () => fromSettings(removePin),
   export: () => { closeModal(); exportDialog(); },
   import: () => { closeModal(); $('#import-input').click(); },
   'delete-profile': () => { closeModal(); deleteProfile(); },
@@ -4381,6 +4502,8 @@ if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
 
 // Zurück-Taste: erst ein offenes Fenster schließen, dann den Tag
 window.addEventListener('popstate', () => {
+  // Eigener Schritt zurück beim Schließen der Einstellungen: ein danach geöffnetes Fenster bleibt offen
+  if (S.ignorePop) { S.ignorePop = false; return; }
   if (!modalLayer.hidden) {
     closeModal();
     if (sheetOpen) history.pushState({ hk: 'sheet' }, '');
@@ -4622,7 +4745,7 @@ let menuSwipe = null;
 modalLayer.addEventListener('touchstart', e => {
   menuSwipe = null;
   const box = e.target.closest('.modal');
-  if (!box || !box.querySelector(':scope > .menu') || e.touches.length !== 1 || box.scrollTop > 0) return;
+  if (!box || box.classList.contains('page') || !box.querySelector(':scope > .menu') || e.touches.length !== 1 || box.scrollTop > 0) return;
   if (e.target.closest('input, textarea, select, .seg')) return;
   menuSwipe = { box, y: e.touches[0].clientY, x: e.touches[0].clientX, t: Date.now(), dy: 0, on: false };
 }, { passive: true });
