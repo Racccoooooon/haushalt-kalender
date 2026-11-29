@@ -1,8 +1,9 @@
 'use strict';
-// Konten über den eigenen Server (Supabase): Nutzer-ID und PIN, Abgleich aller Daten zwischen den Geräten
+// Konten über den eigenen Server (Supabase): Anmelde-E-Mail und PIN, Abgleich aller Daten zwischen den Geräten
 // und geteilte Termine mit Einladungen. Ohne eingetragenen Server (config.js) bleibt alles wie vorher.
+// Jedes Konto hat eine öffentliche ID (handle, zum Teilen, frei wählbar) und eine private Anmelde-E-Mail (login).
 //
-// Pro Profil auf diesem Gerät: hk.acct.<pid> = { uid, handle, at, rt, exp, rev, lastHash, mediaDone, lastSyncAt, lastError }.
+// Pro Profil auf diesem Gerät: hk.acct.<pid> = { uid, handle, login, at, rt, exp, rev, lastHash, mediaDone, lastSyncAt, lastError }.
 // Der Server speichert dieselbe Fassung wie die GitHub-Sicherung (cloudDoc), Fotos und Sprachmemos im privaten Speicher.
 
 const SB = {
@@ -21,15 +22,19 @@ const PIN_LEN = 6;
 const newPinLen = pid => (sbOn() || acct(pid) ? PIN_LEN : 4);
 
 const AUTO_ID = /^[2-9A-HJ-NP-Z]{4}-[2-9A-HJ-NP-Z]{4}$/;
-// Dieselbe Regel wie auf dem Server: mindestens 8 Zeichen, 3 Zahlen, ein Groß- und ein Kleinbuchstabe, ein Sonderzeichen
+// Öffentliche ID, dieselbe Regel wie auf dem Server: 3 bis 32 Zeichen aus Buchstaben, Zahlen, Punkt, Bindestrich, Unterstrich
 function handleError(h) {
-  if (!h) return 'Gib eine Nutzer-ID ein.';
-  if (/\s/.test(h)) return 'Die Nutzer-ID darf keine Leerzeichen enthalten.';
-  if (h.length < 8) return 'Die Nutzer-ID braucht mindestens 8 Zeichen.';
-  if (h.length > 32) return 'Die Nutzer-ID darf höchstens 32 Zeichen haben.';
-  if ((h.match(/\d/g) || []).length < 3) return 'Die Nutzer-ID braucht mindestens 3 Zahlen.';
-  if (!/[A-Z]/.test(h) || !/[a-z]/.test(h)) return 'Die Nutzer-ID braucht mindestens einen Groß- und einen Kleinbuchstaben.';
-  if (!/[^A-Za-z0-9]/.test(h)) return 'Die Nutzer-ID braucht mindestens ein Sonderzeichen, zum Beispiel ! ? # - _';
+  if (!h) return 'Gib eine öffentliche ID ein.';
+  if (h.length < 3) return 'Die öffentliche ID braucht mindestens 3 Zeichen.';
+  if (h.length > 32) return 'Die öffentliche ID darf höchstens 32 Zeichen haben.';
+  if (!/^[A-Za-z0-9._-]+$/.test(h)) return 'Die öffentliche ID darf nur Buchstaben ohne Umlaute, Zahlen, Punkt, Bindestrich und Unterstrich enthalten.';
+  return '';
+}
+// Anmelde-E-Mail: wird später auch für die Zwei-Faktor-Anmeldung gebraucht
+const emailNorm = e => String(e || '').trim().toLowerCase();
+function emailError(e) {
+  if (!e) return 'Gib deine E-Mail-Adresse ein.';
+  if (e.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(e)) return 'Das sieht nicht nach einer E-Mail-Adresse aus.';
   return '';
 }
 
@@ -147,6 +152,7 @@ async function acctSync(pid, depth = 0) {
     // 2. Hat ein anderes Gerät inzwischen abgeglichen? Erst zusammenführen, nie blind überschreiben.
     const st = await sbRpc(pid, 'sync_state');
     if (st.handle && st.handle !== acct(pid).handle) patchAcct(pid, { handle: st.handle });
+    if ((st.login || null) !== (acct(pid).login || null)) patchAcct(pid, { login: st.login || null });
     // PIN auf einem anderen Gerät geändert: einmal mit der neuen PIN anmelden, dann gilt sie auch hier
     if ((Date.parse(st.pin_at) || 0) !== (Date.parse(acct(pid).pinAt) || 0)) {
       patchAcct(pid, { needLogin: true, pinStale: true });
@@ -208,24 +214,26 @@ function updateAcctStatus() {
 const pinInput = (name, label, len = PIN_LEN, auto = 'new-password') =>
   `<input name="${name}" type="password" inputmode="numeric" pattern="[0-9]{${len}}" maxlength="${len}" autocomplete="${auto}" placeholder="${label === 'PIN wiederholen' ? T(label) : T('{n} Ziffern', { n: len })}" aria-label="${T(label)}">`;
 
-function acctFields({ oldPin = 0 } = {}) {
+function acctFields({ oldPin = 0, email = true } = {}) {
   return `
     ${oldPin ? `<label class="field"><span>${T('Aktuelle PIN')}</span>${pinInput('oldpin', 'Aktuelle PIN', oldPin, 'current-password')}</label>` : ''}
     <fieldset class="field">
       <legend>${T('PIN (6 Ziffern)')}</legend>
-      <p class="help">${T('Mit Nutzer-ID und PIN meldest du dich auf anderen Geräten an. Nach 5 falschen Versuchen sperrt der Server dein Konto für 15 Minuten.')}</p>
+      <p class="help">${T('Mit deiner E-Mail und PIN meldest du dich auf anderen Geräten an. Nach 5 falschen Versuchen sperrt der Server dein Konto für 15 Minuten.')}</p>
       <div class="row">${pinInput('pin', 'Neue PIN')}${pinInput('pin2', 'PIN wiederholen')}</div>
     </fieldset>
+    ${email ? `<label class="field"><span>${T('Anmelde-E-Mail (privat)')}</span><input name="email" type="email" maxlength="254" autocomplete="username" autocapitalize="off" spellcheck="false" placeholder="${T('name@beispiel.de')}"></label>
+    <p class="help">${T('Damit meldest du dich an. Niemand sonst sieht sie. Später wird sie auch für eine zusätzliche Bestätigung beim Anmelden gebraucht.')}</p>` : ''}
     <fieldset class="field">
-      <legend>${T('Nutzer-ID')}</legend>
+      <legend>${T('Öffentliche ID (zum Teilen)')}</legend>
       <div class="seg sm id-seg">
         <label><input type="radio" name="idmode" value="auto" checked><span>${T('Automatisch')}</span></label>
         <label><input type="radio" name="idmode" value="own"><span>${T('Selbst wählen')}</span></label>
       </div>
       <p class="help id-auto">${T('Du bekommst eine ID wie „K7MQ-49TX“. Über sie laden dich andere zu Terminen ein.')}</p>
       <div class="id-own" hidden>
-        <input name="handle" maxlength="32" autocomplete="username" autocapitalize="off" spellcheck="false" aria-label="${T('Eigene Nutzer-ID')}" placeholder="${T('z. B. Felix_2026!')}">
-        <p class="help">${T('Mindestens 8 Zeichen, davon 3 Zahlen, ein Groß- und ein Kleinbuchstabe und ein Sonderzeichen. Groß- und Kleinschreibung zählt beim Anmelden nicht.')}</p>
+        <input name="handle" maxlength="32" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="${T('Eigene öffentliche ID')}" placeholder="${T('z. B. felix.j')}">
+        <p class="help">${T('3 bis 32 Zeichen: Buchstaben, Zahlen, Punkt, Bindestrich, Unterstrich. Über diese ID laden dich andere zu Terminen ein.')}</p>
       </div>
     </fieldset>
     <label class="field"><span>${T('Familien-Code')}</span><input name="code" autocomplete="off" autocapitalize="off" spellcheck="false" required></label>
@@ -249,6 +257,8 @@ function acctFieldsError(fd) {
   const pin = fd.get('pin') || '', pin2 = fd.get('pin2') || '';
   if (!new RegExp(`^\\d{${PIN_LEN}}$`).test(pin)) return T('Die PIN muss aus genau {n} Ziffern bestehen.', { n: PIN_LEN });
   if (pin !== pin2) return 'Die beiden PINs stimmen nicht überein.';
+  const em = emailError(emailNorm(fd.get('email')));
+  if (em) return em;
   if (fd.get('idmode') === 'own') { const e = handleError((fd.get('handle') || '').trim()); if (e) return e; }
   if (!(fd.get('code') || '').trim()) return 'Gib den Familien-Code ein.';
   return '';
@@ -257,8 +267,10 @@ function acctFieldsError(fd) {
 const REG_ERR = {
   code: 'Der Familien-Code stimmt nicht.',
   nocode: 'Auf dem Server ist noch kein Familien-Code eingerichtet (Secret „FAMILY_CODE“).',
-  taken: 'Diese Nutzer-ID ist schon vergeben. Wähle eine andere.',
-  invalid: 'Diese Nutzer-ID erfüllt die Regeln nicht.',
+  taken: 'Diese öffentliche ID ist schon vergeben. Wähle eine andere.',
+  invalid: 'Diese öffentliche ID erfüllt die Regeln nicht.',
+  email: 'Das sieht nicht nach einer E-Mail-Adresse aus.',
+  emailtaken: 'Mit dieser E-Mail gibt es schon ein Konto. Melde dich damit an oder nimm eine andere.',
   pin: 'Die PIN muss aus genau 6 Ziffern bestehen.',
   codelocked: 'Zu viele falsche Familien-Codes. Neue Konten lassen sich erst in einer Stunde wieder anlegen.',
 };
@@ -273,7 +285,7 @@ async function registerInner(fd, name, color) {
   if (!navigator.onLine) return { error: T('Zum Anlegen eines Kontos brauchst du Internet.') };
   $('.m-form .m-error').textContent = T('Konto wird angelegt …');
   try {
-    const r = await sbAccount({ action: 'register', code: fd.get('code').trim(), pin: fd.get('pin'), handle: fd.get('idmode') === 'own' ? fd.get('handle').trim() : '', name, color });
+    const r = await sbAccount({ action: 'register', code: fd.get('code').trim(), pin: fd.get('pin'), email: emailNorm(fd.get('email')), handle: fd.get('idmode') === 'own' ? fd.get('handle').trim() : '', name, color });
     if (r.error) return { error: T(REG_ERR[r.error] || 'Das Konto ließ sich nicht anlegen. Versuch es gleich noch einmal.') };
     return r;
   } catch (err) { return { error: err.message }; }
@@ -301,10 +313,10 @@ async function newAccountDialog() {
   if (!fd || !reg) return;
   const prof = { id: uid(), name: fd.get('name').trim(), color: fd.get('color'), lang: fd.get('lang') === 'en' ? 'en' : 'de', pin: await makePin(fd.get('pin')), createdAt: Date.now(), metaAt: Date.now() };
   await rawPut('profiles', prof);
-  setAcct(prof.id, { uid: reg.uid, handle: reg.handle, ...sessionOf(reg.session), rev: 0, mediaDone: [], name: prof.name, color: prof.color });
+  setAcct(prof.id, { uid: reg.uid, handle: reg.handle, login: reg.login, ...sessionOf(reg.session), rev: 0, mediaDone: [], name: prof.name, color: prof.color });
   await loadProfiles();
   await enterProfile(prof);
-  acctWelcome(reg.handle);
+  acctWelcome(reg.handle, reg.login);
   cloudSoon(500);
 }
 
@@ -337,10 +349,10 @@ async function acctSetupDialog() {
   if (!fd || !reg) return;
   p.pin = await makePin(fd.get('pin'));
   await rawPut('profiles', p);
-  setAcct(p.id, { uid: reg.uid, handle: reg.handle, ...sessionOf(reg.session), rev: 0, mediaDone: [], name: p.name, color: p.color });
+  setAcct(p.id, { uid: reg.uid, handle: reg.handle, login: reg.login, ...sessionOf(reg.session), rev: 0, mediaDone: [], name: p.name, color: p.color });
   await loadProfiles();
   renderApp();
-  acctWelcome(reg.handle);
+  acctWelcome(reg.handle, reg.login);
   cloudSoon(500);
 }
 
@@ -352,18 +364,18 @@ async function acctOffer(p) {
   store.set(k, Date.now());
   const ok = await confirmDialog({
     title: 'Konto einrichten?',
-    text: T('Mit einem Konto bekommt „{n}“ eine Nutzer-ID und eine 6-stellige PIN. Damit meldest du dich auf anderen Geräten an und kannst andere zu Terminen einladen. Deine Daten bleiben erhalten.', { n: p.name }),
+    text: T('Mit einem Konto meldet sich „{n}“ mit E-Mail und 6-stelliger PIN auch auf anderen Geräten an und kann andere zu Terminen einladen. Deine Daten bleiben erhalten.', { n: p.name }),
     ok: 'Konto einrichten', cancel: 'Später', danger: false,
   });
   if (ok) acctSetupDialog();
 }
 
-function acctWelcome(handle) {
+function acctWelcome(handle, login) {
   openModal(`
     <h2 class="m-title">${T('Dein Konto ist da')}</h2>
-    <p class="m-text">${T('Deine Nutzer-ID:')}</p>
+    <p class="m-text">${T('Deine öffentliche ID zum Teilen:')}</p>
     <p class="acct-id">${esc(handle)}</p>
-    <p class="help">${T('Merk sie dir gut. Mit ihr und deiner PIN meldest du dich auf anderen Geräten an, und andere laden dich darüber zu Terminen ein. Du findest sie jederzeit im Profilmenü.')}</p>
+    <p class="help">${T('Gib sie weiter, damit andere dich zu Terminen einladen können. Angemeldet wird mit deiner E-Mail {e} und deiner PIN, nicht mit dieser ID. Beides findest du im Profilmenü.', { e: esc(login || '') })}</p>
     <div class="m-actions">
       <button class="btn soft" data-action="acct-copy">${T('Kopieren')}</button>
       <button class="btn primary" data-action="close-modal">${T('Fertig')}</button>
@@ -374,16 +386,16 @@ function acctWelcome(handle) {
 
 const LOGIN_ERR = r => {
   if (r.error === 'locked') return T('Zu viele falsche Versuche. Das Konto ist bis {t} Uhr gesperrt.', { t: new Date(r.until).toLocaleTimeString(LOC(), { hour: '2-digit', minute: '2-digit' }) });
-  if (r.error === 'wrong') return T('Nutzer-ID oder PIN stimmt nicht.') + (r.left ? ' ' + T(r.left === 1 ? 'Noch 1 Versuch bis zur Sperre.' : 'Noch {n} Versuche bis zur Sperre.', { n: r.left }) : '');
+  if (r.error === 'wrong') return T('E-Mail oder PIN stimmt nicht.');
   return T('Die Anmeldung hat nicht geklappt. Versuch es gleich noch einmal.');
 };
 
 async function acctLoginDialog() {
   let res = null;
   const fd = await formDialog({
-    title: 'Mit Nutzer-ID anmelden',
+    title: 'Mit E-Mail anmelden',
     body: `
-      <label class="field"><span>${T('Nutzer-ID')}</span><input name="handle" maxlength="32" autocomplete="username" autocapitalize="off" spellcheck="false" required placeholder="${T('z. B. K7MQ-49TX')}"></label>
+      <label class="field"><span>${T('Anmelde-E-Mail')}</span><input name="login" type="email" maxlength="254" autocomplete="username" autocapitalize="off" spellcheck="false" required placeholder="${T('name@beispiel.de')}"></label>
       <label class="field"><span>PIN</span>${pinInput('pin', 'PIN', PIN_LEN, 'current-password')}</label>
       <p class="help">${T('Deine Termine, Notizen, dein Tagebuch, Fotos und Sprachmemos werden auf dieses Gerät geladen.')}</p>`,
     ok: 'Anmelden',
@@ -391,7 +403,9 @@ async function acctLoginDialog() {
       if (!navigator.onLine) return 'Zum Anmelden brauchst du Internet.';
       if (!/^\d{6}$/.test(f.get('pin') || '')) return T('Die PIN muss aus genau {n} Ziffern bestehen.', { n: PIN_LEN });
       $('.m-form .m-error').textContent = T('Wird geprüft …');
-      try { res = await sbAccount({ action: 'login', handle: f.get('handle').trim(), pin: f.get('pin') }); } catch (err) { return err.message; }
+      const login = (f.get('login') || '').trim();
+      if (!login) return 'Gib deine E-Mail-Adresse ein.';
+      try { res = await sbAccount({ action: 'login', login, pin: f.get('pin') }); } catch (err) { return err.message; }
       if (res.error) return LOGIN_ERR(res);
       const here = S.profiles.find(p => acct(p.id)?.uid === res.uid);
       if (here) return T('Dieses Konto ist auf diesem Gerät schon angemeldet („{n}“).', { n: here.name });
@@ -405,14 +419,14 @@ async function acctLoginDialog() {
 // Lädt die Daten eines Kontos auf dieses Gerät und legt das Profil an
 async function acctBringHome(res, pin) {
   const tmp = `login-${res.uid}`;
-  setAcct(tmp, { uid: res.uid, handle: res.handle, pinAt: res.pin_at || null, ...sessionOf(res.session) });
+  setAcct(tmp, { uid: res.uid, handle: res.handle, login: res.login || null, pinAt: res.pin_at || null, ...sessionOf(res.session) });
   toast('Daten werden geladen …');
   try {
     const [r, me] = [await sbRpc(tmp, 'get_doc'), await sbRpc(tmp, 'my_account')];
     const doc = r?.data || null;
     const pid = doc?.profile?.id || uid();
     const local = await DB.get('profiles', pid);
-    const base = { uid: res.uid, handle: res.handle, ...acct(tmp), name: me?.name, color: me?.color };
+    const base = { uid: res.uid, handle: res.handle, login: res.login || null, ...acct(tmp), name: me?.name, color: me?.color };
     if (local) {
       // Dasselbe Profil liegt schon hier (z. B. aus der GitHub-Sicherung): verbinden und zusammenführen
       setAcct(pid, { ...base, rev: 0, mediaDone: [] });
@@ -471,18 +485,18 @@ async function acctRelogin() {
   let res = null;
   const fd = await formDialog({
     title: 'Neu anmelden',
-    body: `<p class="help">${T('Gib die PIN für {h} ein.', { h: esc(a.handle) })}</p><label class="field"><span>PIN</span>${pinInput('pin', 'PIN', PIN_LEN, 'current-password')}</label>`,
+    body: `<p class="help">${T('Gib die PIN für {h} ein.', { h: esc(a.login || a.handle) })}</p><label class="field"><span>PIN</span>${pinInput('pin', 'PIN', PIN_LEN, 'current-password')}</label>`,
     ok: 'Anmelden',
     validate: async f => {
       if (!navigator.onLine) return 'Zum Anmelden brauchst du Internet.';
-      try { res = await sbAccount({ action: 'login', handle: a.handle, pin: f.get('pin') || '' }); } catch (err) { return err.message; }
-      if (res.error) return LOGIN_ERR(res);
-      if (res.uid !== a.uid) return 'Diese Nutzer-ID gehört inzwischen zu einem anderen Konto.';
+      try { res = await sbAccount({ action: 'login', login: a.login || a.handle, pin: f.get('pin') || '' }); } catch (err) { return err.message; }
+      if (res.error) return LOGIN_ERR(res).replace(T('E-Mail oder PIN stimmt nicht.'), T('Die PIN stimmt nicht.'));
+      if (res.uid !== a.uid) return 'Diese E-Mail gehört inzwischen zu einem anderen Konto.';
       return '';
     },
   });
   if (!fd || !res?.session) return;
-  patchAcct(p.id, { ...sessionOf(res.session), handle: res.handle, pinAt: res.pin_at || null, needLogin: false, pinStale: false, lastError: null });
+  patchAcct(p.id, { ...sessionOf(res.session), handle: res.handle, login: res.login || null, pinAt: res.pin_at || null, needLogin: false, pinStale: false, lastError: null });
   // Neue PIN von einem anderen Gerät: ab jetzt entsperrt sie auch dieses Gerät
   if (!(await checkPin(p, fd.get('pin')))) {
     p.pin = await makePin(fd.get('pin'));
@@ -500,10 +514,10 @@ async function acctNewPin(profile, pin) {
   if (!a?.pinStale || !navigator.onLine) return null;
   if (!/^\d{6}$/.test(pin)) return false;
   try {
-    const res = await sbAccount({ action: 'login', handle: a.handle, pin });
+    const res = await sbAccount({ action: 'login', login: a.login || a.handle, pin });
     if (res.error === 'server') return null;
     if (res.error || res.uid !== a.uid || !res.session) return false;
-    patchAcct(profile.id, { ...sessionOf(res.session), handle: res.handle, pinAt: res.pin_at || null, needLogin: false, pinStale: false, lastError: null });
+    patchAcct(profile.id, { ...sessionOf(res.session), handle: res.handle, login: res.login || null, pinAt: res.pin_at || null, needLogin: false, pinStale: false, lastError: null });
     profile.pin = await makePin(pin);
     await rawPut('profiles', profile);
     await loadProfiles();
@@ -520,8 +534,9 @@ function acctMenuHTML() {
   const a = acct(p.id);
   if (!a) return `<div class="menu-group"><button class="mitem" data-action="acct-setup"><span>${T('Konto einrichten')}<small class="msub">${T('Für den Abgleich mit deinen anderen Geräten und für Einladungen zu Terminen.')}</small></span><span class="due">${T('Empfohlen')}</span></button></div>`;
   return `<div class="menu-group">
-    <div class="mitem acct-row"><span>${T('Nutzer-ID')}<small class="msub acct-handle">${esc(a.handle)}</small></span><button class="btn soft sm" data-action="acct-copy">${T('Kopieren')}</button></div>
-    <button class="mitem" data-action="acct-handle">${T('Nutzer-ID ändern')}</button>
+    <div class="mitem acct-row"><span>${T('Öffentliche ID (zum Teilen)')}<small class="msub acct-handle">${esc(a.handle)}</small></span><button class="btn soft sm" data-action="acct-copy">${T('Kopieren')}</button></div>
+    <button class="mitem" data-action="acct-handle">${T('Öffentliche ID ändern')}</button>
+    <button class="mitem" data-action="acct-email"><span>${T('Anmelde-E-Mail (privat)')}<small class="msub ${a.login ? '' : 'err'}">${a.login ? esc(a.login) : T('Noch nicht festgelegt. Bis dahin meldest du dich mit der öffentlichen ID an.')}</small></span>${a.login ? '' : `<span class="due">${T('Empfohlen')}</span>`}</button>
     <button class="mitem" ${a.needLogin ? 'data-action="acct-relogin"' : 'data-action="acct-now"'}><span>${T('Abgleich')}<small class="msub ${a.lastError || a.needLogin ? 'err' : ''}" id="acct-status">${esc(acctStatusText())}</small></span></button>
   </div>`;
 }
@@ -529,18 +544,18 @@ function acctMenuHTML() {
 async function acctCopy() {
   const h = acct(S.profile?.id)?.handle;
   if (!h) return;
-  try { await navigator.clipboard.writeText(h); toast(T('Nutzer-ID kopiert: {h}', { h })); }
-  catch { toast(T('Deine Nutzer-ID: {h}', { h })); }
+  try { await navigator.clipboard.writeText(h); toast(T('Öffentliche ID kopiert: {h}', { h })); }
+  catch { toast(T('Deine öffentliche ID: {h}', { h })); }
 }
 
 async function acctHandleDialog() {
   const pid = S.profile.id, a = acct(pid);
   let out = null;
   const fd = await formDialog({
-    title: 'Nutzer-ID ändern',
+    title: 'Öffentliche ID ändern',
     body: `<p class="help">${T('Deine jetzige ID: {h}. Bestehende Einladungen bleiben erhalten.', { h: esc(a.handle) })}</p>
-      <label class="field"><span>${T('Neue Nutzer-ID')}</span><input name="handle" maxlength="32" autocomplete="username" autocapitalize="off" spellcheck="false" required></label>
-      <p class="help">${T('Mindestens 8 Zeichen, davon 3 Zahlen, ein Groß- und ein Kleinbuchstabe und ein Sonderzeichen.')}</p>`,
+      <label class="field"><span>${T('Neue öffentliche ID')}</span><input name="handle" maxlength="32" autocomplete="off" autocapitalize="off" spellcheck="false" required placeholder="${T('z. B. felix.j')}"></label>
+      <p class="help">${T('3 bis 32 Zeichen: Buchstaben, Zahlen, Punkt, Bindestrich, Unterstrich. Über diese ID laden dich andere zu Terminen ein.')}</p>`,
     ok: 'Speichern',
     validate: async f => {
       const h = f.get('handle').trim();
@@ -554,7 +569,34 @@ async function acctHandleDialog() {
   });
   if (!fd || !out?.ok) return;
   patchAcct(pid, { handle: out.handle });
-  toast(T('Deine Nutzer-ID ist jetzt {h}', { h: out.handle }));
+  toast(T('Deine öffentliche ID ist jetzt {h}', { h: out.handle }));
+}
+
+// Anmelde-E-Mail festlegen oder ändern (mit PIN)
+async function acctEmailDialog() {
+  const pid = S.profile.id, a = acct(pid);
+  let res = null;
+  const fd = await formDialog({
+    title: a.login ? 'Anmelde-E-Mail ändern' : 'Anmelde-E-Mail festlegen',
+    body: `<p class="help">${T('Mit dieser E-Mail und deiner PIN meldest du dich auf anderen Geräten an. Sie bleibt privat; andere sehen nur deine öffentliche ID.')}</p>
+      <label class="field"><span>${T('E-Mail')}</span><input name="email" type="email" maxlength="254" autocomplete="username" autocapitalize="off" spellcheck="false" required placeholder="${T('name@beispiel.de')}" value="${esc(a.login || '')}"></label>
+      <label class="field"><span>PIN</span>${pinInput('pin', 'PIN', PIN_LEN, 'current-password')}</label>`,
+    ok: 'Speichern',
+    validate: async f => {
+      const email = emailNorm(f.get('email'));
+      const e = emailError(email);
+      if (e) return e;
+      if (email === a.login) return 'Das ist schon deine Anmelde-E-Mail.';
+      if (!navigator.onLine) return 'Zum Ändern brauchst du Internet.';
+      try { res = await sbAccount({ action: 'email', email, pin: f.get('pin') || '' }, await sbToken(pid)); } catch (err) { return err.message; }
+      if (res.error === 'wrong' || res.error === 'locked') return LOGIN_ERR(res).replace(T('E-Mail oder PIN stimmt nicht.'), T('Die PIN stimmt nicht.'));
+      if (res.error) return REG_ERR[res.error] || 'Das hat nicht geklappt.';
+      return '';
+    },
+  });
+  if (!fd || !res?.login) return;
+  patchAcct(pid, { login: res.login });
+  toast(T('Du meldest dich jetzt mit {e} an', { e: res.login }));
 }
 
 // PIN ändern: auf dem Server und auf diesem Gerät
@@ -574,7 +616,7 @@ async function acctPinDialog() {
       if (n !== f.get('new2')) return 'Die beiden PINs stimmen nicht überein.';
       if (!navigator.onLine) return 'Zum Ändern der PIN brauchst du Internet.';
       try { res = await sbAccount({ action: 'pin', pin: f.get('pin') || '', newPin: n }, await sbToken(pid)); } catch (err) { return err.message; }
-      if (res.error) return res.error === 'wrong' || res.error === 'locked' ? LOGIN_ERR(res).replace(T('Nutzer-ID oder PIN stimmt nicht.'), T('Die aktuelle PIN stimmt nicht.')) : T('Die PIN ließ sich nicht ändern.');
+      if (res.error) return res.error === 'wrong' || res.error === 'locked' ? LOGIN_ERR(res).replace(T('E-Mail oder PIN stimmt nicht.'), T('Die aktuelle PIN stimmt nicht.')) : T('Die PIN ließ sich nicht ändern.');
       return '';
     },
   });
@@ -594,7 +636,7 @@ async function acctSignOut() {
   try { synced = await cloudSync(pid, { force: true }) && !acct(pid)?.lastError; } catch { synced = false; }
   const ok = await confirmDialog({
     title: T('„{n}“ von diesem Gerät abmelden?', { n: p.name }),
-    text: T('Das Profil und seine Daten verschwinden von diesem Gerät. In deinem Konto bleibt alles erhalten. Mit Nutzer-ID {h} und PIN meldest du dich wieder an.', { h: a.handle })
+    text: T('Das Profil und seine Daten verschwinden von diesem Gerät. In deinem Konto bleibt alles erhalten. Mit {h} und deiner PIN meldest du dich wieder an.', { h: a.login || a.handle })
       + (synced ? '' : ' ' + T('Achtung: Der letzte Abgleich hat nicht geklappt. Änderungen, die noch nicht im Konto sind, gehen verloren.')),
     ok: 'Abmelden',
   });
@@ -622,6 +664,61 @@ async function acctSignOut() {
     for (const [k, v] of Object.entries(saved)) if (v !== null) store.set(k, v);
     await loadProfiles();
     if (S.screen === 'profiles') render();
+  });
+}
+
+// Konto endgültig löschen: Server-Daten weg, das Profil bleibt nur auf diesem Gerät (mit Rückgängig, solange die Meldung steht)
+async function acctDeleteDialog() {
+  const p = S.profile, pid = p.id, a = acct(pid);
+  if (!a) return;
+  const ok = await confirmDialog({
+    title: T('Konto von „{n}“ löschen?', { n: p.name }),
+    text: T('Dein Konto und alles, was dazu auf dem Server liegt, wird endgültig gelöscht: Abgleich, Fotos, Sprachmemos und deine geteilten Termine. Andere Geräte können sich nicht mehr anmelden. Auf diesem Gerät bleibt das Profil mit seinen Daten erhalten, ohne Konto.'),
+    ok: 'Weiter',
+  });
+  if (!ok) return;
+  let pin = '';
+  const fd = await formDialog({
+    title: 'Mit PIN bestätigen',
+    body: `<p class="help">${T('Gib zur Sicherheit deine PIN ein.')}</p>
+      <label class="field"><span>PIN</span>${pinInput('pin', 'PIN', PIN_LEN, 'current-password')}</label>`,
+    ok: 'Konto löschen',
+    validate: async f => {
+      pin = f.get('pin') || '';
+      if (!navigator.onLine) return 'Zum Löschen brauchst du Internet.';
+      let res;
+      try { res = await sbAccount({ action: 'login', login: a.login || a.handle, pin }); } catch (err) { return err.message; }
+      if (res.error) return LOGIN_ERR(res).replace(T('E-Mail oder PIN stimmt nicht.'), T('Die PIN stimmt nicht.'));
+      if (res.uid !== a.uid) return 'Das hat nicht geklappt.';
+      patchAcct(pid, { ...sessionOf(res.session), needLogin: false });
+      return '';
+    },
+  });
+  if (!fd) return;
+  closeSheet();
+  toast(T('Konto von „{n}“ wird gelöscht', { n: p.name }), () => {}, async () => {
+    leaving.add(pid);
+    try {
+      while (cloudBusy) await cloudBusy.catch(() => {});
+      const res = await sbAccount({ action: 'delete', pin }, await sbToken(pid));
+      if (!res?.ok) throw new Error(T('Das Konto ließ sich nicht löschen.'));
+    } catch (e) {
+      leaving.delete(pid);
+      toast(e.message || 'Das Konto ließ sich nicht löschen.');
+      return;
+    }
+    // Lokal: Kopien fremder geteilter Termine entfernen, eigene Teilen-Markierungen lösen, Kontodaten vergessen
+    const notes = await DB.byProfile('notes', pid), entries = await DB.byProfile('entries', pid);
+    for (const n of notes) if (n.shared?.id) await dropCopy(pid, n.shared.id);
+    const un = x => { const { share, ...rest } = x; return rest; };
+    await rawBulk('notes', { put: notes.filter(n => n.share && !n.shared).map(un) });
+    await rawBulk('entries', { put: entries.filter(e => e.share && !e.shared).map(un) });
+    [acctKey(pid), tombKey(pid), shareKey(pid), bellKey(pid), contactsKey(pid)].forEach(k => store.del(k));
+    leaving.delete(pid);
+    await loadProfiles();
+    if (S.profile?.id === pid) { S.profile = S.profiles.find(x => x.id === pid) || S.profile; await loadProfileData(); }
+    render();
+    toast(T('Konto gelöscht. „{n}“ gibt es jetzt nur noch auf diesem Gerät.', { n: p.name }));
   });
 }
 
@@ -910,7 +1007,7 @@ async function shareDialog(id) {
           <label class="share-edit"><input type="checkbox" data-member="${m.uid}" ${m.can_edit ? 'checked' : ''}><span>${T('Darf ändern')}</span></label>
         </li>`).join('')}</ul>` : ''}
       ${contacts.length ? `<div class="quick share-contacts">${contacts.map(c => `<button type="button" class="qchip" data-contact="${esc(c.handle)}">${ICON.plus}${esc(c.name || c.handle)}</button>`).join('')}</div>` : ''}
-      <label class="field"><span>${T('Nutzer-ID der Person')}</span><input name="handle" maxlength="32" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${T('z. B. K7MQ-49TX')}"></label>
+      <label class="field"><span>${T('Öffentliche ID der Person')}</span><input name="handle" maxlength="32" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${T('z. B. K7MQ-49TX')}"></label>
       <label class="check-row"><input type="checkbox" name="edit"><span><b>${T('Darf ändern')}</b><small>${T(sub.kind === 'series' ? 'Darf Name und Wiederholung mit dir ändern. Löschen und weitere Personen einladen kannst nur du.' : 'Darf Datum, Uhrzeit und Ort mit dir ändern. Löschen und weitere Personen einladen kannst nur du.')}</small></span></label>
       <p class="help">${T('Geteilt werden Name, Datum, Uhrzeit und Ort. Deine Notizen, Fotos und Sprachmemos bleiben privat. Die Person muss die Einladung erst annehmen.')}</p>
       <p class="m-error" role="alert"></p>
@@ -931,26 +1028,25 @@ async function shareDialog(id) {
     closeModal();
     const ok = await confirmDialog({ title: T('{n} ausladen?', { n: m.name || m.handle }), text: T('„{t}“ verschwindet dann aus dem Kalender von {n}.', { t: sub.note.title, n: m.name || m.handle }), ok: 'Ausladen' });
     if (!ok) return shareDialog(id);
-    try { await sbRpc(pid, 'remove_member', { p_share: sid, p_user: m.uid }); } catch (e) { toast(e.message); return; }
-    await sharesSync(pid).catch(() => {});
-    toast(T('{n} ausgeladen', { n: m.name || m.handle }), async () => {
-      await sbRpc(pid, 'invite', { p_share: sid, p_handle: m.handle, p_can_edit: m.can_edit });
-      if (m.status === 'accepted') await sbRpc(pid, 'respond', { p_share: sid, p_accept: true }).catch(() => {});
+    // Erst nach der Rückgängig-Zeit wirklich ausladen
+    toast(T('{n} wird ausgeladen', { n: m.name || m.handle }), () => {}, async () => {
+      try { await sbRpc(pid, 'remove_member', { p_share: sid, p_user: m.uid }); }
+      catch (e) { toast(T('{n} ließ sich nicht ausladen: {e}', { n: m.name || m.handle, e: e.message })); return; }
       await sharesSync(pid).catch(() => {});
     });
   }));
   form.addEventListener('submit', async ev => {
     ev.preventDefault();
     const h = form.handle.value.trim();
-    if (!h) return err('Gib die Nutzer-ID der Person ein.');
-    if (h.toLowerCase() === acct(pid).handle.toLowerCase()) return err('Das ist deine eigene Nutzer-ID.');
+    if (!h) return err('Gib die öffentliche ID der Person ein.');
+    if (h.toLowerCase() === acct(pid).handle.toLowerCase()) return err('Das ist deine eigene öffentliche ID.');
     if (!navigator.onLine) return err('Zum Einladen brauchst du Internet.');
     err('Wird eingeladen …');
     try {
       const shareId = await ensureShare(pid, sub);
       const r = await sbRpc(pid, 'invite', { p_share: shareId, p_handle: h, p_can_edit: form.edit.checked });
-      if (r?.error === 'not_found') return err(T('Niemand hat die Nutzer-ID „{h}“.', { h }));
-      if (r?.error === 'self') return err('Das ist deine eigene Nutzer-ID.');
+      if (r?.error === 'not_found') return err(T('Niemand hat die öffentliche ID „{h}“.', { h }));
+      if (r?.error === 'self') return err('Das ist deine eigene öffentliche ID.');
       if (r?.error) return err('Die Einladung hat nicht geklappt.');
       const list = store.get(contactsKey(pid), []).filter(c => c.handle.toLowerCase() !== r.handle.toLowerCase());
       store.set(contactsKey(pid), [{ handle: r.handle, name: r.name }, ...list].slice(0, 30));
@@ -1136,6 +1232,8 @@ Object.assign(actions, {
   'acct-now': async () => { const pid = S.profile.id; toast('Wird abgeglichen …'); try { await cloudSync(pid, { force: true }); toast(acct(pid)?.lastError ? T(acct(pid).lastError) : 'Alles abgeglichen'); } catch (e) { toast(e instanceof CloudError ? e.message : 'Der Abgleich ist fehlgeschlagen.'); } },
   'acct-relogin': () => { closeModal(); acctRelogin(); },
   'acct-signout': () => { closeModal(); acctSignOut(); },
+  'acct-email': () => { closeModal(); acctEmailDialog(); },
+  'acct-delete': () => { closeModal(); acctDeleteDialog(); },
   share: el => { closeModal(); shareDialog(el.dataset.id); },
   'share-leave': el => shareLeave(el.dataset.id),
   bell: bellDialog,

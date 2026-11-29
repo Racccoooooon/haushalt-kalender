@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Datenschutz – Haushalt-Kalender</title>
+  <meta name="color-scheme" content="light dark">
+  <meta name="robots" content="noindex">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; base-uri 'none'; form-action 'none'">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <style>
+    :root { --bg: #F4F5F2; --surface: #FFFFFF; --ink: #1C232E; --ink-2: #4A5260; --muted: #5F6774; --line: #E1E4DF; --accent: #2E7A68; --mark: #FFF2C2; }
+    @media (prefers-color-scheme: dark) { :root { --bg: #14181E; --surface: #1C2129; --ink: #ECEEF1; --ink-2: #C3C8D0; --muted: #9198A3; --line: #2C333D; --accent: #7CC8B3; --mark: #4A3F12; } }
+    * { box-sizing: border-box; }
+    html { background: var(--bg); }
+    body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.6 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif; -webkit-text-size-adjust: 100%; }
+    main { max-width: 68ch; margin: 0 auto; padding: calc(24px + env(safe-area-inset-top, 0px)) 16px calc(48px + env(safe-area-inset-bottom, 0px)); }
+    .back { display: inline-block; margin-bottom: 20px; color: var(--accent); font-weight: 600; text-decoration: none; }
+    .back:hover { text-decoration: underline; }
+    h1 { font: 700 30px/1.2 ui-rounded, "SF Pro Rounded", -apple-system, system-ui, sans-serif; margin: 0 0 6px; }
+    .stand { color: var(--muted); margin: 0 0 28px; font-size: 14px; }
+    h2 { font-size: 19px; line-height: 1.3; margin: 36px 0 8px; }
+    h3 { font-size: 16px; margin: 22px 0 4px; }
+    p, ul { margin: 0 0 12px; color: var(--ink-2); }
+    ul { padding-left: 20px; }
+    li { margin-bottom: 6px; }
+    b { color: var(--ink); }
+    a { color: var(--accent); text-underline-offset: 3px; }
+    .fill { background: var(--mark); color: var(--ink); padding: 0 4px; border-radius: 4px; }
+    .box { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; margin: 12px 0 16px; }
+    .box p:last-child { margin-bottom: 0; }
+  </style>
+</head>
+<body>
+<main>
+  <a class="back" href="./">Zurück zur App</a>
+  <h1>Datenschutzerklärung</h1>
+  <p class="stand">Stand: <span class="fill">[Datum]</span></p>
+
+  <p>Der Haushalt-Kalender ist eine private App für meine Familie. Konten lassen sich nur mit einem Familien-Code anlegen, den ich persönlich weitergebe. Hier steht, welche Daten die App verarbeitet, wo sie liegen und welche Rechte du hast.</p>
+
+  <h2>1. Wer verantwortlich ist</h2>
+  <div class="box">
+    <p><span class="fill">[Vor- und Nachname]</span><br><span class="fill">[Straße und Hausnummer]</span><br><span class="fill">[PLZ und Ort]</span><br>E-Mail: <span class="fill">[E-Mail-Adresse]</span></p>
+  </div>
+
+  <h2>2. Ohne Konto: alles bleibt auf deinem Gerät</h2>
+  <p>Ohne Konto speichert die App deine Profile, Notizen, Termine, dein Tagebuch, Fotos und Sprachmemos nur im Speicher deines Browsers auf diesem Gerät (localStorage und IndexedDB). Diese Daten erreichen mich nicht. Du löschst sie mit „Profil löschen“ in der App oder indem du die Website-Daten im Browser entfernst.</p>
+  <p>Die App setzt keine Cookies und nutzt keine Analyse-, Werbe- oder Tracking-Dienste.</p>
+
+  <h2>3. Mit Konto: was auf dem Server liegt</h2>
+  <p>Legst du ein Konto an, werden deine Daten zwischen deinen Geräten abgeglichen. Dafür speichert der Server:</p>
+  <ul>
+    <li><b>Anmelde-E-Mail.</b> Damit meldest du dich an. Andere Nutzer sehen sie nicht. Später soll sie auch für eine zusätzliche Bestätigung beim Anmelden dienen.</li>
+    <li><b>Öffentliche ID.</b> Ein frei gewählter oder automatisch vergebener Name wie „K7MQ-49TX“. Über ihn laden dich andere zu Terminen ein.</li>
+    <li><b>PIN.</b> Nicht im Klartext, nur als nicht umkehrbarer Prüfwert. Dazu Zeitpunkte fehlgeschlagener Anmeldeversuche, damit der Server nach zu vielen Versuchen sperren kann.</li>
+    <li><b>Profilname und Farbe.</b></li>
+    <li><b>Deine Inhalte:</b> Notizen, Termine mit Datum, Uhrzeit und Ort, Tagebucheinträge, Fotos, Sprachmemos und gespeicherte Orte. Orte entstehen nur, wenn du sie selbst suchst oder auf „Standort hinzufügen“ tippst.</li>
+    <li><b>Geteilte Termine.</b> Teilst du einen Termin, sehen die eingeladenen Personen Name, Datum, Uhrzeit und Ort des Termins sowie deinen Profilnamen und deine öffentliche ID. Notizen, Fotos und Sprachmemos zum Termin bleiben privat.</li>
+  </ul>
+  <p><b>Zweck und Rechtsgrundlage:</b> Ich verarbeite diese Daten, damit die App funktioniert, wie du sie nutzen willst: Anmeldung, Abgleich zwischen Geräten und Teilen von Terminen (Art. 6 Abs. 1 lit. b DSGVO). Die Sperre nach Fehlversuchen schützt dein Konto (Art. 6 Abs. 1 lit. f DSGVO, berechtigtes Interesse an Sicherheit).</p>
+
+  <h2>4. Dienste, die die App nutzt</h2>
+
+  <h3>Supabase (Konten, Daten, Dateien)</h3>
+  <p>Konten und Daten liegen bei Supabase Inc. (<span class="fill">[Anschrift laut supabase.com/privacy]</span>) auf Servern in Frankfurt am Main (Region eu-central-1). Supabase verarbeitet die Daten in meinem Auftrag. <span class="fill">[Auftragsverarbeitungsvertrag (DPA) mit Supabase abgeschlossen am: Datum]</span>. Datenschutzhinweise von Supabase: <a href="https://supabase.com/privacy" rel="noopener">supabase.com/privacy</a>.</p>
+
+  <h3>GitHub Pages (Website)</h3>
+  <p>Die App selbst wird über GitHub Pages ausgeliefert (GitHub Inc., 88 Colin P. Kelly Jr. Street, San Francisco, CA 94107, USA). Beim Aufruf verarbeitet GitHub technisch nötige Daten wie deine IP-Adresse, um die Seite auszuliefern und vor Missbrauch zu schützen; dabei können Daten in die USA übertragen werden. Rechtsgrundlage ist mein berechtigtes Interesse an einer sicheren Bereitstellung (Art. 6 Abs. 1 lit. f DSGVO). Mehr: <a href="https://docs.github.com/de/site-policy/privacy-policies/github-general-privacy-statement" rel="noopener">GitHub-Datenschutzerklärung</a>.</p>
+
+  <h3>Extra-Kopie bei GitHub (freiwillig)</h3>
+  <p>Wenn du in der App „Extra-Kopie bei GitHub“ oder „Online-Sicherung“ einrichtest, lädt die App deine Daten mit deinem eigenen GitHub-Zugang in dein eigenes, privates GitHub-Repository. Das passiert nur, wenn du es selbst einschaltest. Verantwortlich für dein GitHub-Konto ist GitHub; ich habe darauf keinen Zugriff.</p>
+
+  <h3>Ortssuche (OpenStreetMap Nominatim)</h3>
+  <p>Suchst du in der App einen Ort, schickt die App deinen Suchbegriff bzw. die Koordinaten an Nominatim der OpenStreetMap Foundation (St John’s Innovation Centre, Cowley Road, Cambridge, CB4 0WS, Vereinigtes Königreich). Dabei wird auch deine IP-Adresse übertragen. Das passiert nur, wenn du selbst suchst. <a href="https://osmfoundation.org/wiki/Privacy_Policy" rel="noopener">Datenschutz der OSMF</a>.</p>
+
+  <h3>Kartenbilder (OpenFreeMap)</h3>
+  <p>Öffnest du den Reiter „Karte“, lädt die App Kartenbilder von OpenFreeMap (tiles.openfreemap.org). Dabei wird deine IP-Adresse an diesen Dienst übertragen, aber keine deiner Notizen oder Orte. Die Karte „Wo war ich“ braucht keinen externen Dienst. <a href="https://openfreemap.org/privacy/" rel="noopener">Datenschutz von OpenFreeMap</a>.</p>
+
+  <h3>Google Maps (nur auf Tippen)</h3>
+  <p>Bei einem Ort gibt es den Knopf „In Google Maps öffnen“. Erst wenn du darauf tippst, öffnet sich Google Maps in einem neuen Fenster, und es gilt die <a href="https://policies.google.com/privacy?hl=de" rel="noopener">Datenschutzerklärung von Google</a>. Vorher werden keine Daten an Google übertragen.</p>
+
+  <h3>Standort</h3>
+  <p>Den Standort deines Geräts fragt die App nur ab, wenn du auf „Standort hinzufügen“ tippst und es im Browser erlaubst. Er wird nur als Ort beim jeweiligen Eintrag gespeichert.</p>
+
+  <h2>5. Wie lange Daten gespeichert werden</h2>
+  <p>Deine Daten bleiben gespeichert, solange du dein Konto hast. Gelöschte Einträge entfernt die App beim nächsten Abgleich auch vom Server.</p>
+  <p><b>Konto löschen:</b> Im Profilmenü unter „Konto löschen“ löschst du dein Konto, deine Anmelde-E-Mail, deine Daten, Fotos und Sprachmemos sowie deine geteilten Termine endgültig vom Server. Auf dem Gerät, auf dem du löschst, bleibt das Profil ohne Konto erhalten, bis du es dort auch löschst. Auf anderen Geräten verschwinden die Daten erst, wenn du dich dort abmeldest oder das Profil löschst.</p>
+  <p>Ablaufende Sicherungskopien beim Anbieter: <span class="fill">[Backup-Aufbewahrung laut Supabase-Plan, z. B. „bis zu 7 Tage“]</span>.</p>
+
+  <h2>6. Deine Rechte</h2>
+  <p>Du hast das Recht auf Auskunft (Art. 15 DSGVO), Berichtigung (Art. 16), Löschung (Art. 17), Einschränkung der Verarbeitung (Art. 18), Datenübertragbarkeit (Art. 20) und Widerspruch gegen Verarbeitungen auf Grundlage berechtigter Interessen (Art. 21). Vieles kannst du direkt in der App erledigen: Daten ändern, als Backup-Datei speichern und dein Konto löschen. Für alles andere schreib mir an die oben genannte E-Mail-Adresse.</p>
+  <p>Du kannst dich außerdem bei einer Datenschutz-Aufsichtsbehörde beschweren, etwa bei der Behörde deines Bundeslandes: <span class="fill">[zuständige Landesdatenschutzbehörde]</span>.</p>
+
+  <h2>7. Sicherheit</h2>
+  <p>Alle Verbindungen sind per HTTPS verschlüsselt. Die PIN wird nur als Prüfwert gespeichert. Nach 5 falschen PIN-Eingaben sperrt der Server das Konto für 15 Minuten. Andere Nutzer sehen nur, was du ausdrücklich mit ihnen teilst.</p>
+
+  <h2>8. Änderungen</h2>
+  <p>Ändert sich die App so, dass andere Daten verarbeitet werden, passe ich diese Erklärung an. Das Datum oben zeigt den aktuellen Stand.</p>
+
+  <p><a class="back" href="./">Zurück zur App</a></p>
+</main>
+</body>
+</html>

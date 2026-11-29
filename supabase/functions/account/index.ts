@@ -1,4 +1,5 @@
-// Haushalt-Kalender: Server-Funktion „account“ für Konto anlegen, Anmelden und PIN ändern.
+// Haushalt-Kalender: Server-Funktion „account“ für Konto anlegen, Anmelden, PIN und Anmelde-E-Mail ändern, Konto löschen.
+// Jedes Konto hat eine öffentliche ID (zum Teilen, frei wählbar) und eine private Anmelde-E-Mail (zum Anmelden).
 // Die PIN verlässt diese Funktion nie: Das eigentliche Passwort des Kontos ist ein HMAC aus PIN, Konto und dem
 // geheimen PIN_PEPPER. Wer nur die PIN kennt, kann sich deshalb nicht an dieser Funktion (und ihrer Sperre) vorbei anmelden.
 //
@@ -24,7 +25,9 @@ const autoHandle = () => {
   return `${s.slice(0, 4)}-${s.slice(4)}`;
 };
 // Dieselbe Regel wie in der Datenbank (handle_ok)
-const customOk = (h: string) => h.length >= 8 && h.length <= 32 && !/\s/.test(h) && (h.match(/\d/g) || []).length >= 3 && /[A-Z]/.test(h) && /[a-z]/.test(h) && /[^A-Za-z0-9]/.test(h);
+const customOk = (h: string) => /^[A-Za-z0-9._-]{3,32}$/.test(h);
+const emailOf = (e: unknown) => (typeof e === 'string' ? e.trim().toLowerCase() : '');
+const emailOk = (e: string) => e.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(e) && !e.endsWith('@users.example.com');
 const pinOk = (p: unknown) => typeof p === 'string' && /^\d{6}$/.test(p);
 
 function same(a: string, b: string) {
@@ -52,8 +55,22 @@ async function rpc(fn: string, args: unknown) {
 async function admin(method: string, path: string, body?: unknown) {
   const r = await fetch(`${URL_()}/auth/v1/admin/users${path}`, { method, headers: svc(), body: body ? JSON.stringify(body) : undefined });
   const t = await r.text();
-  if (!r.ok) throw new Error(`admin ${method} ${r.status} ${t}`);
+  if (!r.ok) throw Object.assign(new Error(`admin ${method} ${r.status} ${t}`), { status: r.status, body: t });
   return t ? JSON.parse(t) : null;
+}
+// Die E-Mail gehört schon einem anderen Konto
+const emailTaken = (err: any) => err?.status === 422 || /email_exists|already been registered/i.test(err?.body || '');
+
+// Fotos und Sprachmemos eines Kontos aus dem Speicher löschen (Ordner media/<uid>/)
+async function dropMedia(uid: string) {
+  for (let round = 0; round < 50; round++) {
+    const r = await fetch(`${URL_()}/storage/v1/object/list/media`, { method: 'POST', headers: svc(), body: JSON.stringify({ prefix: uid, limit: 1000, offset: 0 }) });
+    if (!r.ok) throw new Error(`storage list ${r.status}`);
+    const names = ((await r.json()) as { name: string }[]).map(x => `${uid}/${x.name}`);
+    if (!names.length) return;
+    const d = await fetch(`${URL_()}/storage/v1/object/media`, { method: 'DELETE', headers: svc(), body: JSON.stringify({ prefixes: names }) });
+    if (!d.ok) throw new Error(`storage delete ${d.status}`);
+  }
 }
 
 async function signIn(email: string, pw: string) {
@@ -100,11 +117,14 @@ async function register(b: any) {
   if (typeof b.code !== 'string' || !same(b.code.trim().toLowerCase(), code)) return { error: 'code' };
   await rpc('srv_code_ok', {});
   if (!pinOk(b.pin)) return { error: 'pin' };
+  const email = emailOf(b.email);
+  if (!emailOk(email)) return { error: 'email' };
   const custom = typeof b.handle === 'string' && b.handle.trim() ? b.handle.trim() : null;
   if (custom && !customOk(custom)) return { error: 'invalid' };
   if (custom && (await rpc('srv_find', { p_handle: custom }))) return { error: 'taken' };
-  const email = `${crypto.randomUUID()}@users.example.com`;
-  const user = await admin('POST', '', { email, password: crypto.randomUUID() + crypto.randomUUID(), email_confirm: true });
+  let user;
+  try { user = await admin('POST', '', { email, password: crypto.randomUUID() + crypto.randomUUID(), email_confirm: true }); }
+  catch (err) { if (emailTaken(err)) return { error: 'emailtaken' }; throw err; }
   const id = user.id ?? user.user?.id;
   try {
     let handle = custom || autoHandle(), res;
@@ -117,20 +137,54 @@ async function register(b: any) {
     await admin('PUT', `/${id}`, { password: await password(id, b.pin) });
     const session = await signIn(email, await password(id, b.pin));
     if (!session) { await admin('DELETE', `/${id}`); return { error: 'failed' }; }
-    return { uid: id, handle, session };
+    return { uid: id, handle, login: email, session };
   } catch (err) {
     await admin('DELETE', `/${id}`).catch(() => {});
     throw err;
   }
 }
 
+// Anmelden mit der Anmelde-E-Mail (ältere Konten ohne E-Mail noch mit der öffentlichen ID)
 async function login(b: any) {
-  if (typeof b.handle !== 'string' || !pinOk(b.pin)) return { error: 'wrong' };
-  const acc = await rpc('srv_find', { p_handle: b.handle.trim() });
+  const who = typeof b.login === 'string' ? b.login : b.handle;
+  if (typeof who !== 'string' || !who.trim() || who.length > 254 || !pinOk(b.pin)) return { error: 'wrong' };
+  const acc = await rpc('srv_find_login', { p_login: who.trim() });
   if (!acc) return { error: 'wrong' };
   const r: any = await checkPin(acc, b.pin);
   if (r.error) return r;
-  return { uid: acc.id, handle: acc.handle, pin_at: acc.pin_at ?? null, session: r.session };
+  return { uid: acc.id, handle: acc.handle, login: acc.login ?? null, pin_at: acc.pin_at ?? null, session: r.session };
+}
+
+// Angemeldetes Konto mit PIN-Prüfung (für Änderungen am Konto)
+async function confirmed(req: Request, b: any) {
+  const user = await userFromToken(req);
+  if (!user?.id) return { error: 'auth' };
+  if (!pinOk(b.pin)) return { error: 'pin' };
+  const acc = await rpc('srv_find_id', { p_id: user.id });
+  if (!acc) return { error: 'auth' };
+  const r: any = await checkPin(acc, b.pin);
+  if (r.error) return r;
+  return { user };
+}
+
+async function changeEmail(req: Request, b: any) {
+  const email = emailOf(b.email);
+  if (!emailOk(email)) return { error: 'email' };
+  const c: any = await confirmed(req, b);
+  if (c.error) return c;
+  try { await admin('PUT', `/${c.user.id}`, { email, email_confirm: true }); }
+  catch (err) { if (emailTaken(err)) return { error: 'emailtaken' }; throw err; }
+  return { login: email };
+}
+
+// Konto löschen: Fotos und Sprachmemos, dann das Konto selbst. Daten, Einladungen und eigene geteilte Termine
+// hängen am Konto und verschwinden mit ihm (on delete cascade).
+async function deleteAccount(req: Request, b: any) {
+  const c: any = await confirmed(req, b);
+  if (c.error) return c;
+  await dropMedia(c.user.id);
+  await admin('DELETE', `/${c.user.id}`);
+  return { ok: true };
 }
 
 async function changePin(req: Request, b: any) {
@@ -156,6 +210,8 @@ export async function handle(req: Request): Promise<Response> {
     if (b.action === 'register') return json(await register(b));
     if (b.action === 'login') return json(await login(b));
     if (b.action === 'pin') return json(await changePin(req, b));
+    if (b.action === 'email') return json(await changeEmail(req, b));
+    if (b.action === 'delete') return json(await deleteAccount(req, b));
     return json({ error: 'bad' }, 400);
   } catch (err) {
     console.error(err);

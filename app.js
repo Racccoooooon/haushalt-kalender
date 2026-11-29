@@ -373,7 +373,7 @@ function renderProfiles() {
     <section class="welcome">
       <div class="welcome-mark" aria-hidden="true">${ICON.cal}</div>
       <h1 class="welcome-title">Haushalt</h1>
-      <p class="welcome-lead">${T(has ? 'Wähle dein Profil.' : sbReady() ? 'Halte fest, wann du was im Haushalt gemacht hast, und schreib Tagebuch. Leg zuerst dein Konto an oder melde dich mit deiner Nutzer-ID an.' : 'Halte fest, wann du was im Haushalt gemacht hast, und schreib Tagebuch. Leg zuerst dein Profil an.')}</p>
+      <p class="welcome-lead">${T(has ? 'Wähle dein Profil.' : sbReady() ? 'Halte fest, wann du was im Haushalt gemacht hast, und schreib Tagebuch. Leg zuerst dein Konto an oder melde dich mit deiner E-Mail an.' : 'Halte fest, wann du was im Haushalt gemacht hast, und schreib Tagebuch. Leg zuerst dein Profil an.')}</p>
       ${has ? `<ul class="plist">${S.profiles.map(p => `
         <li><button class="pbtn" data-action="pick-profile" data-id="${p.id}">
           ${avatar(p, 'lg')}<span class="pname">${esc(p.name)}</span>
@@ -381,11 +381,12 @@ function renderProfiles() {
         </button></li>`).join('')}</ul>` : ''}
       ${sbReady() ? `
       <button class="btn ${has ? 'ghost' : 'primary'} wide" data-action="new-account">${ICON.plus}${T('Neues Konto')}</button>
-      <button class="btn ghost wide" data-action="acct-login">${T('Mit Nutzer-ID anmelden')}</button>
-      <p class="fineprint">${T('Hier siehst du nur die Konten, die auf diesem Gerät angemeldet sind. Auf einem anderen Gerät meldest du dich mit deiner Nutzer-ID und PIN an.')}</p>` : `
+      <button class="btn ghost wide" data-action="acct-login">${T('Mit E-Mail anmelden')}</button>
+      <p class="fineprint">${T('Hier siehst du nur die Konten, die auf diesem Gerät angemeldet sind. Auf einem anderen Gerät meldest du dich mit deiner E-Mail und PIN an.')}</p>` : `
       <button class="btn ${has ? 'ghost' : 'primary'} wide" data-action="new-profile">${ICON.plus}${T('Neues Profil')}</button>
       <button class="link-btn" data-action="cloud-restore">${T('Profil aus Online-Sicherung zurückholen')}</button>
       <p class="fineprint">${T('Jedes Profil hat eigene Notizen und ein eigenes Tagebuch. Die Daten liegen auf diesem Gerät, mit Online-Sicherung zusätzlich in deinem privaten Speicher.')}</p>`}
+      <a class="fineprint legal-link" href="datenschutz.html">${T('Datenschutz')}</a>
     </section>`;
 }
 
@@ -2123,8 +2124,10 @@ function profileMenu() {
         <p class="help">${hasAcct() ? T('Deine Daten liegen schon in deinem Konto. Zusätzlich kannst du eine Datei speichern, zum Beispiel in iCloud Drive.') : cloudState().on ? T('Zusätzlich zur Online-Sicherung kannst du eine Datei speichern, zum Beispiel in iCloud Drive.') : `${p.lastBackupAt ? T('Letztes Backup am {d}.', { d: new Date(p.lastBackupAt).toLocaleDateString(LOC()) }) : T('Noch kein Backup gespeichert.')} ${T('Ohne Online-Sicherung liegen deine Daten nur auf diesem Gerät. Speichere dann etwa einmal im Monat ein Backup.')}`}</p>
       </div>
       <div class="menu-group">
-        ${hasAcct() ? `<button class="mitem danger" data-action="acct-signout">${T('Von diesem Gerät abmelden')}</button>` : `<button class="mitem danger" data-action="delete-profile">${T('Profil löschen')}</button>`}
+        ${hasAcct() ? `<button class="mitem danger" data-action="acct-signout">${T('Von diesem Gerät abmelden')}</button>
+        <button class="mitem danger" data-action="acct-delete">${T('Konto löschen')}</button>` : `<button class="mitem danger" data-action="delete-profile">${T('Profil löschen')}</button>`}
       </div>
+      <a class="legal-link menu-legal" href="datenschutz.html">${T('Datenschutzerklärung')}</a>
       <button class="btn soft wide" data-action="close-modal">${T('Schließen')}</button>
     </div>`);
 }
@@ -2624,7 +2627,7 @@ function mapStyle(lg) {
   return styleCache[lg];
 }
 
-const MAP = { map: null, layer: null };
+const MAP = { map: null, layer: null, marks: new Map(), q: '' };
 
 // Gleiche Orte (auf etwa 10 m genau) werden zu einer Markierung zusammengefasst, getrennt nach Tagebuch und Notizen
 function mapGroups() {
@@ -2676,7 +2679,46 @@ const mapBar = f => `
       ${[['all', 'Alle'], ['diary', 'Tagebuch'], ['notes', 'Notizen'], ['visited', 'Wo war ich']].map(([k, t]) => `<button data-action="map-filter" data-f="${k}" aria-pressed="${f === k}">${T(t)}</button>`).join('')}
     </div>
     ${f === 'visited' ? '' : `<div class="map-legend" aria-hidden="true"><span><i class="mk-dot diary"></i>${T('Tagebuch')}</span><span><i class="mk-dot note multi"></i>${T('Notizen (in Notizfarbe)')}</span></div>`}
-  </div>`;
+  </div>
+  ${f === 'visited' ? '' : `<div class="map-find" ${f === 'diary' ? 'hidden' : ''}>
+    <input id="map-q" type="search" enterkeyhint="search" autocomplete="off" maxlength="80" placeholder="${T('Termine und Notizen durchsuchen')}" aria-label="${T('Termine und Notizen durchsuchen')}" aria-controls="map-hits" value="${esc(MAP.q)}">
+    <ul id="map-hits" class="map-hits" aria-label="${T('Suchergebnisse')}" hidden></ul>
+  </div>`}`;
+
+// Suche auf der Karte: Termine nach Name der Notiz oder Ort. Mit Ort springt die Karte hin, ohne Ort öffnet sich der Tag.
+function mapHits(q) {
+  const t = q.trim().toLocaleLowerCase(LOC());
+  if (!t) return [];
+  return S.entries
+    .map(e => ({ e, n: noteById(e.noteId), l: validLoc(e.loc) }))
+    .filter(x => x.n && (x.n.title.toLocaleLowerCase(LOC()).includes(t) || (x.l?.name || '').toLocaleLowerCase(LOC()).includes(t)))
+    .sort((a, b) => (!!b.l - !!a.l) || b.e.date.localeCompare(a.e.date))
+    .slice(0, 40);
+}
+
+function renderMapHits() {
+  const list = $('#map-hits');
+  if (!list) return;
+  const hits = mapHits(MAP.q);
+  list.hidden = !MAP.q.trim();
+  list.innerHTML = !hits.length ? `<li class="map-hit-none">${T('Kein Termin passt zu „{q}“.', { q: esc(MAP.q.trim()) })}</li>`
+    : hits.map(({ e, n, l }) => `<li><button class="map-hit" data-id="${e.id}"><i class="mk-dot note" style="--c:${colorOf(n.color)}"></i><span><b>${esc(n.title)}</b><small>${isRange(e) ? fmtSpan(e) : `${fmt(e.date, { weekday: 'short' })} ${fmtShort(e.date)}`}, ${l ? esc(l.name) : T('ohne Ort, öffnet den Tag')}</small></span></button></li>`).join('');
+  list.querySelectorAll('.map-hit').forEach(b => b.addEventListener('click', () => mapGoTo(b.dataset.id)));
+}
+
+function mapGoTo(id) {
+  const e = S.entries.find(x => x.id === id);
+  if (!e) return;
+  const l = validLoc(e.loc);
+  MAP.q = '';
+  const q = $('#map-q');
+  if (q) q.value = '';
+  renderMapHits();
+  if (!l || !MAP.map) { actions['goto-day']({ dataset: { date: e.date } }); return; }
+  const m = MAP.marks.get(`${l.lat.toFixed(4)},${l.lon.toFixed(4)}`);
+  MAP.map.setView([l.lat, l.lon], Math.max(MAP.map.getZoom(), 14));
+  m?.openPopup();
+}
 
 async function renderMap(el, refit = false) {
   const f = S.mapFilter;
@@ -2688,8 +2730,14 @@ async function renderMap(el, refit = false) {
       <div class="map-box"><div id="map" class="map" role="region" aria-label="${T('Karte mit deinen Standorten')}"></div><p class="map-note" id="map-note" hidden></p></div>`;
     refit = true;
     fitMapHeight();
+    const q = $('#map-q', el);
+    q?.addEventListener('input', () => { MAP.q = q.value; renderMapHits(); });
+    q?.addEventListener('keydown', ev => { if (ev.key === 'Escape' && q.value) { ev.stopPropagation(); q.value = ''; MAP.q = ''; renderMapHits(); } });
+    if (MAP.q) renderMapHits();
   } else {
     el.querySelectorAll('[data-action=map-filter]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.f === f)));
+    const box = $('.map-find', el);
+    if (box) box.hidden = f === 'diary';
   }
   const groups = mapGroups();
   const note = $('#map-note', el);
@@ -2718,6 +2766,7 @@ async function renderMap(el, refit = false) {
     refit = true;
   }
   MAP.layer.clearLayers();
+  MAP.marks.clear();
   const both = new Set(groups.filter(g => g.type === 'diary').map(g => g.key).filter(k => groups.some(g => g.type === 'note' && g.key === k)));
   for (const g of groups) {
     const n = g.items.length;
@@ -2729,9 +2778,10 @@ async function renderMap(el, refit = false) {
       html: `<span class="mk ${g.type}"${c ? ` style="--c:${c}"` : ''}>${n}</span>`,
       iconSize: [28, 28], iconAnchor: [shift, 14], popupAnchor: [14 - shift, -14],
     });
-    L.marker([g.loc.lat, g.loc.lon], { icon, keyboard: true, title: `${g.loc.name}: ${n} ${g.type === 'diary' ? T('Tagebuch') : T('Notizen')}`, riseOnHover: true })
+    const mk = L.marker([g.loc.lat, g.loc.lon], { icon, keyboard: true, title: `${g.loc.name}: ${n} ${g.type === 'diary' ? T('Tagebuch') : T('Notizen')}`, riseOnHover: true })
       .bindPopup(mapPopup(g), { maxWidth: 280, minWidth: 220, autoPanPadding: [16, 16] })
       .addTo(MAP.layer);
+    if (g.type === 'note') MAP.marks.set(g.key, mk);
   }
   const any = S.entries.some(e => e.loc) || [...S.diary.values()].some(d => d.loc);
   say(!navigator.onLine ? 'Ohne Internet lädt die Karte keine neuen Kartenbilder.'
@@ -3379,28 +3429,40 @@ function formDialog({ title, body, ok, validate }) {
 }
 
 let toastTimer = null;
+let toastLater = null; // läuft, wenn die Rückgängig-Zeit ohne Rückgängig vorbei ist
+
+function flushToastLater() {
+  const f = toastLater;
+  toastLater = null;
+  if (f) Promise.resolve().then(f).catch(e => console.warn(e));
+}
 
 function hideToast() {
   clearTimeout(toastTimer);
+  flushToastLater();
   $('#toast').classList.remove('show');
   $('#toast').innerHTML = '';
 }
 
-function toast(msg, undo) {
+// later: erst nach Ablauf der Rückgängig-Zeit ausführen (oder sobald eine andere Meldung kommt)
+function toast(msg, undo, later) {
   const el = $('#toast');
   const pid = S.profile?.id || null;
   clearTimeout(toastTimer);
+  flushToastLater();
+  toastLater = undo && later ? later : null;
   el.innerHTML = `<span>${esc(T(msg))}</span>${undo ? `<button class="toast-undo">${T('Rückgängig')}</button>` : ''}`;
   el.classList.add('show');
   if (undo) {
     $('.toast-undo', el).addEventListener('click', async () => {
       el.classList.remove('show');
+      toastLater = null;
       if ((S.profile?.id || null) !== pid) return;
       await undo();
       toast('Wiederhergestellt');
     }, { once: true });
   }
-  toastTimer = setTimeout(() => el.classList.remove('show'), undo ? 10000 : 3500);
+  toastTimer = setTimeout(() => { el.classList.remove('show'); flushToastLater(); }, undo ? 10000 : 3500);
 }
 
 /* ---------- Kalender-Navigation ---------- */
@@ -4059,7 +4121,8 @@ async function init() {
   }
   navigator.storage?.persist?.().catch(() => {});
   await loadProfiles();
-  const last = S.profiles.find(p => p.id === store.get('hk.lastProfile', null));
+  // Mehrere Profile auf dem Gerät: erst auswählen lassen. Nur bei einem einzigen geht es direkt weiter.
+  const last = S.profiles.length === 1 ? S.profiles.find(p => p.id === store.get('hk.lastProfile', null)) : null;
   if (last && !last.pin) await enterProfile(last);
   else if (last && last.pin) {
     S.lockTarget = last;

@@ -56,13 +56,16 @@ alter table public.shares enable row level security;
 alter table public.share_members enable row level security;
 revoke all on public.accounts, public.pin_attempts, public.docs, public.shares, public.share_members from anon, authenticated;
 
--- Regeln für die Nutzer-ID: automatisch „ABCD-2345“ oder selbst gewählt
--- (mindestens 8 Zeichen, davon 3 Zahlen, ein Groß- und ein Kleinbuchstabe und ein Sonderzeichen, keine Leerzeichen)
+-- Regeln für die öffentliche ID (zum Teilen): automatisch „ABCD-2345“ oder frei gewählt,
+-- 3 bis 32 Zeichen aus Buchstaben (ohne Umlaute), Zahlen, Punkt, Bindestrich und Unterstrich.
+-- Angemeldet wird nicht mit ihr, sondern mit der privaten Anmelde-E-Mail (auth.users.email).
 create or replace function public.handle_ok(h text) returns boolean language sql immutable set search_path = '' as $$
-  select h is not null and length(h) between 8 and 32 and h !~ '\s' and (
-    h ~ '^[2-9A-HJ-NP-Z]{4}-[2-9A-HJ-NP-Z]{4}$'
-    or (length(regexp_replace(h, '[^0-9]', '', 'g')) >= 3 and h ~ '[A-Z]' and h ~ '[a-z]' and h ~ '[^A-Za-z0-9]')
-  )
+  select h is not null and h ~ '^[A-Za-z0-9._-]{3,32}$'
+$$;
+
+-- Die Anmelde-E-Mail eines Kontos; null, solange nur die Platzhalter-Adresse aus der Anfangszeit eingetragen ist
+create or replace function public.login_of(e text) returns text language sql immutable set search_path = '' as $$
+  select case when e is null or e like '%@users.example.com' then null else e end
 $$;
 
 create or replace function public.me() returns uuid language plpgsql stable set search_path = '' as $$
@@ -89,6 +92,17 @@ language sql security definer set search_path = public as $$
   select jsonb_build_object('id', a.id, 'handle', a.handle, 'locked_until', p.locked_until, 'pin_at', a.pin_at)
   from accounts a left join pin_attempts p on p.id = a.id
   where lower(a.handle) = lower(p_handle)
+$$;
+
+-- Anmelden mit der privaten E-Mail. Ältere Konten ohne eigene E-Mail (Platzhalter-Adresse) auch noch mit der öffentlichen ID,
+-- bis sie eine E-Mail festgelegt haben.
+create or replace function public.srv_find_login(p_login text) returns jsonb
+language sql security definer set search_path = public as $$
+  select jsonb_build_object('id', a.id, 'handle', a.handle, 'pin_at', a.pin_at, 'login', public.login_of(u.email))
+  from accounts a join auth.users u on u.id = a.id
+  where case when position('@' in p_login) > 0 then lower(u.email) = lower(trim(p_login))
+    else lower(a.handle) = lower(trim(p_login)) and public.login_of(u.email) is null end
+  limit 1
 $$;
 
 create or replace function public.srv_find_id(p_id uuid) returns jsonb
@@ -175,14 +189,15 @@ language sql security definer set search_path = public as $$
   update accounts set pin_at = now() where id = p_id returning pin_at
 $$;
 
-revoke execute on function public.srv_create_account(uuid, text, text, text), public.srv_find(text), public.srv_find_id(uuid), public.srv_fail(uuid), public.srv_ok(uuid), public.srv_pin_changed(uuid), public.srv_try(uuid), public.srv_untry(uuid, boolean), public.srv_code_try(), public.srv_code_ok() from public, anon, authenticated;
-grant execute on function public.srv_create_account(uuid, text, text, text), public.srv_find(text), public.srv_find_id(uuid), public.srv_fail(uuid), public.srv_ok(uuid), public.srv_pin_changed(uuid), public.srv_try(uuid), public.srv_untry(uuid, boolean), public.srv_code_try(), public.srv_code_ok() to service_role;
+revoke execute on function public.srv_create_account(uuid, text, text, text), public.srv_find(text), public.srv_find_id(uuid), public.srv_fail(uuid), public.srv_ok(uuid), public.srv_pin_changed(uuid), public.srv_try(uuid), public.srv_untry(uuid, boolean), public.srv_code_try(), public.srv_code_ok(), public.srv_find_login(text) from public, anon, authenticated;
+grant execute on function public.srv_create_account(uuid, text, text, text), public.srv_find(text), public.srv_find_id(uuid), public.srv_fail(uuid), public.srv_ok(uuid), public.srv_pin_changed(uuid), public.srv_try(uuid), public.srv_untry(uuid, boolean), public.srv_code_try(), public.srv_code_ok(), public.srv_find_login(text) to service_role;
 
 /* ---------- Eigenes Konto und eigene Daten ---------- */
 
 create or replace function public.my_account() returns jsonb
 language sql security definer set search_path = public as $$
-  select jsonb_build_object('id', id, 'handle', handle, 'name', name, 'color', color) from accounts where id = me()
+  select jsonb_build_object('id', a.id, 'handle', a.handle, 'name', a.name, 'color', a.color, 'login', public.login_of(u.email))
+  from accounts a join auth.users u on u.id = a.id where a.id = me()
 $$;
 
 create or replace function public.set_account(p_name text, p_color text) returns void
@@ -205,11 +220,11 @@ language sql security definer set search_path = public as $$
   select jsonb_build_object('data', data, 'rev', rev) from docs where id = me()
 $$;
 
--- Bei jedem Abgleich: Fassung der Daten, aktuelle Nutzer-ID und wann die PIN zuletzt geändert wurde
+-- Bei jedem Abgleich: Fassung der Daten, aktuelle öffentliche ID, Anmelde-E-Mail und wann die PIN zuletzt geändert wurde
 create or replace function public.sync_state() returns jsonb
 language sql security definer set search_path = public as $$
-  select jsonb_build_object('rev', coalesce((select rev from docs where id = a.id), 0), 'handle', a.handle, 'pin_at', a.pin_at)
-  from accounts a where a.id = me()
+  select jsonb_build_object('rev', coalesce((select rev from docs where id = a.id), 0), 'handle', a.handle, 'pin_at', a.pin_at, 'login', public.login_of(u.email))
+  from accounts a join auth.users u on u.id = a.id where a.id = me()
 $$;
 
 -- Speichert nur, wenn niemand inzwischen eine neuere Fassung gespeichert hat (p_rev = zuletzt gelesene Fassung)
