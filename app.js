@@ -727,13 +727,13 @@ function calendarHTML() {
       }).join('');
       const list = byDate.get(ds) || [];
       const di = S.diary.get(ds);
-      const text = (di?.text || '').trim();
+      const text = diaryHidden() ? '' : (di?.text || '').trim();
       const cls = ['wrow', ds === today && 'today', ds === calSel() && 'sel'].filter(Boolean).join(' ');
       return `<button class="${cls}" data-action="cal-sel" data-date="${ds}" aria-pressed="${ds === calSel()}" aria-label="${label(ds, list)}">
         <span class="wdate"><span class="wd">${d.toLocaleDateString(LOC(), { weekday: 'short' }).replace('.', '')}</span><span class="wn">${d.getDate()}</span></span>
         <span class="wcontent">
           ${list.length ? `<span class="chips wide">${bars}${list.filter(e => !isRange(e)).sort(byTime).map(e => chip(e, { time: true })).join('')}</span>` : `<span class="wempty">${T('Nichts eingetragen')}</span>`}
-          ${hasDiary(ds) ? `<span class="wdiary"><i class="dot"></i>${text ? esc(text.slice(0, 90)) + (text.length > 90 ? '…' : '') : di.loc && !di.mediaCount ? T('Tagebuch: {n}', { n: esc(di.loc.name) }) : T('Tagebuch mit Medien')}</span>` : ''}
+          ${hasDiary(ds) ? `<span class="wdiary"><i class="dot"></i>${diaryHidden() ? T('Tagebuch (gesperrt)') : text ? esc(text.slice(0, 90)) + (text.length > 90 ? '…' : '') : di.loc && !di.mediaCount ? T('Tagebuch: {n}', { n: esc(di.loc.name) }) : T('Tagebuch mit Medien')}</span>` : ''}
         </span>
       </button>`;
     }).join('')}</div>`;
@@ -762,7 +762,7 @@ function agendaHTML() {
   const ds = calSel();
   const list = entriesForDay(ds).filter(calShows).sort((a, b) => (timeOf(a)?.from || '').localeCompare(timeOf(b)?.from || '') || noteById(a.noteId).title.localeCompare(noteById(b.noteId).title, 'de'));
   const di = S.diary.get(ds);
-  const text = (di?.text || '').trim();
+  const text = diaryHidden() ? '' : (di?.text || '').trim();
   const rows = list.map(e => {
     const n = noteById(e.noteId);
     const t = timeOf(e);
@@ -782,7 +782,7 @@ function agendaHTML() {
     ${rows ? `<ul class="ag-list">${rows}</ul>` : `<p class="empty-line">${ART.day}<span>${T('Für diesen Tag ist noch nichts geplant.')}</span></p>`}
     <button class="ag-diary${text || di ? ' has' : ''}" data-action="ag-open" data-t="diary">
       <span class="ag-dic" aria-hidden="true">${ICON.book}</span>
-      <span class="ag-dtx">${text ? esc(text.slice(0, 120)) + (text.length > 120 ? '…' : '') : T(ds > todayIso() ? 'Tagebuch' : 'Tagebuch schreiben')}</span>
+      <span class="ag-dtx">${diaryHidden() ? `${T('Tagebuch (gesperrt)')}` : text ? esc(text.slice(0, 120)) + (text.length > 120 ? '…' : '') : T(ds > todayIso() ? 'Tagebuch' : 'Tagebuch schreiben')}</span>
       <span class="ag-chev" aria-hidden="true">${ICON.right}</span>
     </button>
   </section>`;
@@ -985,12 +985,12 @@ async function openDay(ds, keepReturn = false, tab = 'tasks') {
         </section>
         <section class="ssec" id="pane-diary" role="tabpanel" aria-labelledby="tab-diary" hidden>
           <h3 class="sr">${T('Tagebuch')}</h3>
-          ${listBar('diary-text', { checks: false })}
+          ${diaryHidden() ? diaryLockedHTML() : `${listBar('diary-text', { checks: false })}
           <label class="sr" for="diary-text">${T('Tagebucheintrag')}</label>
           <textarea id="diary-text" class="lt-ta" data-day="${ds}" rows="5" placeholder="${T('Was war heute los?')}">${esc(di?.text || '')}</textarea>
           <p class="saved" id="saved-ind" aria-live="polite"></p>
           <div id="diary-loc"></div>
-          <div id="media-area"></div>
+          <div id="media-area"></div>`}
         </section>
       </div>
     </div>`;
@@ -2144,6 +2144,7 @@ async function enterProfile(p) {
   S.calPicked = false;
   S.lockTarget = null;
   S.pinInput = '';
+  S.diaryOpen = false;
   hideToast();
   store.set('hk.lastProfile', p.id);
   setLang(p.lang || 'de');
@@ -2196,6 +2197,39 @@ async function pinKey(k) {
 const stays = pid => store.get(`hk.stay.${pid}`, false) === true;
 function setStay(pid, on) { if (on) store.set(`hk.stay.${pid}`, true); else store.del(`hk.stay.${pid}`); }
 
+// „Tagebuch nur mit PIN“: Einstellung pro Gerät. Entsperrt bleibt es, bis die App gesperrt wird oder 2 Minuten im Hintergrund war.
+const diaryLockOn = (p = S.profile) => !!p?.pin && store.get(`hk.diaryLock.${p.id}`, false) === true;
+const diaryHidden = () => diaryLockOn() && !S.diaryOpen;
+// Für alles, was Tagebuchinhalte nur anzeigt (Karte, Suche, Orte). Schreiben geht immer über S.diary.
+const visDiary = () => (diaryHidden() ? new Map() : S.diary);
+const diaryLockedHTML = () => `<div class="diary-locked">${ICON.lock}<p>${T('Dein Tagebuch ist mit deiner PIN geschützt.')}</p><button type="button" class="btn primary" data-action="diary-unlock">${T('Mit PIN öffnen')}</button></div>`;
+
+async function unlockDiary() {
+  if (!diaryHidden()) return true;
+  if (!(await requireCurrentPin('Tagebuch öffnen'))) return false;
+  S.diaryOpen = true;
+  return true;
+}
+
+async function toggleDiaryLock(el) {
+  const p = S.profile;
+  if (!p?.pin) return;
+  if (!diaryLockOn()) {
+    store.set(`hk.diaryLock.${p.id}`, true);
+    S.diaryOpen = false;
+    el.checked = true;
+    toast('Tagebuch ist jetzt mit PIN geschützt');
+    return;
+  }
+  // Ausschalten nur mit PIN, sonst könnte es jeder mit dem Gerät einfach abschalten
+  el.checked = true;
+  await fromSettings(async () => {
+    if (!(await requireCurrentPin('Tagebuch-Schutz ausschalten'))) return;
+    store.del(`hk.diaryLock.${p.id}`);
+    toast('Tagebuch-Schutz ausgeschaltet');
+  });
+}
+
 function pinState(pid) { return store.get(`hk.pin.${pid}`, { fails: 0, until: 0 }); }
 function setPinState(pid, st) { store.set(`hk.pin.${pid}`, st); }
 
@@ -2208,6 +2242,7 @@ async function lockNow() {
   if (!S.profile?.pin) return;
   setStay(S.profile.id, false);
   S.stayIn = false;
+  S.diaryOpen = false;
   if (typeof cloudFlush === 'function') cloudFlush();
   await stopRec();
   closeSheet();
@@ -2240,6 +2275,7 @@ function profileMenu() {
         <button class="mitem" data-action="edit-profile">${T('Name und Farbe ändern')}</button>
         <button class="mitem" data-action="pin-set">${p.pin ? T('PIN ändern') : T('PIN festlegen')}</button>
         ${p.pin && !hasAcct() ? `<button class="mitem" data-action="pin-remove">${T('PIN entfernen')}</button>` : ''}
+        <label class="mitem switch-row${p.pin ? '' : ' off'}"><span>${T('Tagebuch nur mit PIN')}<small class="msub">${T(p.pin ? 'Einträge erst nach Eingabe deiner PIN zeigen. Gilt für dieses Gerät.' : 'Lege zuerst eine PIN fest.')}</small></span><input type="checkbox" role="switch" class="switch" id="diary-lock" ${diaryLockOn(p) ? 'checked' : ''} ${p.pin ? '' : 'disabled'}></label>
       </div>
       ${typeof acctMenuHTML === 'function' ? acctMenuHTML() : ''}
       <div class="menu-group">
@@ -2256,6 +2292,8 @@ function profileMenu() {
       </div>
       <a class="legal-link menu-legal" href="datenschutz.html">${T('Datenschutzerklärung')}</a>
     </div>`, { page: true, onClose: () => { if (!S.keepPageHist && history.state?.hk === 'page') { S.ignorePop = true; history.back(); } S.keepPageHist = false; } });
+  // Schalter per change, nicht per Klick-Aktion: ein abgefangener Klick würde das Häkchen zurücksetzen
+  $('#diary-lock')?.addEventListener('change', ev => toggleDiaryLock(ev.target));
   // Die Zurück-Geste (Android, Browser) schließt die Einstellungen statt die App
   if (history.state?.hk !== 'page') history.pushState({ hk: 'page' }, '');
 }
@@ -2268,11 +2306,11 @@ async function fromSettings(fn) {
   if (S.profile && modalLayer.hidden && document.body.dataset.screen === 'app') profileMenu();
 }
 
-async function requireCurrentPin() {
+async function requireCurrentPin(title = 'Aktuelle PIN') {
   const p = S.profile;
   if (!p.pin) return true;
   const fd = await formDialog({
-    title: 'Aktuelle PIN',
+    title,
     body: `<label class="field"><span>${T('Aktuelle PIN')}</span><input name="pin" type="password" inputmode="numeric" pattern="[0-9]{${pinLen(p)}}" maxlength="${pinLen(p)}" autocomplete="current-password" required></label>`,
     ok: 'Weiter',
     validate: async f => {
@@ -2312,6 +2350,7 @@ async function setPin() {
 async function removePin() {
   if (!(await requireCurrentPin())) return;
   S.profile.pin = null;
+  store.del(`hk.diaryLock.${S.profile.id}`);
   await DB.put('profiles', S.profile);
   await loadProfiles();
   toast('PIN entfernt');
@@ -2338,6 +2377,7 @@ async function removeProfile(p, { undo }) {
   store.del('hk.lastProfile');
   store.del(`hk.pin.${p.id}`);
   setStay(p.id, false);
+  store.del(`hk.diaryLock.${p.id}`);
   S.profile = null;
   S.lockTarget = null;
   await loadProfiles();
@@ -2775,7 +2815,7 @@ function mapGroups() {
     if (!groups.has(k)) groups.set(k, { type, loc, items: [], key: k.slice(type.length + 1) });
     groups.get(k).items.push(item);
   };
-  if (f !== 'notes') for (const d of S.diary.values()) { const l = validLoc(d.loc); if (l) add('diary', l, { date: d.date, d }); }
+  if (f !== 'notes') for (const d of visDiary().values()) { const l = validLoc(d.loc); if (l) add('diary', l, { date: d.date, d }); }
   if (f !== 'diary') for (const e of S.entries) { const l = validLoc(e.loc); if (l && noteById(e.noteId)) add('note', l, { date: e.date, e }); }
   const out = [...groups.values()];
   out.forEach(g => g.items.sort((a, b) => b.date.localeCompare(a.date)));
@@ -2849,7 +2889,7 @@ function mapHits(q) {
     const n = noteById(e.noteId), l = validLoc(e.loc);
     if (n && hit(e.date, n.title, l?.name, e.details, e.sdetails)) out.push({ kind: 'note', id: e.id, date: e.date, l, e, n });
   }
-  if (f !== 'notes') for (const d of S.diary.values()) {
+  if (f !== 'notes') for (const d of visDiary().values()) {
     const l = validLoc(d.loc);
     if ((l || (d.text || '').trim()) && hit(d.date, l?.name)) out.push({ kind: 'diary', id: d.date, date: d.date, l, d });
   }
@@ -2870,7 +2910,7 @@ function renderMapHits() {
 }
 
 function mapGoTo(kind, id) {
-  const it = kind === 'diary' ? S.diary.get(id) : S.entries.find(x => x.id === id);
+  const it = kind === 'diary' ? visDiary().get(id) : S.entries.find(x => x.id === id);
   if (!it) return;
   const l = validLoc(it.loc);
   MAP.q = '';
@@ -2949,7 +2989,7 @@ async function renderMap(el, refit = false) {
       .addTo(MAP.layer);
     MAP.marks.set(`${g.type}|${g.key}`, mk);
   }
-  const any = S.entries.some(e => e.loc) || [...S.diary.values()].some(d => d.loc);
+  const any = S.entries.some(e => e.loc) || [...visDiary().values()].some(d => d.loc);
   say(!navigator.onLine ? 'Ohne Internet lädt die Karte keine neuen Kartenbilder.'
     : !any ? 'Noch keine Standorte. Öffne einen Tag im Kalender und tippe beim Tagebuch auf „Standort hinzufügen“ oder bei einer Notiz auf die Stecknadel.'
     : !groups.length ? (f === 'diary' ? 'Noch kein Tagebuchtag mit Standort.' : 'Noch kein Notiz-Eintrag mit Standort.') : '');
@@ -3121,7 +3161,7 @@ function travelAuto() {
     if (distKm(l, WORLD.byIso.get(iso).cap) <= CAP_KM) add(k, iso, src, date);
   };
   const today = todayIso();
-  for (const d of S.diary.values()) { const l = validLoc(d.loc); if (l && d.date <= today) visit(l, 'diary', d.date); }
+  for (const d of visDiary().values()) { const l = validLoc(d.loc); if (l && d.date <= today) visit(l, 'diary', d.date); }
   for (const e of S.entries) { const l = validLoc(e.loc); if (l && noteById(e.noteId) && eStatus(e) === 'done') visit(l, 'notes', endOf(e)); }
   return { c, k };
 }
@@ -3875,6 +3915,7 @@ async function renderDiaryView(el) {
     return;
   }
   dictStop();
+  if (diaryHidden()) { S.selected = ds; el.innerHTML = diaryLockedHTML(); return; }
   const media = await DB.mediaFor(S.profile.id, ds);
   if (S.view !== 'diary' || S.diaryDay !== ds) return;
   S.selected = ds;
@@ -4175,6 +4216,7 @@ const actions = {
     row?.querySelector('.d-title')?.focus({ preventScroll: true });
   },
   'fab-diary': async () => {
+    if (!(await unlockDiary())) return;
     await diaryGo(todayIso());
     const t = $('#diary-text');
     if (!t) return;
@@ -4346,8 +4388,13 @@ const actions = {
   'lock-now': lockNow,
   'edit-profile': () => fromSettings(editProfile),
   'pin-set': () => fromSettings(setPin),
+  'diary-unlock': async () => {
+    if (!(await unlockDiary())) return;
+    if (sheetOpen) await openDay(S.selected, true, 'diary');
+    else renderView();
+  },
   'pin-remove': () => fromSettings(removePin),
-  export: () => { closeModal(); exportDialog(); },
+  export: async () => { closeModal(); if (await unlockDiary()) exportDialog(); },
   import: () => { closeModal(); $('#import-input').click(); },
   'delete-profile': () => { closeModal(); deleteProfile(); },
 };
@@ -4819,6 +4866,12 @@ document.addEventListener('visibilitychange', () => {
   document.body.classList.remove('privacy');
   if (S.screen === 'app' && S.profile?.pin && !stays(S.profile.id) && S.hiddenAt && Date.now() - S.hiddenAt > AUTO_LOCK_MS) lockNow();
   else if (S.screen === 'app') {
+    if (S.diaryOpen && S.hiddenAt && Date.now() - S.hiddenAt > AUTO_LOCK_MS) {
+      S.diaryOpen = false;
+      flushDiary();
+      if (sheetOpen && S.dayTab === 'diary') openDay(S.selected, true, 'diary');
+      if (S.view === 'diary') $('#view').innerHTML = '';
+    }
     // Tagebuch über Mitternacht offen gelassen: wieder auf heute springen (nicht, wenn gerade getippt wird)
     if (S.view === 'diary' && S.diaryDay === S.diaryOpenedFor && S.diaryOpenedFor !== todayIso() && document.activeElement?.id !== 'diary-text') S.diaryDay = S.diaryOpenedFor = todayIso();
     renderView(); // „heute“ kann sich geändert haben
