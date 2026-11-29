@@ -232,6 +232,7 @@ const ICON_FILTER = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h1
 const ICON_REPEAT = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 3.5 20 6.5l-3 3"/><path d="M4 12v-1.5a4 4 0 0 1 4-4h12M7 20.5l-3-3 3-3"/><path d="M20 12v1.5a4 4 0 0 1-4 4H4"/></svg>';
 
 const ICON = {
+  bell: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 16.5V11a5.5 5.5 0 0 1 11 0v5.5l1.5 2H5l1.5-2ZM10 20.5a2.2 2.2 0 0 0 4 0"/></svg>',
   trash: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 7h15M9.5 7V4.75h5V7M6.5 7l.9 12.25c.07.98.9 1.75 1.88 1.75h5.44c.98 0 1.8-.77 1.88-1.75L17.5 7M10 11v6M14 11v6"/></svg>',
   cal: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>',
   list: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6.5h11M9 12h11M9 17.5h11"/><circle cx="4.75" cy="6.5" r="1.25"/><circle cx="4.75" cy="12" r="1.25"/><circle cx="4.75" cy="17.5" r="1.25"/></svg>',
@@ -296,12 +297,15 @@ async function hashPin(pin, salt, algo = crypto.subtle ? 'sha256' : 'fnv') {
 async function makePin(pin) {
   const salt = uid();
   const { algo, hash } = await hashPin(pin, salt);
-  return { salt, algo, hash };
+  return { salt, algo, hash, len: pin.length };
 }
 
 async function checkPin(profile, pin) {
   const p = profile.pin;
   if (!p) return true;
+  // PIN auf einem anderen Gerät geändert: Solange der Server erreichbar ist, gilt nur noch die neue
+  const online = typeof acctNewPin === 'function' ? await acctNewPin(profile, pin) : null;
+  if (online !== null) return online;
   const { hash } = await hashPin(pin, p.salt, p.algo);
   return hash === p.hash;
 }
@@ -369,15 +373,19 @@ function renderProfiles() {
     <section class="welcome">
       <div class="welcome-mark" aria-hidden="true">${ICON.cal}</div>
       <h1 class="welcome-title">Haushalt</h1>
-      <p class="welcome-lead">${T(has ? 'Wähle dein Profil.' : 'Halte fest, wann du was im Haushalt gemacht hast, und schreib Tagebuch. Leg zuerst dein Profil an.')}</p>
+      <p class="welcome-lead">${T(has ? 'Wähle dein Profil.' : sbReady() ? 'Halte fest, wann du was im Haushalt gemacht hast, und schreib Tagebuch. Leg zuerst dein Konto an oder melde dich mit deiner Nutzer-ID an.' : 'Halte fest, wann du was im Haushalt gemacht hast, und schreib Tagebuch. Leg zuerst dein Profil an.')}</p>
       ${has ? `<ul class="plist">${S.profiles.map(p => `
         <li><button class="pbtn" data-action="pick-profile" data-id="${p.id}">
           ${avatar(p, 'lg')}<span class="pname">${esc(p.name)}</span>
           ${p.pin ? `<span class="plock" title="${T('Mit PIN geschützt')}">${ICON.lock}<span class="sr">${T('mit PIN')}</span></span>` : ''}
         </button></li>`).join('')}</ul>` : ''}
+      ${sbReady() ? `
+      <button class="btn ${has ? 'ghost' : 'primary'} wide" data-action="new-account">${ICON.plus}${T('Neues Konto')}</button>
+      <button class="btn ghost wide" data-action="acct-login">${T('Mit Nutzer-ID anmelden')}</button>
+      <p class="fineprint">${T('Hier siehst du nur die Konten, die auf diesem Gerät angemeldet sind. Auf einem anderen Gerät meldest du dich mit deiner Nutzer-ID und PIN an.')}</p>` : `
       <button class="btn ${has ? 'ghost' : 'primary'} wide" data-action="new-profile">${ICON.plus}${T('Neues Profil')}</button>
       <button class="link-btn" data-action="cloud-restore">${T('Profil aus Online-Sicherung zurückholen')}</button>
-      <p class="fineprint">${T('Jedes Profil hat eigene Notizen und ein eigenes Tagebuch. Die Daten liegen auf diesem Gerät, mit Online-Sicherung zusätzlich in deinem privaten Speicher.')}</p>
+      <p class="fineprint">${T('Jedes Profil hat eigene Notizen und ein eigenes Tagebuch. Die Daten liegen auf diesem Gerät, mit Online-Sicherung zusätzlich in deinem privaten Speicher.')}</p>`}
     </section>`;
 }
 
@@ -390,8 +398,8 @@ function renderLock() {
     <section class="lock">
       ${avatar(p, 'xl')}
       <h1 class="lock-name">${esc(p.name)}</h1>
-      <p class="lock-hint" id="lock-hint">${T(blocked ? 'Zu viele Versuche. Warte kurz und versuch es dann nochmal.' : 'Gib deine 4-stellige PIN ein.')}</p>
-      <div class="pin-dots" id="pin-dots" aria-hidden="true">${[0, 1, 2, 3].map(i => `<span class="${i < S.pinInput.length ? 'on' : ''}"></span>`).join('')}</div>
+      <p class="lock-hint" id="lock-hint">${blocked ? T('Zu viele Versuche. Warte kurz und versuch es dann nochmal.') : T('Gib deine {n}-stellige PIN ein.', { n: pinLen(p) })}</p>
+      <div class="pin-dots" id="pin-dots" aria-hidden="true">${Array.from({ length: pinLen(p) }, (_, i) => i).map(i => `<span class="${i < S.pinInput.length ? 'on' : ''}"></span>`).join('')}</div>
       <div class="pinpad" role="group" aria-label="${T('Ziffernblock')}">
         ${keys.map(k => k === '' ? '<span></span>' : k === 'del'
           ? `<button class="pkey fn" data-action="pin-del" aria-label="${T('Letzte Ziffer löschen')}">${ICON.back}</button>`
@@ -410,6 +418,7 @@ function renderApp() {
   appEl.innerHTML = `
     <header class="topbar">
       <span class="topbar-title">${T({ calendar: 'Kalender', notes: 'Notizen', map: 'Karte' }[S.view])}</span>
+      ${typeof bellHTML === 'function' ? bellHTML() : ''}
       <button class="avatar-btn" data-action="profile-menu" aria-label="${T('Profil {n}: Einstellungen und Backup', { n: esc(p.name) })}${backupDue() ? T(', Backup empfohlen') : ''}">${avatar(p)}${backupDue() ? '<i class="due-dot" aria-hidden="true"></i>' : ''}</button>
     </header>
     ${installHintHTML()}
@@ -421,6 +430,20 @@ function renderApp() {
     </nav>`;
   renderView();
 }
+
+const pinLen = p => p?.pin?.len || 4;
+// Geteilter Termin ohne Recht zum Ändern? Zeigt dann einen Hinweis und gibt true zurück.
+function sharedEntryLocked(id) {
+  if (typeof sharedLocked !== 'function') return false;
+  const e = S.entries.find(x => x.id === id);
+  const n = id.startsWith('v|') ? noteById(id.split('|')[1]) : e && noteById(e.noteId);
+  if (!n?.shared || !(id.startsWith('v|') || e?.shared)) return false;
+  return sharedLocked(n);
+}
+const shareBtn = id => (typeof shareBtnHTML === 'function' ? shareBtnHTML(id) : '');
+const delNoteLabel = n => T(n.shared ? 'Austreten' : 'Notiz löschen');
+const hasAcct = () => typeof acct === 'function' && !!S.profile && !!acct(S.profile.id);
+const sbReady = () => typeof sbOn === 'function' && sbOn();
 
 const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const isStandalone = () => navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
@@ -822,8 +845,9 @@ function noteCard(n, ro) {
           </li>`).join('') : `<li class="empty">${T(n.recur ? 'Noch nichts abgehakt. Die wiederkehrenden Termine stehen im Kalender, dort hakst du sie ab.' : 'Noch keine Daten. Trag oben ein, wann du das gemacht hast oder machen willst.')}</li>`}
         </ul>
         <div class="note-actions">
+          ${n.recur || n.recurPast?.length || n.shared ? shareBtn(`n|${n.id}`) : ''}
           <button class="btn ghost sm" data-action="edit-note" data-id="${n.id}">${T('Bearbeiten')}</button>
-          <button class="btn danger sm" data-action="delete-note" data-id="${n.id}">${T('Notiz löschen')}</button>
+          <button class="btn danger sm" data-action="delete-note" data-id="${n.id}">${delNoteLabel(n)}</button>
         </div>
       </div>` : ''}
     </article>`;
@@ -988,7 +1012,7 @@ function renderDayTasksInner(el) {
 function entryEditor(e, n) {
   if (isRange(e)) {
     return `<li class="d-edit"><p class="help">${T('Zeiträume über mehrere Tage haben keine Uhrzeit.')}</p>
-      <div class="d-edit-act"><button type="button" class="btn ghost sm" data-action="edit-range" data-id="${e.id}">${T('Zeitraum ändern')}</button></div>${noteActions(n)}</li>`;
+      <div class="d-edit-act">${shareBtn(e.id)}<button type="button" class="btn ghost sm" data-action="edit-range" data-id="${e.id}">${T('Zeitraum ändern')}</button></div>${noteActions(n)}</li>`;
   }
   const t = timeOf(e);
   return `<li class="d-edit"><form data-submit="entry-time" data-id="${e.id}" novalidate>
@@ -999,6 +1023,7 @@ function entryEditor(e, n) {
     <p class="add-msg t-err" role="alert" hidden></p>
     ${e.virtual ? `<p class="help">${e.date < todayIso() ? T('Die Uhrzeit gilt nur für diesen vergangenen Termin.') : T('Die Uhrzeit gilt ab heute für alle kommenden Termine von „{n}“. Frühere Termine behalten ihre Uhrzeit.', { n: esc(n.title) })}</p>` : ''}
     <div class="d-edit-act">
+      ${shareBtn(e.id)}
       ${t ? `<button type="button" class="btn ghost sm" data-action="entry-time-clear" data-id="${e.id}">${T('Ohne Uhrzeit')}</button>` : ''}
       <button class="btn primary sm">${T('Uhrzeit speichern')}</button>
     </div>
@@ -1010,12 +1035,13 @@ function noteActions(n) {
   return `<div class="d-edit-note">
     <button type="button" class="btn ghost sm" data-action="edit-note" data-id="${n.id}">${T('Notiz bearbeiten')}</button>
     <button type="button" class="btn ghost sm" data-action="open-in-notes" data-id="${n.id}">${T('In Notizen öffnen')}</button>
-    <button type="button" class="btn danger sm" data-action="delete-note" data-id="${n.id}">${T('Notiz löschen')}</button>
+    <button type="button" class="btn danger sm" data-action="delete-note" data-id="${n.id}">${delNoteLabel(n)}</button>
   </div>`;
 }
 
 // Uhrzeit eines Termins speichern. Bei einem wiederkehrenden Termin an der Wiederholung, sonst am Eintrag.
 async function setEntryTime(id, time) {
+  if (sharedEntryLocked(id)) return;
   if (id.startsWith('v|')) {
     const [, noteId, date] = id.split('|');
     const n = noteById(noteId), r = n && ruleFor(n, date);
@@ -1695,7 +1721,7 @@ async function skipOccurrence(id) {
 
 async function editRange(id) {
   let e = S.entries.find(x => x.id === id);
-  if (!e) return;
+  if (!e || sharedEntryLocked(id)) return;
   const n = noteById(e.noteId);
   const fd = await formDialog({
     title: T('{n}: Zeitraum ändern', { n: n.title }),
@@ -1885,6 +1911,7 @@ async function newNoteDialog() {
 
 async function editNoteDialog(id) {
   let n = noteById(id);
+  if (n?.shared && typeof sharedLocked === 'function' && sharedLocked(n, 'title')) return;
   const fd = await formDialog({ title: 'Notiz bearbeiten', body: noteForm(n), ok: 'Änderungen speichern', validate: fd => dupName(fd.get('title'), id) || recurError(fd) });
   if (!fd) return;
   // Während der Dialog offen war, kann ein Abgleich die Notiz ersetzt haben: frisch holen
@@ -1924,6 +1951,8 @@ async function editNoteDialog(id) {
 
 async function deleteNote(id) {
   if (!noteById(id)) return;
+  // Eine geteilte Kopie löscht man nicht, man tritt aus
+  if (noteById(id).shared && typeof shareLeave === 'function') return shareLeave(id);
   const n = noteById(id);
   const es = S.entries.filter(e => e.noteId === id);
   const ok = await confirmDialog({
@@ -1952,12 +1981,12 @@ async function deleteNote(id) {
 
 /* ---------- Profile ---------- */
 
-function profileForm(p) {
+function profileForm(p, { noPin = false } = {}) {
   return `
     <label class="field"><span>${T('Name')}</span><input name="name" maxlength="30" required autocomplete="off" value="${esc(p?.name || '')}" placeholder="${T('z. B. Felix')}"></label>
     <fieldset class="field"><legend>${T('Farbe')}</legend>${swatches(p?.color || COLORS[S.profiles.length % COLORS.length][0])}</fieldset>
     ${p ? '' : langField(lang())}
-    ${p ? '' : `
+    ${p || noPin ? '' : `
     <fieldset class="field opt">
       <legend>${T('PIN (optional)')}</legend>
       <p class="help">${T('Mit PIN lässt sich dein Profil in der App nur mit dieser PIN öffnen. Leer lassen, wenn du keine willst.')}</p>
@@ -1968,8 +1997,8 @@ function profileForm(p) {
     </fieldset>`}`;
 }
 
-function pinError(pin, pin2) {
-  if (!/^\d{4}$/.test(pin)) return 'Die PIN muss aus genau 4 Ziffern bestehen.';
+function pinError(pin, pin2, len = 4) {
+  if (!new RegExp(`^\\d{${len}}$`).test(pin || '')) return len === 4 ? 'Die PIN muss aus genau 4 Ziffern bestehen.' : T('Die PIN muss aus genau {n} Ziffern bestehen.', { n: len });
   if (pin !== pin2) return 'Die beiden PINs stimmen nicht überein.';
   return '';
 }
@@ -2009,14 +2038,16 @@ async function enterProfile(p) {
   await loadProfileData();
   S.screen = 'app';
   render();
+  if (typeof acctOffer === 'function') acctOffer(p);
 }
 
 async function pinKey(k) {
   const pid = S.lockTarget.id;
-  if (Date.now() < pinState(pid).until || S.pinInput.length >= 4) return;
+  const len = pinLen(S.lockTarget);
+  if (Date.now() < pinState(pid).until || S.pinInput.length >= len) return;
   S.pinInput += k;
   updatePinDots();
-  if (S.pinInput.length < 4) return;
+  if (S.pinInput.length < len) return;
   let ok = false;
   try { ok = await checkPin(S.lockTarget, S.pinInput); } catch {
     S.pinInput = '';
@@ -2080,18 +2111,19 @@ function profileMenu() {
       <div class="menu-group">
         <button class="mitem" data-action="edit-profile">${T('Name und Farbe ändern')}</button>
         <button class="mitem" data-action="pin-set">${p.pin ? T('PIN ändern') : T('PIN festlegen')}</button>
-        ${p.pin ? `<button class="mitem" data-action="pin-remove">${T('PIN entfernen')}</button>` : ''}
+        ${p.pin && !hasAcct() ? `<button class="mitem" data-action="pin-remove">${T('PIN entfernen')}</button>` : ''}
       </div>
+      ${typeof acctMenuHTML === 'function' ? acctMenuHTML() : ''}
       <div class="menu-group">
-        <button class="mitem" data-action="cloud"><span>${T('Online-Sicherung')}<small class="msub ${cloudState().error ? 'err' : ''}">${esc(T(cloudStatusText()))}</small></span>${!cloudState().on || cloudState().warn ? `<span class="due">${T('Empfohlen')}</span>` : ''}</button>
+        <button class="mitem" data-action="cloud"><span>${T(hasAcct() ? 'Extra-Kopie bei GitHub' : 'Online-Sicherung')}<small class="msub ${cloudState().error ? 'err' : ''}">${esc(T(cloudStatusText()))}</small></span>${!hasAcct() && (!cloudState().on || cloudState().warn) ? `<span class="due">${T('Empfohlen')}</span>` : ''}</button>
       </div>
       <div class="menu-group">
         <button class="mitem" data-action="export">${T('Backup als Datei speichern')}</button>
         <button class="mitem" data-action="import">${T('Backup-Datei wiederherstellen')}</button>
-        <p class="help">${cloudState().on ? T('Zusätzlich zur Online-Sicherung kannst du eine Datei speichern, zum Beispiel in iCloud Drive.') : `${p.lastBackupAt ? T('Letztes Backup am {d}.', { d: new Date(p.lastBackupAt).toLocaleDateString(LOC()) }) : T('Noch kein Backup gespeichert.')} ${T('Ohne Online-Sicherung liegen deine Daten nur auf diesem Gerät. Speichere dann etwa einmal im Monat ein Backup.')}`}</p>
+        <p class="help">${hasAcct() ? T('Deine Daten liegen schon in deinem Konto. Zusätzlich kannst du eine Datei speichern, zum Beispiel in iCloud Drive.') : cloudState().on ? T('Zusätzlich zur Online-Sicherung kannst du eine Datei speichern, zum Beispiel in iCloud Drive.') : `${p.lastBackupAt ? T('Letztes Backup am {d}.', { d: new Date(p.lastBackupAt).toLocaleDateString(LOC()) }) : T('Noch kein Backup gespeichert.')} ${T('Ohne Online-Sicherung liegen deine Daten nur auf diesem Gerät. Speichere dann etwa einmal im Monat ein Backup.')}`}</p>
       </div>
       <div class="menu-group">
-        <button class="mitem danger" data-action="delete-profile">${T('Profil löschen')}</button>
+        ${hasAcct() ? `<button class="mitem danger" data-action="acct-signout">${T('Von diesem Gerät abmelden')}</button>` : `<button class="mitem danger" data-action="delete-profile">${T('Profil löschen')}</button>`}
       </div>
       <button class="btn soft wide" data-action="close-modal">${T('Schließen')}</button>
     </div>`);
@@ -2102,7 +2134,7 @@ async function requireCurrentPin() {
   if (!p.pin) return true;
   const fd = await formDialog({
     title: 'Aktuelle PIN',
-    body: `<label class="field"><span>${T('Aktuelle PIN')}</span><input name="pin" type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="current-password" required></label>`,
+    body: `<label class="field"><span>${T('Aktuelle PIN')}</span><input name="pin" type="password" inputmode="numeric" pattern="[0-9]{${pinLen(p)}}" maxlength="${pinLen(p)}" autocomplete="current-password" required></label>`,
     ok: 'Weiter',
     validate: async f => {
       // Dieselbe Sperre wie beim Entsperren: nach 5 Fehlversuchen 30 Sekunden warten
@@ -2121,6 +2153,7 @@ async function requireCurrentPin() {
 }
 
 async function setPin() {
+  if (hasAcct()) return acctPinDialog();
   if (!(await requireCurrentPin())) return;
   const fd = await formDialog({
     title: S.profile.pin ? 'Neue PIN' : 'PIN festlegen',
@@ -2267,6 +2300,8 @@ async function markBackup() {
 function backupDue() {
   const p = S.profile;
   if (!p || (!S.notes.length && !S.diary.size)) return false;
+  // Mit Konto liegt alles schon auf dem Server
+  if (typeof acct === 'function' && acct(p.id)) return false;
   const cs = typeof cloudState === 'function' ? cloudState(p.id) : { on: false };
   if (cs.on) return cs.warn;
   return !p.lastBackupAt || Date.now() - p.lastBackupAt > 30 * 86400000;
@@ -2500,7 +2535,7 @@ async function setDiaryLoc(ds, loc) {
 
 async function entryLoc(id) {
   let e = S.entries.find(x => x.id === id);
-  if (!e) return;
+  if (!e || sharedEntryLocked(id)) return;
   const n = noteById(e.noteId);
   const l = await pickLocation({ title: T('Standort für {n}, {d}', { n: n.title, d: isRange(e) ? fmtSpan(e) : fmtShort(e.date) }), current: e.loc });
   if (l === null) return;
@@ -3712,7 +3747,7 @@ document.addEventListener('change', e => {
 
 // PIN-Felder: nur Ziffern
 document.addEventListener('input', e => {
-  if (e.target.inputMode === 'numeric') e.target.value = e.target.value.replace(/\D/g, '').slice(0, 4);
+  if (e.target.inputMode === 'numeric') e.target.value = e.target.value.replace(/\D/g, '').slice(0, e.target.maxLength > 0 ? e.target.maxLength : 6);
 });
 
 document.addEventListener('input', e => {
@@ -4037,4 +4072,5 @@ async function init() {
   if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
 }
 
-init();
+// Erst starten, wenn auch sync.js und sb.js geladen sind
+window.addEventListener('DOMContentLoaded', init);

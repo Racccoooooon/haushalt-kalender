@@ -168,7 +168,7 @@ function tombs(pid) {
   return t;
 }
 function addTombs(pid, ids) {
-  if (!pid || !ids.length || !pCloud(pid)?.enabled) return;
+  if (!pid || !ids.length || !(pCloud(pid)?.enabled || (typeof acct === 'function' && acct(pid)))) return;
   const t = tombs(pid);
   ids.forEach(id => { t[id] = Date.now(); });
   store.set(tombKey(pid), t);
@@ -219,7 +219,8 @@ const sameTravel = (a, b) => ['c', 'k'].every(m => { const x = a?.[m] || {}, y =
 const sameObj = (a, b) => JSON.stringify(Object.entries(a).sort()) === JSON.stringify(Object.entries(b).sort());
 
 // Führt die Online-Fassung eines anderen Geräts in die lokalen Daten ein. Neueres gewinnt, Gelöschtes bleibt gelöscht.
-async function mergeRemote(pid, remote, pc) {
+// getMedia(m) liefert die Bytes einer fehlenden Datei, markDone(ids) merkt sie als vorhanden
+async function mergeRemote(pid, remote, pc, getMedia, markDone) {
   const deleted = { ...(remote.deleted || {}), ...tombs(pid) };
   store.set(tombKey(pid), deleted);
   let travelChanged = false, profChanged = false;
@@ -313,9 +314,13 @@ async function mergeRemote(pid, remote, pc) {
   const mput = [];
   for (const m of remote.media || []) {
     if (haveMedia.has(m.id) || deleted[m.id]) continue;
-    let bytes = await gh('GET', mediaPath(pid, m, pc.encrypted), { raw: true });
+    let bytes;
+    if (getMedia) bytes = await getMedia(m);
+    else {
+      bytes = await gh('GET', mediaPath(pid, m, pc.encrypted), { raw: true });
+      if (bytes && pc.encrypted) bytes = await decryptBytes(pc.key, bytes);
+    }
     if (!bytes) continue;
-    if (pc.encrypted) bytes = await decryptBytes(pc.key, bytes);
     mput.push({ ...m, profileId: pid, blob: new Blob([bytes], { type: m.mime || '' }) });
   }
   const mdel = snap.media.filter(m => deleted[m.id]).map(m => m.id);
@@ -334,7 +339,8 @@ async function mergeRemote(pid, remote, pc) {
   const fix = diary.filter(d => (d.mediaCount || 0) !== (counts.get(d.date) || 0)).map(d => ({ ...d, mediaCount: counts.get(d.date) || 0 }));
   for (const [date, n] of counts) if (!diary.some(d => d.date === date)) fix.push({ id: `${pid}|${date}`, profileId: pid, date, text: '', mediaCount: n, updatedAt: 0 });
   if (fix.length) await rawBulk('diary', { put: fix });
-  setPCloud(pid, { ...pCloud(pid), mediaDone: [...new Set([...(pCloud(pid).mediaDone || []), ...mput.map(m => m.id)])] });
+  if (markDone) markDone(mput.map(m => m.id));
+  else setPCloud(pid, { ...pCloud(pid), mediaDone: [...new Set([...(pCloud(pid).mediaDone || []), ...mput.map(m => m.id)])] });
   if (profChanged && S.screen === 'profiles') render();
   if (S.profile?.id === pid && S.screen === 'app') {
     await loadProfileData();
@@ -371,7 +377,7 @@ function cloudFlush() {
 
 function cloudSoon(delay = CLOUD_DELAY_MS) {
   const pid = S.profile?.id;
-  if (!pid || !pCloud(pid)?.enabled) return;
+  if (!pid || !(pCloud(pid)?.enabled || acct(pid))) return;
   // Wartet noch eine Sicherung für ein anderes Profil, geht sie nicht verloren
   if (cloudTimer && cloudTimerPid !== pid) cloudFlush();
   clearTimeout(cloudTimer);
@@ -381,7 +387,14 @@ function cloudSoon(delay = CLOUD_DELAY_MS) {
 
 async function cloudSync(pid, { force = false } = {}) {
   while (cloudBusy) await cloudBusy.catch(() => {});
-  cloudBusy = cloudSyncInner(pid, force, 0);
+  // Erst das Konto (alle Geräte, Einladungen), dann die optionale Extra-Kopie bei GitHub
+  cloudBusy = (async () => {
+    let ok = false, err = null;
+    if (acct(pid)) { try { ok = await acctSync(pid); } catch (e) { err = e; } }
+    if (pCloud(pid)?.enabled) ok = (await cloudSyncInner(pid, force, 0)) || ok;
+    if (err && !pCloud(pid)?.enabled) throw err;
+    return ok;
+  })();
   try { return await cloudBusy; } finally { cloudBusy = null; }
 }
 
@@ -470,6 +483,7 @@ async function cloudSyncInner(pid, force, depth) {
 // Jede Änderung an der Datenbank stößt eine Sicherung an (verzögert, gebündelt)
 const rawPut = DB.put;
 const rawBulk = DB.bulk;
+const rawReplace = DB.replaceProfileData;
 const STAMPED = ['notes', 'entries'];
 {
   const { put, del, bulk, replaceProfileData } = DB;
@@ -493,7 +507,7 @@ const STAMPED = ['notes', 'entries'];
   };
   DB.replaceProfileData = async (pid, data = {}) => {
     // Datei-Import oder Wiederherstellen: alles Alte gilt als gelöscht, das Neue nicht
-    if (pCloud(pid)?.enabled) {
+    if (pCloud(pid)?.enabled || acct(pid)) {
       const old = await DB.snapshotProfile(pid);
       const keep = new Set(Object.values(data).flat().map(o => o.id));
       addTombs(pid, Object.values(old).flat().map(o => o.id).filter(id => !keep.has(id)));
@@ -517,7 +531,7 @@ function cloudState(pid = S.profile?.id) {
 }
 
 function cloudStatusText(st = cloudState()) {
-  if (!st.on) return T('Aus. Deine Daten liegen nur auf diesem Gerät.');
+  if (!st.on) return T(acct(S.profile?.id) ? 'Aus. Optional: eine zusätzliche Kopie in deinem eigenen GitHub-Speicher.' : 'Aus. Deine Daten liegen nur auf diesem Gerät.');
   const when = st.last ? new Date(st.last).toLocaleString(LOC(), { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) : null;
   if (st.error) return `${T(st.error)}${when ? ' ' + T('Zuletzt gesichert am {w}.', { w: when }) : ''}`;
   return when ? T('Zuletzt gesichert am {w} Uhr.', { w: when }) : T('Erste Sicherung läuft …');

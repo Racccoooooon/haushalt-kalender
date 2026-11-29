@@ -1,0 +1,50 @@
+# Supabase einrichten (einmalig, ca. 15 Minuten)
+
+Alles passiert im Supabase-Dashboard deines Projekts (Region Frankfurt).
+Geheime Werte tippst nur du ein. Den geheimen Schlüssel (secret / service_role) brauchst du nirgends einzutragen.
+
+## 1. Datenbank anlegen
+
+1. Links **SQL Editor** → **New query**.
+2. Den kompletten Inhalt von `supabase/schema.sql` einfügen → **Run**.
+3. Es sollte „Success. No rows returned“ kommen. Die Datei lässt sich gefahrlos ein zweites Mal ausführen.
+
+## 2. Server-Funktion „account“ anlegen
+
+1. Links **Edge Functions** → **Deploy a new function** → **Via Editor**.
+2. Name: `account` (genau so, klein geschrieben).
+3. Den Beispielcode löschen und den kompletten Inhalt von `supabase/functions/account/index.ts` einfügen → **Deploy**.
+4. In den Einstellungen der Funktion **JWT-Prüfung ausschalten** („Verify JWT“ / „Enforce JWT verification“ auf aus) → speichern.
+   Die Funktion prüft Anmeldung und PIN selbst; mit eingeschalteter Prüfung könnte sich niemand neu anmelden.
+
+## 3. Geheimnisse für die Funktion setzen
+
+**Edge Functions** → **Secrets** → zwei Einträge hinzufügen:
+
+| Name | Wert |
+|---|---|
+| `FAMILY_CODE` | Der Familien-Code, den man zum Anlegen eines Kontos braucht. Gib ihn nur deiner Familie. |
+| `PIN_PEPPER` | Eine lange Zufallsfolge, z. B. 40 beliebige Zeichen. Danach **nie mehr ändern**, sonst passen alle PINs nicht mehr. |
+
+In derselben Liste müssen schon `SUPABASE_URL`, `SUPABASE_ANON_KEY` und `SUPABASE_SERVICE_ROLE_KEY` stehen (legt Supabase selbst an). Fehlt einer, sag mir Bescheid.
+
+## 4. Freie Registrierung abschalten
+
+**Authentication** → **Sign In / Providers** (bzw. **Settings**) → **Allow new users to sign up** ausschalten → speichern.
+Konten entstehen dann nur noch über die App mit Familien-Code.
+
+## 5. App verbinden
+
+1. **Project Settings** → **API Keys**: den **Publishable key** kopieren (beginnt mit `sb_publishable_`).
+2. **Project Settings** → **Data API**: die **Project URL** kopieren (`https://….supabase.co`).
+3. In `config.js` eintragen:
+
+```js
+const SB_CFG = { url: 'https://DEIN-PROJEKT.supabase.co', key: 'sb_publishable_…' };
+```
+
+Der Publishable key darf öffentlich sein. Der Secret key gehört **nie** in diese Datei.
+
+## 6. Danach
+
+Sag mir Bescheid. Ich prüfe dann mit dir lokal gegen dein echtes Projekt (Konto anlegen, zweites Gerät, Einladung), und erst nach deinem Okay geht es online.

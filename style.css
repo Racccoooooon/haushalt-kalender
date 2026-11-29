@@ -976,3 +976,44 @@ form:has(input[name=kind][value=recur]:checked) .st-seg { display: none; }
 .lang-row { flex-wrap: wrap; row-gap: 6px; padding-block: 10px; cursor: default; }
 .lang-row:hover { background: none; }
 .lang-row > span { white-space: nowrap; }
+
+/* Konto, Glocke, geteilte Termine */
+.bell-btn {
+  position: relative; margin-left: auto; margin-right: 10px;
+  width: 44px; height: 44px; display: inline-grid; place-items: center; border-radius: 999px; color: var(--ink-2);
+}
+.bell-btn:hover { background: var(--surface-2); }
+.bell-n {
+  position: absolute; top: 4px; right: 2px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px;
+  background: var(--danger); color: #fff; font: 700 11px/18px var(--font-round, inherit); text-align: center;
+  box-shadow: 0 0 0 2px var(--bg);
+}
+.bell-h { font-size: 13px; font-weight: 600; color: var(--muted); margin: 14px 2px 6px; }
+.bell-list { list-style: none; padding: 0; margin: 0 0 8px; display: grid; gap: 8px; }
+.bell-list li { background: var(--surface-2); border-radius: 14px; padding: 12px 14px; }
+.bell-list p { margin: 0; line-height: 1.4; }
+.bell-list small { display: block; color: var(--muted); font-size: 13px; margin-top: 3px; }
+.bell-news.new { box-shadow: inset 3px 0 0 var(--accent); }
+.bell-act { display: flex; gap: 8px; justify-content: flex-end; margin-top: 10px; }
+.bell-menu .help { margin: 0 2px 8px; }
+.acct-id {
+  font: 700 26px/1.2 var(--font-round, inherit); letter-spacing: .04em; margin: 2px 0 12px;
+  user-select: all; -webkit-user-select: all; overflow-wrap: anywhere;
+}
+.acct-row { cursor: default; }
+.acct-row:hover { background: none; }
+.acct-handle { white-space: nowrap; font-weight: 600; color: var(--ink); letter-spacing: .03em; user-select: all; -webkit-user-select: all; }
+.msub.err { color: var(--danger); }
+.id-seg { margin: 4px 0 8px; }
+.id-own input { width: 100%; margin-bottom: 6px; }
+.share-list { list-style: none; padding: 0; margin: 0 0 12px; display: grid; gap: 6px; }
+.share-m { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 4px; background: var(--surface-2); border-radius: 14px; padding: 8px 4px 10px 12px; }
+.share-m .share-edit { grid-column: 1 / -1; margin-top: 6px; }
+.share-who { flex: 1; min-width: 0; }
+.share-who b { display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.share-who small { display: block; color: var(--muted); font-size: 12.5px; }
+.share-edit { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-2); cursor: pointer; white-space: nowrap; }
+.share-edit input { width: 20px; height: 20px; accent-color: var(--accent); }
+.share-contacts { margin-bottom: 10px; }
+.share-form .check-row { margin: 4px 0 10px; }
+.share-contacts .qchip { --c: var(--accent); }
