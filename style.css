@@ -200,7 +200,7 @@ h1, h2, h3, p { margin: 0; }
 
 /* ---------- Kalender ---------- */
 
-.cal-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px 20px; margin: 4px 0 16px; }
+.cal-head { position: relative; display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px 20px; margin: 4px 0 16px; }
 .cal-title { display: flex; flex-direction: column; }
 .cal-title span {
   font: 700 clamp(38px, 10vw, 56px)/.95 var(--font-round);
@@ -925,3 +925,49 @@ button.d-title { background: none; border: 0; padding: 6px 0; text-align: left; 
 .add-recur .recur { margin: 0; }
 .d-edit-note { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
 .note { scroll-margin-top: calc(var(--safe-t) + 64px); scroll-margin-bottom: calc(var(--tabbar-h) + var(--safe-b) + 16px); }
+
+/* ---------- Kalenderkopf: Datumswähler und Heute-Symbol ---------- */
+.cal-pick-btn { display: flex; flex-direction: column; align-items: flex-start; text-align: left; padding: 2px 6px 4px; margin: -2px -6px -4px; border-radius: 12px; color: inherit; }
+.cal-pick-btn:hover { background: var(--surface-2); }
+.cal-pick-btn small { display: inline-flex; align-items: center; gap: 4px; }
+.cal-pick-btn .caret { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; transition: transform .2s; }
+.cal-pick-btn[aria-expanded=true] .caret { transform: rotate(180deg); }
+.today-btn { position: relative; display: grid; place-items: center; width: 40px; height: 40px; margin-right: 4px; border-radius: 12px; color: var(--muted); transition: opacity .2s, color .15s, background .15s; }
+.today-btn:hover { color: var(--accent); background: var(--surface-2); }
+.today-btn svg { grid-area: 1 / 1; width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
+.today-btn span { grid-area: 1 / 1; margin-top: 4px; font: 700 11px/1 var(--font-round, inherit); font-variant-numeric: tabular-nums; }
+.today-btn[data-here] { opacity: 0; pointer-events: none; }
+.cal-picker { position: absolute; left: 0; top: calc(100% + 6px); z-index: 40; width: min(320px, calc(100vw - 32px)); padding: 10px 10px 8px; border-radius: 16px; background: var(--surface); box-shadow: var(--shadow-lg); touch-action: pan-y; }
+.pk-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
+.pk-head strong { font-size: 15px; }
+.pk-row { display: grid; grid-template-columns: 26px repeat(7, 1fr); align-items: center; }
+.pk-wd span { padding: 4px 0; font-size: 11.5px; font-weight: 600; color: var(--muted); text-align: center; }
+.pk-kw { font-size: 10.5px; color: var(--muted); text-align: center; font-variant-numeric: tabular-nums; }
+.pk-row button { height: 36px; margin: 1px 0; border-radius: 10px; font-size: 14px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.pk-row button:hover { background: var(--surface-2); }
+.pk-row button.out { color: var(--muted); opacity: .6; }
+.pk-row button.sel { background: var(--accent-soft); color: var(--accent); font-weight: 700; }
+.pk-row button.today { box-shadow: inset 0 0 0 1.5px var(--accent); color: var(--accent); font-weight: 700; }
+
+/* ---------- Wischen ---------- */
+body { overflow-x: clip; }
+.sheet { overflow-x: clip; }
+#cal-body, .sheet-body, .dlist .drow { touch-action: pan-y; }
+.dlist .drow.swiping { position: relative; overflow: hidden; }
+.dlist .drow.swiping > :not(.swipe-under) { transform: translateX(var(--sx, 0)); }
+.swipe-under { position: absolute; top: 0; bottom: 0; display: flex; align-items: center; padding: 0 14px; overflow: hidden; white-space: nowrap; font-size: 13px; font-weight: 700; color: #fff; transition: background .15s; }
+.swipe-under.r { left: 0; justify-content: flex-start; background: color-mix(in srgb, var(--accent) 70%, transparent); }
+.swipe-under.l { right: 0; justify-content: flex-end; background: color-mix(in srgb, var(--danger) 70%, transparent); }
+.swipe-under.armed.r { background: var(--accent); }
+.swipe-under.armed.l { background: var(--danger); }
+
+/* Wiederholen in der Notiz-Karte */
+form .k-recur, .add-date .k-recur-box { display: none; }
+form:has(input[name=kind][value=recur]:checked) .k-recur { display: inline; }
+form:has(input[name=kind][value=recur]:checked) .k-day,
+form:has(input[name=kind][value=recur]:checked) .k-range,
+form:has(input[name=kind][value=recur]:checked) .dates,
+form:has(input[name=kind][value=recur]:checked) .st-seg { display: none; }
+.add-date:has(input[name=kind][value=recur]:checked) .k-recur-box { display: block; margin-bottom: 10px; }
+.add-date .k-recur-box .recur { margin: 0; }
+.add-date .add-msg:not([hidden]) { margin: 0 0 10px; }

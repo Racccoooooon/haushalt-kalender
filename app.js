@@ -522,6 +522,54 @@ function rangeLanes(days) {
   return { ranges, lane };
 }
 
+// Ist gerade der Monat bzw. die Woche von heute zu sehen?
+function atToday() {
+  const c = S.cursor, now = new Date();
+  return S.calMode === 'month'
+    ? c.getFullYear() === now.getFullYear() && c.getMonth() === now.getMonth()
+    : iso(startOfWeek(c)) === iso(startOfWeek(now));
+}
+
+// Kleines Heute-Symbol wie bei Google Kalender: erscheint nur, wenn man woanders ist
+function todayBtn() {
+  const here = atToday();
+  return `<button class="today-btn" data-action="cal-today" ${here ? 'aria-hidden="true" tabindex="-1" data-here' : ''} aria-label="Zu heute springen, ${esc(fmtLong(todayIso()))}" title="Heute"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="3.5"/><path d="M8 3v4M16 3v4"/></svg><span>${new Date().getDate()}</span></button>`;
+}
+
+// Mini-Kalender zum Springen: Monat wählen, Tag antippen
+function pickerHTML() {
+  const { y, m } = S.pick;
+  const first = new Date(y, m, 1), start = startOfWeek(first), today = todayIso(), c = S.cursor;
+  // In der Wochenansicht ist die angezeigte Woche markiert, im Monat reicht die Überschrift
+  const selS = S.calMode === 'week' ? iso(startOfWeek(c)) : '9', selE = S.calMode === 'week' ? iso(addDays(startOfWeek(c), 6)) : '0';
+  const rows = [];
+  for (let w = 0; w < 6; w++) {
+    const ws = addDays(start, w * 7);
+    if (w > 3 && ws.getMonth() !== m) break;
+    rows.push(`<div class="pk-row"><span class="pk-kw" aria-hidden="true">${isoWeek(ws)}</span>${[...Array(7)].map((_, i) => {
+      const d = addDays(ws, i), ds = iso(d);
+      const cls = [d.getMonth() !== m && 'out', ds === today && 'today', ds >= selS && ds <= selE && 'sel'].filter(Boolean).join(' ');
+      return `<button class="${cls}" data-action="pick-day" data-date="${ds}" aria-label="${esc(fmtLong(ds))}${ds === today ? ', heute' : ''}"${ds >= selS && ds <= selE ? ' aria-current="date"' : ''}>${d.getDate()}</button>`;
+    }).join('')}</div>`);
+  }
+  return `<div class="cal-picker" id="cal-picker" role="dialog" aria-label="Datum wählen">
+    <div class="pk-head">
+      <button class="icon-btn sm" data-action="pick-shift" data-d="-1" aria-label="Vorheriger Monat">${ICON.left}</button>
+      <strong aria-live="polite">${MONTH_LONG[m]} ${y}</strong>
+      <button class="icon-btn sm" data-action="pick-shift" data-d="1" aria-label="Nächster Monat">${ICON.right}</button>
+    </div>
+    <div class="pk-row pk-wd" aria-hidden="true"><span class="pk-kw">KW</span>${WD.map(w => `<span>${w}</span>`).join('')}</div>
+    ${rows.join('')}
+  </div>`;
+}
+
+function closePicker(focusBtn = false) {
+  if (!S.pick) return;
+  S.pick = null;
+  renderView();
+  if (focusBtn) $('.cal-pick-btn')?.focus({ preventScroll: true });
+}
+
 function calendarHTML() {
   const c = S.cursor;
   const today = todayIso();
@@ -550,15 +598,16 @@ function calendarHTML() {
   for (let i = 0; i < days.length; i += 7) rowLanes.push(rangeLanes(days.slice(i, i + 7)));
   const head = `
     <div class="cal-head">
-      <h1 class="cal-title"><span>${esc(title)}</span><small>${esc(sub)}</small></h1>
+      <h1 class="cal-title"><button class="cal-pick-btn" data-action="cal-pick" aria-expanded="${!!S.pick}" aria-controls="cal-picker" aria-label="${esc(title)} ${esc(sub)}. Datum wählen"><span>${esc(title)}</span><small>${esc(sub)}<svg class="caret" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5l3 3 3-3"/></svg></small></button></h1>
+      ${S.pick ? pickerHTML() : ''}
       <div class="cal-tools">
         <div class="seg" role="group" aria-label="Ansicht">
           <button data-action="cal-mode" data-mode="month" aria-pressed="${S.calMode === 'month'}">Monat</button>
           <button data-action="cal-mode" data-mode="week" aria-pressed="${S.calMode === 'week'}">Woche</button>
         </div>
         <div class="cal-nav">
+          ${todayBtn()}
           <button class="icon-btn" data-action="cal-prev" aria-label="${S.calMode === 'month' ? 'Vorheriger Monat' : 'Vorherige Woche'}">${ICON.left}</button>
-          <button class="btn soft sm" data-action="cal-today" aria-label="${S.calMode === 'month' ? `Zum aktuellen Monat, ${MONTH_LONG[new Date().getMonth()]}` : `Zur aktuellen Woche, KW ${isoWeek(new Date())}`}">${S.calMode === 'month' ? MONTH_SHORT[new Date().getMonth()] : `KW ${isoWeek(new Date())}`}</button>
           <button class="icon-btn" data-action="cal-next" aria-label="${S.calMode === 'month' ? 'Nächster Monat' : 'Nächste Woche'}">${ICON.right}</button>
         </div>
       </div>
@@ -687,10 +736,11 @@ function checkBtn(e, who) {
   return `<button class="check ${eStatus(e) === 'done' ? 'on' : ''}" data-action="toggle-entry" data-id="${e.id}" aria-label="${who}${eStatus(e) === 'done' ? 'als geplant markieren' : 'als erledigt markieren'}">${ICON.check}</button>`;
 }
 
-function kindSeg(range = false) {
-  return `<fieldset class="seg sm kind" aria-label="Einzelner Tag oder Zeitraum">
+function kindSeg(range = false, recur = false) {
+  return `<fieldset class="seg sm kind" aria-label="${recur ? 'Einzelner Tag, Zeitraum oder Wiederholung' : 'Einzelner Tag oder Zeitraum'}">
     <label><input type="radio" name="kind" value="day" ${range ? '' : 'checked'}><span>Einzelner Tag</span></label>
     <label><input type="radio" name="kind" value="range" ${range ? 'checked' : ''}><span>Zeitraum</span></label>
+    ${recur ? '<label><input type="radio" name="kind" value="recur"><span>Wiederholen</span></label>' : ''}
   </fieldset>`;
 }
 
@@ -729,7 +779,9 @@ function noteCard(n, ro) {
       ${isOpen ? `
       <div class="note-body">
         <form class="add-date" data-submit="add-date" data-id="${n.id}" novalidate>
-          ${kindSeg()}
+          ${kindSeg(false, true)}
+          <div class="k-recur-box">${recurFields(n.recur || { freq: 'weekly', start: def, days: [wdIdx(new Date())] }, true)}</div>
+          <p class="add-msg" role="alert" hidden></p>
           <div class="row dates">
             <label class="field"><span class="when-l"><span class="k-day">Datum</span><span class="k-range">Von</span></span><input type="date" name="date" value="${def}" required></label>
             <label class="field r-end"><span>Bis</span><input type="date" name="end" value="${iso(addDays(parse(def), 1))}" min="${iso(addDays(parse(def), 1))}"></label>
@@ -738,7 +790,7 @@ function noteCard(n, ro) {
             <label><input type="radio" name="status" value="done" checked><span>Erledigt</span></label>
             <label><input type="radio" name="status" value="planned"><span>Geplant</span></label>
           </fieldset>
-          <button class="btn primary"><span class="k-day">Datum hinzufügen</span><span class="k-range">Zeitraum hinzufügen</span></button>
+          <button class="btn primary"><span class="k-day">Datum hinzufügen</span><span class="k-range">Zeitraum hinzufügen</span><span class="k-recur">Wiederholung speichern</span></button>
         </form>
         ${n.recur ? `<p class="next-occ">${ICON_REPEAT}<span>${esc(recurText(n.recur))}. ${nextV ? `Nächster Termin: <button class="link-inline" data-action="goto-day" data-date="${nextV.date}">${fmt(nextV.date, { weekday: 'short' })} ${fmtShort(nextV.date)}</button>` : 'Keine weiteren Termine.'}</span></p>` : ''}
         <ul class="dlist">${es.length ? es.map(e => `
@@ -770,7 +822,7 @@ function relLabel(ds) {
   return String(parse(ds).getFullYear());
 }
 
-async function openDay(ds, keepReturn = false) {
+async function openDay(ds, keepReturn = false, tab = 'plan') {
   if (S.rec) stopRec();
   if (!keepReturn) S.returnView = null;
   S.selected = ds;
@@ -780,7 +832,7 @@ async function openDay(ds, keepReturn = false) {
   S.addTime = null;
   S.addRecur = false;
   S.addRecurVal = null;
-  S.dayTab = 'plan';
+  S.dayTab = tab;
   S.editEntry = null;
   S.planScrolled = false;
   S.dayMedia = await DB.mediaFor(S.profile.id, ds);
@@ -832,6 +884,7 @@ async function openDay(ds, keepReturn = false) {
   renderDayTasks();
   renderDiaryLoc();
   renderMedia();
+  if (tab !== 'plan') showDayTab();
   renderView();
   requestAnimationFrame(() => sheetLayer.classList.add('in'));
   $('.sheet-head .icon-btn', sheetLayer).focus({ preventScroll: true });
@@ -1358,13 +1411,16 @@ async function deleteMedia(id) {
 
 // Wiederholung aus dem Tagesfenster lesen. Fehler stehen direkt unter dem Formular.
 function dayRecurInput() {
-  const f = $('#add-recur-form');
-  if (!f) return null;
-  const fd = new FormData(f);
+  return recurInput($('#add-recur-form'), $('#add-msg'));
+}
+
+// Liest und prüft ein Wiederholen-Formular; Fehler stehen in box
+function recurInput(form, box) {
+  if (!form) return null;
+  const fd = new FormData(form);
   let err = fd.get('freq') ? recurError(fd) : 'Wähle aus, wie oft sich der Termin wiederholt.';
   const un = fd.get('runtil');
   if (!err && un && un < todayIso()) err = 'Das Enddatum liegt in der Vergangenheit. Wiederholungen gelten erst ab heute.';
-  const box = $('#add-msg');
   if (box) { box.textContent = err; box.hidden = !err; }
   if (err) return null;
   // Auch an einem vergangenen Tag gilt die Wiederholung erst ab heute: keine rückwirkend verpassten Termine.
@@ -1771,7 +1827,10 @@ const recurKey = r => r && JSON.stringify([r.freq, r.interval, r.freq === 'weekl
 const sameRecur = (a, b) => recurKey(a) === recurKey(b);
 
 document.addEventListener('change', e => {
-  if (e.target.closest('#add-recur-form')) { const m = $('#add-msg'); if (m && !m.hidden) { m.hidden = true; m.textContent = ''; } }
+  // Fehlertext verschwindet, sobald man die Wiederholung korrigiert
+  const rform = e.target.closest('#add-recur-form, .add-date');
+  const m = rform && (rform.id === 'add-recur-form' ? $('#add-msg') : rform.querySelector('.add-msg'));
+  if (m && !m.hidden) { m.hidden = true; m.textContent = ''; }
   const fs = e.target.closest('.recur');
   if (!fs) return;
   if (e.target.name === 'freq') {
@@ -3214,6 +3273,7 @@ function toast(msg, undo) {
 function shiftCal(dir) {
   const c = S.cursor;
   S.cursor = S.calMode === 'month' ? new Date(c.getFullYear(), c.getMonth() + dir, 1) : addDays(c, 7 * dir);
+  S.pick = null;
   renderView();
 }
 
@@ -3233,9 +3293,28 @@ const actions = {
     if (S.calMode === 'week' && S.cursor.getFullYear() === now.getFullYear() && S.cursor.getMonth() === now.getMonth()) S.cursor = now;
     renderView();
   },
-  'cal-prev': () => shiftCal(-1),
-  'cal-next': () => shiftCal(1),
-  'cal-today': () => { S.cursor = new Date(); renderView(); },
+  'cal-prev': () => { shiftCal(-1); animateCal(-1); },
+  'cal-next': () => { shiftCal(1); animateCal(1); },
+  'cal-today': () => { S.cursor = new Date(); S.pick = null; renderView(); animateCal(0); },
+  'cal-pick': () => {
+    if (S.pick) { closePicker(true); return; }
+    S.pick = { y: S.cursor.getFullYear(), m: S.cursor.getMonth() };
+    renderView();
+    ($('#cal-picker [aria-current=date]') || $('#cal-picker .today') || $('#cal-picker [data-action=pick-day]:not(.out)'))?.focus({ preventScroll: true });
+  },
+  'pick-shift': el => {
+    const d = new Date(S.pick.y, S.pick.m + Number(el.dataset.d), 1);
+    S.pick = { y: d.getFullYear(), m: d.getMonth() };
+    renderView();
+    $(`#cal-picker [data-action=pick-shift][data-d="${el.dataset.d}"]`)?.focus({ preventScroll: true });
+  },
+  'pick-day': el => {
+    const d = parse(el.dataset.date);
+    S.cursor = S.calMode === 'month' ? new Date(d.getFullYear(), d.getMonth(), 1) : d;
+    S.pick = null;
+    renderView();
+    $('.cal-pick-btn')?.focus({ preventScroll: true });
+  },
   'open-day': el => openDay(el.dataset.date),
   'fab-add': async () => {
     await openDay(S.selected || todayIso());
@@ -3433,6 +3512,12 @@ const submits = {
   },
   'add-date': async form => {
     const fd = new FormData(form);
+    if (fd.get('kind') === 'recur') {
+      const n = noteById(form.dataset.id);
+      const r = n && recurInput(form, form.querySelector('.add-msg'));
+      if (r) await applyDayRecur(n, r);
+      return;
+    }
     const sp = readSpan(fd);
     if (sp.error) { toast(sp.error); return; }
     const e = await addEntry(form.dataset.id, sp.date, fd.get('status'), sp.end);
@@ -3626,19 +3711,182 @@ document.addEventListener('keydown', e => {
   }
 });
 
-// Wischen im Kalender
-let touch = null;
+/* ---------- Wischgesten ---------- */
+// Kalender: Monat/Woche wechseln, die Seite läuft mit dem Finger mit (wie Google Kalender)
+// Tagesfenster: links/rechts = anderer Tag, am Kopf nach unten = schließen
+// Terminzeile: nach rechts = abhaken, nach links = löschen bzw. überspringen (mit Rückfrage)
+const reduceMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const EDGE = 24; // Randbereich bleibt der Zurück-Geste des Handys
+let gest = null, swallowClick = 0;
+
+// Neuen Kalenderinhalt von der Seite hereinschieben (dir: +1 von rechts, -1 von links, 0 nur einblenden)
+function animateCal(dir) {
+  const el = $('#cal-body');
+  if (!el || reduceMotion()) return;
+  el.style.transition = 'none';
+  el.style.transform = dir ? `translateX(${dir * 100}%)` : 'none';
+  el.style.opacity = dir ? '1' : '.3';
+  el.getBoundingClientRect();
+  el.style.transition = 'transform .24s cubic-bezier(.2,.8,.2,1), opacity .24s ease-out';
+  el.style.transform = '';
+  el.style.opacity = '';
+}
+
+function slideIn(el, dir) {
+  if (!el || reduceMotion()) return;
+  el.style.transition = 'none';
+  el.style.transform = `translateX(${dir * 100}%)`;
+  el.getBoundingClientRect();
+  el.style.transition = 'transform .24s cubic-bezier(.2,.8,.2,1)';
+  el.style.transform = '';
+}
+
+function hScrollable(t, stop) {
+  for (let el = t; el && el !== stop; el = el.parentElement) {
+    if (el.scrollWidth > el.clientWidth + 2 && /auto|scroll/.test(getComputedStyle(el).overflowX)) return true;
+  }
+  return false;
+}
+
+let dayBusy = false;
+async function goDay(dir) {
+  if (dayBusy || !sheetOpen) return;
+  dayBusy = true;
+  try {
+    flushDiary();
+    // Der gewählte Reiter (Plan, Termine, Tagebuch) bleibt beim Blättern erhalten
+    await openDay(iso(addDays(parse(S.selected), dir)), true, S.dayTab);
+    slideIn($('.sheet-body', sheetLayer), dir);
+  } finally { dayBusy = false; }
+}
+
+function rowActions(row) {
+  const chk = row.querySelector('[data-action=toggle-entry]:not(.locked)');
+  const del = row.querySelector('[data-action=delete-entry]');
+  return { chk, del };
+}
+
 document.addEventListener('touchstart', e => {
-  if (S.screen !== 'app' || S.view !== 'calendar' || !e.target.closest('#cal-body')) { touch = null; return; }
-  touch = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+  gest = null;
+  if (S.screen !== 'app' || e.touches.length !== 1) return;
+  const t = e.target, x = e.touches[0].clientX, y = e.touches[0].clientY;
+  if (x < EDGE || x > innerWidth - EDGE) return;
+  if (t.closest('input, textarea, select, [contenteditable], .leaflet-container, .modal, #modal-layer')) return;
+  let kind = null, el = null;
+  if (sheetOpen) {
+    const row = t.closest('#day-tasks .dlist .drow');
+    if (row) { kind = 'row'; el = row; }
+    else if (t.closest('.sheet-head')) { kind = 'head'; el = $('.sheet', sheetLayer); }
+    else if (t.closest('.sheet-body') && !hScrollable(t, $('.sheet-body', sheetLayer))) { kind = 'day'; el = $('.sheet-body', sheetLayer); }
+  } else if (S.view === 'calendar') {
+    if (t.closest('#cal-picker')) { kind = 'picker'; el = $('#cal-picker'); }
+    else if (t.closest('#cal-body')) { kind = 'cal'; el = $('#cal-body'); }
+  } else if (S.view === 'notes') {
+    const row = t.closest('.note .dlist .drow');
+    if (row) { kind = 'row'; el = row; }
+  }
+  if (!el) return;
+  if (kind === 'row') {
+    const { chk, del } = rowActions(el);
+    if (!chk && !del) return;
+  }
+  gest = { kind, el, x, y, t: Date.now(), lock: null, dx: 0, dy: 0 };
 }, { passive: true });
-document.addEventListener('touchend', e => {
-  if (!touch) return;
-  const dx = e.changedTouches[0].clientX - touch.x;
-  const dy = e.changedTouches[0].clientY - touch.y;
-  touch = null;
-  if (Math.abs(dx) > 60 && Math.abs(dy) < 50) shiftCal(dx < 0 ? 1 : -1);
+
+document.addEventListener('touchmove', e => {
+  if (!gest) return;
+  const g = gest, dx = e.touches[0].clientX - g.x, dy = e.touches[0].clientY - g.y;
+  if (!g.lock) {
+    if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
+    if (Math.abs(dx) > Math.abs(dy) * 1.2) g.lock = 'h';
+    else if (g.kind === 'head' && dy > 0) g.lock = 'down';
+    else { gest = null; return; }
+    if (g.kind === 'row' && g.lock === 'h') {
+      g.el.classList.add('swiping');
+      g.under = document.createElement('span');
+      g.under.className = 'swipe-under';
+      g.under.setAttribute('aria-hidden', 'true');
+      g.el.prepend(g.under);
+    }
+    if (g.kind !== 'picker') g.el.style.transition = 'none';
+  }
+  g.dx = dx; g.dy = dy;
+  if (g.kind === 'cal' || g.kind === 'day') {
+    g.el.style.transform = `translateX(${dx}px)`;
+  } else if (g.kind === 'head' && g.lock === 'h') {
+    $('.sheet-body', sheetLayer).style.transform = `translateX(${dx}px)`;
+  } else if (g.kind === 'head' && g.lock === 'down') {
+    g.el.style.transform = `translateY(${Math.max(0, dy)}px)`;
+  } else if (g.kind === 'row') {
+    const { chk, del } = rowActions(g.el);
+    // Ohne passende Aktion federt die Zeile nur leicht
+    const v = (dx > 0 && !chk) || (dx < 0 && !del) ? Math.sign(dx) * Math.min(Math.abs(dx) / 4, 20) : dx;
+    g.el.style.setProperty('--sx', `${v}px`);
+    const right = v > 0, armed = Math.abs(v) > 80;
+    g.under.className = `swipe-under ${right ? 'r' : 'l'}${armed ? ' armed' : ''}`;
+    g.under.style.width = `${Math.abs(v)}px`;
+    g.under.textContent = right
+      ? (chk?.classList.contains('on') ? 'Wieder offen' : 'Erledigt')
+      : (del?.title === 'Überspringen' ? 'Überspringen' : 'Löschen');
+  }
+}, { passive: true });
+
+function endGesture(cancelled) {
+  const g = gest;
+  gest = null;
+  if (!g || !g.lock) return;
+  swallowClick = Date.now();
+  const v = Math.abs(g.lock === 'down' ? g.dy : g.dx) / Math.max(1, Date.now() - g.t);
+  const dir = g.dx < 0 ? 1 : -1; // nach links wischen = weiter
+  const w = g.el.getBoundingClientRect().width || innerWidth;
+  const far = !cancelled && (Math.abs(g.dx) > Math.min(110, w * 0.25) || (Math.abs(g.dx) > 30 && v > 0.45));
+  const snap = el => { el.style.transition = 'transform .2s ease-out'; el.style.transform = ''; };
+
+  if (g.kind === 'cal') {
+    if (!far) return snap(g.el);
+    if (reduceMotion()) return shiftCal(dir);
+    g.el.style.transition = 'transform .16s ease-in';
+    g.el.style.transform = `translateX(${-dir * w}px)`;
+    setTimeout(() => { shiftCal(dir); animateCal(dir); }, 150);
+  } else if (g.kind === 'picker') {
+    if (Math.abs(g.dx) > 40 && !cancelled) actions['pick-shift']({ dataset: { d: String(dir) } });
+  } else if (g.kind === 'day' || (g.kind === 'head' && g.lock === 'h')) {
+    const body = $('.sheet-body', sheetLayer);
+    if (!far) return snap(body);
+    if (reduceMotion()) return goDay(dir);
+    body.style.transition = 'transform .16s ease-in';
+    body.style.transform = `translateX(${-dir * w}px)`;
+    setTimeout(() => goDay(dir), 150);
+  } else if (g.kind === 'head') {
+    if (!cancelled && (g.dy > 120 || (g.dy > 40 && v > 0.5))) {
+      g.el.style.transition = 'transform .18s ease-in';
+      g.el.style.transform = 'translateY(100%)';
+      setTimeout(closeSheet, 160);
+    } else snap(g.el);
+  } else if (g.kind === 'row') {
+    const { chk, del } = rowActions(g.el);
+    const go = !cancelled && Math.abs(g.dx) > 80;
+    g.el.style.setProperty('--sx', '0px');
+    g.el.classList.remove('swiping');
+    g.under?.remove();
+    if (go && g.dx > 0 && chk) actions['toggle-entry'](chk);
+    else if (go && g.dx < 0 && del) actions['delete-entry'](del);
+  }
+}
+document.addEventListener('touchend', () => endGesture(false));
+document.addEventListener('touchcancel', () => endGesture(true));
+// Nach einer Wischgeste kein versehentliches Antippen auslösen
+document.addEventListener('click', e => {
+  if (Date.now() - swallowClick < 350) { e.preventDefault(); e.stopPropagation(); swallowClick = 0; }
+}, true);
+
+// Mini-Kalender: außerhalb tippen oder Esc schließt ihn
+document.addEventListener('pointerdown', e => {
+  if (S.pick && !e.target.closest('#cal-picker, .cal-pick-btn')) closePicker();
 });
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && S.pick) { e.stopPropagation(); closePicker(true); }
+}, true);
 
 // Automatisch sperren nach 2 Minuten im Hintergrund
 window.addEventListener('pagehide', flushDiary);
