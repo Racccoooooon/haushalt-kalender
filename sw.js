@@ -1,5 +1,5 @@
 // Offline-Unterstützung: zuerst Netzwerk, sonst Cache. Dateien unter lib/ zuerst aus dem Cache.
-const CACHE = 'hk-v23';
+const CACHE = 'hk-v24';
 const SHELL = ['./', 'index.html', 'style.css', 'i18n.js', 'config.js', 'db.js', 'app.js', 'sync.js', 'sb.js', 'datenschutz.html', 'lib/leaflet.js', 'lib/leaflet.css', 'lib/world.json', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', e => {

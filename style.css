@@ -1477,3 +1477,7 @@ body:has(#fab-slot .fab) .view { padding-bottom: calc(var(--tabbar-h) + var(--sa
 /* Reiter im Tagesfenster: fester Grund, damit beim Scrollen nichts durchscheint */
 .day-tabs { background-color: color-mix(in srgb, var(--ink) 7%, var(--bg)); }
 @media (prefers-color-scheme: dark) { .day-tabs { background-color: color-mix(in srgb, #fff 8%, var(--bg)); } }
+
+/* Uhrzeit- und Datumsfelder: weißer Grund mit hellgrauem Rand, damit sie sich vom grün getönten Bearbeiten-Bereich abheben */
+input[type=time], input[type=date] { background-color: var(--surface); border-color: var(--line-strong); }
+input[type=time]:focus, input[type=date]:focus { border-color: var(--accent-fill); }
