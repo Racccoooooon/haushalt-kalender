@@ -747,8 +747,8 @@ form:has(input[name=kind][value=range]:checked) .st-seg { display: none; }
 .t-n { font-variant-numeric: tabular-nums; color: var(--ink-2); text-align: right; }
 .t-n b { color: var(--ink); }
 .t-c { color: var(--muted); font-size: 13px; min-width: 9.5em; text-align: right; }
-.t-mapbox { position: relative; height: min(45vh, 460px); min-height: 280px; margin: 0 -16px; background: #BCD3E3; }
-.tmap { position: absolute; inset: 0; background: #BCD3E3; z-index: 0; }
+.t-mapbox { position: relative; height: min(45vh, 460px); min-height: 280px; margin: 0 -16px; background: var(--map-ocean); }
+.tmap { position: absolute; inset: 0; background: var(--map-ocean); z-index: 0; }
 @media (min-width: 700px) { .t-mapbox { margin: 0; border-radius: var(--r-lg); overflow: hidden; } }
 .t-cap { width: auto !important; height: auto !important; white-space: nowrap; font-size: 11px; font-weight: 600; line-height: 16px; color: #fff; text-shadow: 0 0 3px #2A2E33, 0 0 2px #2A2E33; pointer-events: none; }
 .t-home { font: 600 12.5px/1 var(--font, inherit); padding: 7px 10px; border-radius: 8px; border: 0; background: rgba(255, 255, 255, .92); color: #2A2E33; box-shadow: 0 1px 4px rgba(0, 0, 0, .25); cursor: pointer; }
@@ -1502,3 +1502,41 @@ input[type=time]:focus, input[type=date]:focus { border-color: var(--accent-fill
 .diary-locked { display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; padding: 36px 16px; color: var(--ink-2); }
 .diary-locked svg { width: 34px; height: 34px; fill: none; stroke: var(--accent); stroke-width: 1.8; }
 .diary-locked p { max-width: 28ch; margin: 0; }
+
+/* Karte „Wo war ich“ im Stil Salbei: helles Meer, weiße Länder, besuchte Länder grün */
+:root {
+  --map-ocean: #E3ECE6; --map-land: #FFFFFF; --map-border: #C8D2CA; --map-other: #F4F7F5;
+  --map-visited: #0B7F54; --map-vborder: #FFFFFF; --map-cap: #062615; --map-cap-off: #8F9B94; --map-hi: #121A16;
+  --map-ui: rgba(255, 255, 255, .94); --map-ui-ink: #121A16; --map-ui-hover: #EAF0EB;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --map-ocean: #0D1210; --map-land: #26302A; --map-border: #3A463F; --map-other: #1B2420;
+    --map-visited: #3FD18F; --map-vborder: #0D1210; --map-cap: #EEF3EF; --map-cap-off: #6E7A73; --map-hi: #EEF3EF;
+    --map-ui: rgba(33, 42, 37, .94); --map-ui-ink: #EEF3EF; --map-ui-hover: #2C3731;
+  }
+}
+.t-sw { background: var(--map-land); box-shadow: inset 0 0 0 1px var(--map-border); }
+.t-sw.on { background: var(--map-visited); box-shadow: none; }
+.t-dot { background: var(--map-land); box-shadow: 0 0 0 1.5px var(--map-cap-off); margin: 0 5px; }
+.t-dot.on { width: 8px; height: 8px; background: var(--map-cap); box-shadow: 0 0 0 4px var(--map-visited); margin: 0 4px; }
+.t-abc button[aria-pressed=true] { background: var(--accent-fill); color: var(--accent-ink); }
+.t-opt input:checked { background: var(--accent-fill); }
+.t-opt.locked input { background: color-mix(in srgb, var(--accent-fill) 45%, var(--line-strong)); }
+.t-home { background: var(--map-ui); color: var(--map-ui-ink); }
+.t-menu { background: var(--map-ui); }
+.t-menu button { color: var(--map-ui-ink); }
+.t-menu button:hover, .t-menu button:focus-visible { background: var(--map-ui-hover); }
+.t-menu [role=menuitemcheckbox]::before { border-color: var(--map-cap-off); background-color: transparent; }
+.t-menu [aria-checked=true]::before { border-color: var(--accent-fill); background-color: var(--accent-fill); }
+.t-menu hr { border-top-color: var(--line); }
+.tmap .leaflet-control-attribution { background: color-mix(in srgb, var(--map-ocean) 70%, transparent); color: var(--muted); }
+.tmap .leaflet-bar a { background-color: var(--map-ui); color: var(--map-ui-ink); border-bottom-color: var(--line); }
+.tmap .leaflet-bar a:hover { background-color: var(--map-ui-hover); }
+@media (prefers-color-scheme: dark) {
+  .t-menu [aria-checked=true]::before { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 10'%3E%3Cpath d='M1 5l3.5 3.5L11 1.5' fill='none' stroke='%23062615' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); }
+}
+/* Hauptstadt-Namen: dunkle Schrift mit hellem Rand (dunkel: umgekehrt) */
+:root { --map-label: #121A16; --map-halo: #FFFFFF; }
+@media (prefers-color-scheme: dark) { :root { --map-label: #EEF3EF; --map-halo: #0D1210; } }
+.t-cap { color: var(--map-label); text-shadow: 0 0 3px var(--map-halo), 0 0 2px var(--map-halo), 0 0 1px var(--map-halo); }

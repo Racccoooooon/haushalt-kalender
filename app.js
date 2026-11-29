@@ -3271,18 +3271,33 @@ function travelListUpdate() {
   if (all) { all.setAttribute('aria-expanded', String(TRAVEL.all)); all.textContent = TRAVEL.all ? T('Alle Länder ausblenden') : T('Alle Länder anzeigen'); }
 }
 
-const T_ON = '#F08A24';
-const T_OFF = '#6F757C';
+// Kartenfarben „Salbei“ kommen aus style.css (--map-*), damit hell und dunkel zur App passen
+let MAPC = null;
+function mapColors() {
+  if (MAPC) return MAPC;
+  const cs = getComputedStyle(document.documentElement), v = n => cs.getPropertyValue(`--map-${n}`).trim();
+  return (MAPC = { ocean: v('ocean'), land: v('land'), border: v('border'), visited: v('visited'), vborder: v('vborder'), other: v('other'), cap: v('cap'), capOff: v('cap-off'), hi: v('hi') });
+}
 function travelStyle(r) {
-  return { fillColor: r.been ? T_ON : T_OFF, fillOpacity: 1, color: '#FFFFFF', weight: 0.6, opacity: 0.9 };
+  const c = mapColors();
+  return { fillColor: r.been ? c.visited : c.land, fillOpacity: 1, color: r.been ? c.vborder : c.border, weight: 0.7, opacity: 1 };
 }
 // Punkt für kleine Staaten: ohne Rand, damit er nicht wie eine Hauptstadt aussieht
-const smallStyle = r => ({ fillColor: r.been ? T_ON : T_OFF, fillOpacity: 1, stroke: false, radius: 4.5 });
+const smallStyle = r => ({ fillColor: r.been ? mapColors().visited : mapColors().land, fillOpacity: 1, stroke: false, radius: 4.5 });
 function capStyle(r) {
+  const c = mapColors();
   return r.cap
-    ? { radius: 3.5, fillColor: '#000000', fillOpacity: 1, color: '#000000', weight: 1 }
-    : { radius: 2.2, fillColor: '#FFFFFF', fillOpacity: 1, color: '#FFFFFF', weight: 0.5 };
+    ? { radius: 3.5, fillColor: c.cap, fillOpacity: 1, color: c.vborder, weight: 1.2 }
+    : { radius: 2.4, fillColor: c.land, fillOpacity: 1, color: c.capOff, weight: 1 };
 }
+const otherStyle = () => ({ fillColor: mapColors().other, fillOpacity: 1, color: mapColors().border, weight: 0.5, opacity: 1, interactive: false });
+// Hell/Dunkel gewechselt: Karte neu einfärben
+matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', () => {
+  MAPC = null;
+  if (!TRAVEL.map) return;
+  for (const o of TRAVEL.other || []) o.setStyle(otherStyle());
+  applyTravelMode();
+});
 
 async function renderTravel(el) {
   if (MAP.map) { MAP.map.remove(); MAP.map = null; }
@@ -3403,7 +3418,8 @@ function paintTravelMap(box, st) {
     m.fitBounds(WORLD_VIEW);
     TRAVEL.map = m;
     TRAVEL.layers = new Map();
-    for (const o of WORLD.other) L.polygon(o.polys, { fillColor: '#A9AEB3', fillOpacity: 1, color: '#FFFFFF', weight: 0.4, opacity: 0.6, interactive: false }).addTo(m);
+    MAPC = null;
+    TRAVEL.other = WORLD.other.map(o => L.polygon(o.polys, otherStyle()).addTo(m));
     // Reihenfolge = Zeichenreihenfolge: erst Flächen, dann Punkte für kleine Staaten, oben die Hauptstädte
     const entries = WORLD.countries.map(co => {
       const r = st.byIso.get(co.iso);
@@ -3412,7 +3428,7 @@ function paintTravelMap(box, st) {
       return { co, r, open, poly };
     });
     for (const e of entries) {
-      // Kleine Staaten bekommen zusätzlich einen Punkt, damit man sie überhaupt antippen kann
+      // Kleine Staaten bekommen einen Punkt, sobald man dort war, damit man sie auch weit herausgezoomt sieht
       e.small = e.co.small ? L.circleMarker([e.co.label[0], e.co.label[1]], smallStyle(e.r)).bindTooltip(e.co.name, { className: 't-tip' }).on('click', e.open) : null;
     }
     for (const e of entries) {
@@ -3433,8 +3449,9 @@ function applyTravelMode(st = travelState()) {
   for (const [iso, ly] of TRAVEL.layers) {
     const r = st.byIso.get(iso);
     // Ohne Häkchen bei Länder bleiben alle Länder grau, damit nur die Hauptstädte etwas aussagen
-    ly.poly?.setStyle({ ...(showC ? travelStyle(r) : { ...travelStyle(r), fillColor: T_OFF }), ...(TRAVEL.hi === iso ? T_HI : {}) });
-    if (ly.small) { ly.small.setStyle(smallStyle(r)); if (showC) ly.small.addTo(m); else ly.small.remove(); }
+    ly.poly?.setStyle({ ...(showC ? travelStyle(r) : { ...travelStyle(r), fillColor: mapColors().land, color: mapColors().border }), ...(TRAVEL.hi === iso ? T_HI() : {}) });
+    // Nur besuchte kleine Staaten bekommen einen Punkt. Die übrigen Inseln sieht man erst beim Heranzoomen (graue Punkte verwirrten nur).
+    if (ly.small) { ly.small.setStyle(smallStyle(r)); if (showC && r.been) ly.small.addTo(m); else ly.small.remove(); }
     ly.cap.setStyle(capStyle(r));
     ly.cap.setRadius(capStyle(r).radius);
     if (showK) ly.cap.addTo(m); else ly.cap.remove();
@@ -3448,7 +3465,7 @@ function applyTravelMode(st = travelState()) {
 }
 
 // Gefundenes Land: dunkler, dicker Rand
-const T_HI = { color: '#1F2328', weight: 2.2, opacity: 1 };
+const T_HI = () => ({ color: mapColors().hi, weight: 2.2, opacity: 1 });
 
 // Bestes Suchergebnis: genauer Treffer beim Land, dann bei der Hauptstadt, dann Land, das so anfängt, dann irgendein Treffer
 function travelBestHit() {
