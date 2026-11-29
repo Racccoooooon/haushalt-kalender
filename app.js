@@ -2269,6 +2269,7 @@ function profileMenu() {
         ${p.pin ? `<button class="mitem" data-action="lock-now">${T(stays(p.id) ? 'Abmelden (PIN wieder abfragen)' : 'Jetzt sperren')}</button>` : ''}
       </div>
       <div class="menu-group">
+        <div class="mitem lang-row"><span>${T('Darstellung')}</span><div class="seg sm">${[['auto', 'Automatisch'], ['light', 'Hell'], ['dark', 'Dunkel']].map(([k, t]) => `<button type="button" data-action="set-theme" data-theme="${k}" aria-pressed="${themeMode() === k}">${T(t)}</button>`).join('')}</div></div>
         <div class="mitem lang-row"><span>Sprache / Language</span><div class="seg sm">${['de', 'en'].map(l => `<button type="button" data-action="set-lang" data-lang="${l}" aria-pressed="${lang() === l}">${l === 'de' ? 'Deutsch' : 'English'}</button>`).join('')}</div></div>
       </div>
       <div class="menu-group">
@@ -3292,7 +3293,7 @@ function capStyle(r) {
 }
 const otherStyle = () => ({ fillColor: mapColors().other, fillOpacity: 1, color: mapColors().border, weight: 0.5, opacity: 1, interactive: false });
 // Hell/Dunkel gewechselt: Karte neu einfärben
-matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', () => {
+document.addEventListener('hk-theme', () => {
   MAPC = null;
   if (!TRAVEL.map) return;
   for (const o of TRAVEL.other || []) o.setStyle(otherStyle());
@@ -4141,6 +4142,12 @@ function planListsHTML(list) {
 /* ---------- Ereignisse ---------- */
 
 const actions = {
+  'set-theme': el => {
+    const m = ['light', 'dark'].includes(el.dataset.theme) ? el.dataset.theme : 'auto';
+    if (m === 'auto') store.del('hk.theme'); else store.set('hk.theme', m);
+    applyTheme(m);
+    document.querySelectorAll('[data-action=set-theme]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.theme === m)));
+  },
   'set-lang': async el => {
     const l = el.dataset.lang === 'en' ? 'en' : 'de';
     if (!S.profile || l === lang()) return;
