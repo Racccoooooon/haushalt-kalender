@@ -914,7 +914,7 @@ async function openDay(ds, keepReturn = false, tab = 'plan') {
         </section>
         <section class="ssec" id="pane-diary" role="tabpanel" aria-labelledby="tab-diary" hidden>
           <h3 class="sr">${T('Tagebuch')}</h3>
-          ${listBar('diary-text')}
+          ${listBar('diary-text', { checks: false })}
           <label class="sr" for="diary-text">${T('Tagebucheintrag')}</label>
           <textarea id="diary-text" class="lt-ta" rows="5" placeholder="${T('Was war heute los?')}">${esc(di?.text || '')}</textarea>
           <p class="saved" id="saved-ind" aria-live="polite"></p>
@@ -3571,9 +3571,9 @@ function listHTML(text, src, id, { ro = false } = {}) {
   }).join('')}</div>`;
 }
 
-// Leiste über einem Textfeld: Liste, Stichpunkt, Diktieren
-const listBar = forId => `<div class="lt-bar" role="toolbar" aria-label="${T('Format')}">
-  <button type="button" class="btn soft sm" data-action="list-ins" data-k="c" data-for="${forId}"><span class="lt-ic" aria-hidden="true">☐</span>${T('Liste')}</button>
+// Leiste über einem Textfeld: Liste (nicht im Tagebuch), Stichpunkt, Diktieren
+const listBar = (forId, { checks = true } = {}) => `<div class="lt-bar" role="toolbar" aria-label="${T('Format')}">
+  ${checks ? `<button type="button" class="btn soft sm" data-action="list-ins" data-k="c" data-for="${forId}"><span class="lt-ic" aria-hidden="true">☐</span>${T('Liste')}</button>` : ''}
   <button type="button" class="btn soft sm" data-action="list-ins" data-k="b" data-for="${forId}"><span class="lt-ic" aria-hidden="true">•</span>${T('Stichpunkt')}</button>
   <button type="button" class="btn soft sm dict-btn" data-action="dictate" data-for="${forId}" aria-pressed="false">${ICON.mic}<span>${T('Diktieren')}</span></button>
 </div>`;
@@ -3605,35 +3605,23 @@ document.addEventListener('input', ev => {
   const v = ta.value, c = ta.selectionStart;
   if (c !== ta.selectionEnd || !String(ev.inputType || '').startsWith('insert')) return;
   // Zeilenumbruch: Liste fortsetzen bzw. beenden (Tastaturen melden ihn unterschiedlich, daher am Text erkennen)
+  const noChk = ta.id === 'diary-text'; // im Tagebuch gibt es nur Stichpunkte, keine Kästchen
   if (v[c - 1] === '\n' && /^(insertLineBreak|insertParagraph|insertText)$/.test(ev.inputType) && (ev.data == null || ev.data === '\n')) {
     const ps = lineStartOf(v, c - 1), prev = v.slice(ps, c - 1), k = lineKind(prev);
-    if (k === 't') return;
+    if (k === 't' || (noChk && isChk(k))) return;
     if (!prev.slice(2).trim()) ta.setRangeText('', ps, c, 'end'); // leere Listenzeile: Liste beenden
     else ta.setRangeText(k === 'b' ? LT.b : LT.c0, c, c, 'end');
     return;
   }
   // Abkürzung am Zeilenanfang, auch wenn die Tastatur mehrere Zeichen auf einmal einfügt
   const ls = lineStartOf(v, c);
-  const m = v.slice(ls, c).match(/^(- |\* |\[ ?\] |\[[xX]\] )/);
+  const m = v.slice(ls, c).match(noChk ? /^(- |\* )/ : /^(- |\* |\[ ?\] |\[[xX]\] )/);
   if (!m) return;
   const rep = m[1].startsWith('[') ? (/[xX]/.test(m[1]) ? LT.c1 : LT.c0) : LT.b;
   ta.setRangeText(rep, ls, ls + m[1].length);
   ta.setSelectionRange(c - m[1].length + rep.length, c - m[1].length + rep.length);
 }, true);
 
-// Im Textfeld selbst: Antippen des Kästchens am Zeilenanfang hakt ab
-document.addEventListener('click', ev => {
-  const ta = ev.target;
-  if (!ta.classList?.contains('lt-ta')) return;
-  const v = ta.value, c = ta.selectionStart;
-  if (c !== ta.selectionEnd) return;
-  const ls = lineStartOf(v, c);
-  if (c - ls > 1 || !isChk(lineKind(v.slice(ls, ls + 2)))) return;
-  const i = v.slice(0, ls).split('\n').length - 1;
-  ta.value = toggleLineText(v, i);
-  ta.setSelectionRange(c, c);
-  fireInput(ta);
-});
 // Beim Verlassen des Felds: neu geschriebene offene Punkte über die abgehakten sortieren
 document.addEventListener('focusout', ev => {
   const ta = ev.target;
@@ -3785,7 +3773,7 @@ async function renderDiaryView(el) {
     </div>
     ${ds !== today ? `<button type="button" class="btn ghost sm diary-today" data-action="diary-day" data-date="${today}">${T('Zurück zu heute')}</button>` : ''}
     <section class="diary-card" id="diary-card">
-      ${listBar('diary-text')}
+      ${listBar('diary-text', { checks: false })}
       <label class="sr" for="diary-text">${T('Tagebucheintrag')}</label>
       <textarea id="diary-text" class="lt-ta" data-day="${ds}" rows="8" placeholder="${T(ds === today ? 'Was war heute los?' : 'Was war an dem Tag los?')}">${esc(di?.text || '')}</textarea>
       <p class="saved" id="saved-ind" aria-live="polite"></p>
@@ -3937,19 +3925,20 @@ function detailsPreview(e) {
 
 async function listCheck(el) {
   const { src, id } = el.dataset, i = Number(el.dataset.line);
-  if (src === 'diary') {
-    const ta = $('#diary-text');
-    if (!ta) return;
-    ta.value = toggleLineText(ta.value, i);
-    fireInput(ta);
-    return;
-  }
   const e = S.entries.find(x => x.id === id);
   if (!e) return;
   const field = src === 'sdetails' ? 'sdetails' : 'details';
+  const all = () => { const p = listProgress([sharedDetailsOf(e), detailsOf(e)].filter(Boolean).join('\n')); return p.total > 0 && p.done === p.total; };
+  const wasAll = all();
   await saveDetails(id, toggleLineText(e[field] || '', i), field);
   if (field === 'sdetails' || e.dShare) sharePush();
   refreshAll();
+  // Gerade den letzten Punkt abgehakt: anbieten, den ganzen Termin abzuhaken
+  if (!wasAll && all() && e.status === 'planned' && !isRange(e)) {
+    const n = noteById(e.noteId);
+    const ok = await confirmDialog({ title: 'Alles erledigt', text: T('Alle Punkte sind abgehakt. Termin „{n}“ auch abhaken?', { n: n?.title || '' }), ok: 'Termin abhaken', cancel: 'Noch nicht', danger: false });
+    if (ok && e.status === 'planned') await toggleEntry(e.id);
+  }
 }
 
 async function setDetailsShare(id, on) {
