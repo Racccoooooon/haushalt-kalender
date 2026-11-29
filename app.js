@@ -24,7 +24,7 @@ const parse = s => { const [y, m, d] = s.split('-').map(Number); return new Date
 const todayIso = () => iso(new Date());
 const addDays = (d, n) => { const x = new Date(d.getFullYear(), d.getMonth(), d.getDate()); x.setDate(x.getDate() + n); return x; };
 const startOfWeek = d => addDays(d, -((d.getDay() + 6) % 7));
-const fmt = (s, o) => parse(s).toLocaleDateString('de-DE', o);
+const fmt = (s, o) => parse(s).toLocaleDateString(LOC(), o);
 const fmtShort = s => fmt(s, { day: '2-digit', month: '2-digit', year: 'numeric' });
 const fmtLong = s => fmt(s, { weekday: 'long', day: 'numeric', month: 'long' });
 const colorOf = key => (COLORS.find(c => c[0] === key) || COLORS[0])[1];
@@ -35,8 +35,8 @@ const store = {
   del(k) { try { localStorage.removeItem(k); } catch { /* egal */ } },
 };
 
-const MONTH_SHORT = ['Jan', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'];
-const MONTH_LONG = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
+let MONTH_SHORT = ['Jan', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'];
+let MONTH_LONG = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
 function isoWeek(d) {
   const t = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
   const day = t.getUTCDay() || 7;
@@ -55,24 +55,43 @@ const eStatus = e => (isRange(e) ? (rangeOver(e) ? 'done' : 'planned') : e.statu
 const rangeRunning = e => isRange(e) && e.date <= todayIso() && todayIso() <= e.end;
 // Zeiträume von Notizen mit „Pausiert Wiederholungen“ (z. B. Urlaub) setzen wiederkehrende Aufgaben aus
 // Urlaub und Ferien auch in Zusammensetzungen („Sommerferien“), Reise und Kur nur am Wortanfang (nicht „Preise“, „Kurs“)
-const PAUSE_WORDS = /urlaub|ferien|(^|[^a-zäöüß])(reise|verreist|kur\b)/i;
+const PAUSE_WORDS = /urlaub|ferien|holiday|vacation|(^|[^a-zäöüß])(reise|verreist|kur\b|trip\b)/i;
 const isPaused = ds => S.entries.some(e => (isRange(e) ? covers(e, ds) : e.date === ds) && noteById(e.noteId)?.pause);
 const isOverdue = e => (e.virtual ? e.vstate === 'overdue' : !isRange(e) && e.status === 'planned' && e.date < todayIso());
 const isMissed = e => e.virtual && e.vstate === 'missed';
 const statusClass = e => (eStatus(e) === 'done' ? 'done' : isOverdue(e) ? 'overdue' : isMissed(e) ? 'missed' : 'planned');
-const statusLabel = e => (eStatus(e) === 'done' ? 'Erledigt' : isOverdue(e) ? 'Überfällig' : isMissed(e) ? 'Verpasst' : isRange(e) && e.date <= todayIso() ? 'Läuft' : 'Geplant');
+const statusLabel = e => T(eStatus(e) === 'done' ? 'Erledigt' : isOverdue(e) ? 'Überfällig' : isMissed(e) ? 'Verpasst' : isRange(e) && e.date <= todayIso() ? 'Läuft' : 'Geplant');
 const statusRank = e => (isOverdue(e) ? 0 : isMissed(e) ? 3 : eStatus(e) === 'planned' ? 1 : 2);
 function fmtSpan(e) {
   if (!isRange(e)) return fmtShort(e.date);
   const a = fmtShort(e.date), b = fmtShort(e.end);
   return a.slice(6) === b.slice(6) ? `${a.slice(0, 6)}–${b}` : `${a}–${b}`;
 }
-const sayRange = e => (isRange(e) ? `vom ${fmtShort(e.date)} bis ${fmtShort(e.end)}` : `am ${fmtShort(e.date)}`);
+const sayRange = e => (isRange(e) ? T('vom {a} bis {b}', { a: fmtShort(e.date), b: fmtShort(e.end) }) : T('am {a}', { a: fmtShort(e.date) }));
 const spanDays = e => dayDiff(endOf(e), e.date) + 1;
 
 /* ---------- Wiederholungen ---------- */
 
-const WD = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
+let WD = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
+
+// App-Sprache wechseln: Wochentage und Monatsnamen, Länder- und Hauptstadtnamen. Gibt zurück, ob sich etwas geändert hat.
+function setLang(l) {
+  l = l === 'en' ? 'en' : 'de';
+  const changed = l !== LANG.cur;
+  LANG.cur = l;
+  try { localStorage.setItem('hk.lang', l); } catch { /* ohne Speicher */ }
+  document.documentElement.lang = l;
+  const en = l === 'en';
+  WD = en ? ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'] : ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
+  MONTH_SHORT = en ? ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] : ['Jan', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'];
+  MONTH_LONG = en ? ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
+    : ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
+  if (changed) worldLang();
+  return changed;
+}
+setLang(LANG.cur);
+
+const langField = sel => `<fieldset class="field"><legend>Sprache / Language</legend><div class="seg sm">${[['de', 'Deutsch'], ['en', 'English']].map(([k, t]) => `<label><input type="radio" name="lang" value="${k}" ${sel === k ? 'checked' : ''}><span>${t}</span></label>`).join('')}</div></fieldset>`;
 const wdIdx = d => (d.getDay() + 6) % 7;
 const dayDiff = (a, b) => Math.round((parse(a) - parse(b)) / 86400000);
 
@@ -203,10 +222,10 @@ function recurText(r) {
   if (!r) return '';
   const n = r.interval;
   let t;
-  if (r.freq === 'daily') t = n === 1 ? 'Jeden Tag' : `Alle ${n} Tage`;
-  else if (r.freq === 'weekly') t = `${n === 1 ? 'Jede Woche' : `Alle ${n} Wochen`} am ${[...r.days].sort().map(i => WD[i]).join(', ')}`;
-  else t = `${n === 1 ? 'Jeden Monat' : `Alle ${n} Monate`} am ${parse(r.anchor || r.start).getDate()}.`;
-  return r.until ? `${t}, bis ${fmtShort(r.until)}` : t;
+  if (r.freq === 'daily') t = n === 1 ? T('Jeden Tag') : T('Alle {n} Tage', { n });
+  else if (r.freq === 'weekly') t = T(n === 1 ? 'Jede Woche am {d}' : 'Alle {n} Wochen am {d}', { n, d: [...r.days].sort().map(i => WD[i]).join(', ') });
+  else t = T(n === 1 ? 'Jeden Monat am {d}.' : 'Alle {n} Monate am {d}.', { n, d: parse(r.anchor || r.start).getDate() });
+  return r.until ? T('{t}, bis {d}', { t, d: fmtShort(r.until) }) : t;
 }
 
 const ICON_FILTER = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16l-6 7.5V19l-4 1.5v-8z"/></svg>';
@@ -350,15 +369,15 @@ function renderProfiles() {
     <section class="welcome">
       <div class="welcome-mark" aria-hidden="true">${ICON.cal}</div>
       <h1 class="welcome-title">Haushalt</h1>
-      <p class="welcome-lead">${has ? 'Wähle dein Profil.' : 'Halte fest, wann du was im Haushalt gemacht hast, und schreib Tagebuch. Leg zuerst dein Profil an.'}</p>
+      <p class="welcome-lead">${T(has ? 'Wähle dein Profil.' : 'Halte fest, wann du was im Haushalt gemacht hast, und schreib Tagebuch. Leg zuerst dein Profil an.')}</p>
       ${has ? `<ul class="plist">${S.profiles.map(p => `
         <li><button class="pbtn" data-action="pick-profile" data-id="${p.id}">
           ${avatar(p, 'lg')}<span class="pname">${esc(p.name)}</span>
-          ${p.pin ? `<span class="plock" title="Mit PIN geschützt">${ICON.lock}<span class="sr">mit PIN</span></span>` : ''}
+          ${p.pin ? `<span class="plock" title="${T('Mit PIN geschützt')}">${ICON.lock}<span class="sr">${T('mit PIN')}</span></span>` : ''}
         </button></li>`).join('')}</ul>` : ''}
-      <button class="btn ${has ? 'ghost' : 'primary'} wide" data-action="new-profile">${ICON.plus}Neues Profil</button>
-      <button class="link-btn" data-action="cloud-restore">Profil aus Online-Sicherung zurückholen</button>
-      <p class="fineprint">Jedes Profil hat eigene Notizen und ein eigenes Tagebuch. Die Daten liegen auf diesem Gerät, mit Online-Sicherung zusätzlich in deinem privaten Speicher.</p>
+      <button class="btn ${has ? 'ghost' : 'primary'} wide" data-action="new-profile">${ICON.plus}${T('Neues Profil')}</button>
+      <button class="link-btn" data-action="cloud-restore">${T('Profil aus Online-Sicherung zurückholen')}</button>
+      <p class="fineprint">${T('Jedes Profil hat eigene Notizen und ein eigenes Tagebuch. Die Daten liegen auf diesem Gerät, mit Online-Sicherung zusätzlich in deinem privaten Speicher.')}</p>
     </section>`;
 }
 
@@ -371,16 +390,16 @@ function renderLock() {
     <section class="lock">
       ${avatar(p, 'xl')}
       <h1 class="lock-name">${esc(p.name)}</h1>
-      <p class="lock-hint" id="lock-hint">${blocked ? 'Zu viele Versuche. Warte kurz und versuch es dann nochmal.' : 'Gib deine 4-stellige PIN ein.'}</p>
+      <p class="lock-hint" id="lock-hint">${T(blocked ? 'Zu viele Versuche. Warte kurz und versuch es dann nochmal.' : 'Gib deine 4-stellige PIN ein.')}</p>
       <div class="pin-dots" id="pin-dots" aria-hidden="true">${[0, 1, 2, 3].map(i => `<span class="${i < S.pinInput.length ? 'on' : ''}"></span>`).join('')}</div>
-      <div class="pinpad" role="group" aria-label="Ziffernblock">
+      <div class="pinpad" role="group" aria-label="${T('Ziffernblock')}">
         ${keys.map(k => k === '' ? '<span></span>' : k === 'del'
-          ? `<button class="pkey fn" data-action="pin-del" aria-label="Letzte Ziffer löschen">${ICON.back}</button>`
+          ? `<button class="pkey fn" data-action="pin-del" aria-label="${T('Letzte Ziffer löschen')}">${ICON.back}</button>`
           : `<button class="pkey" data-action="pin-key" data-k="${k}" ${blocked ? 'disabled' : ''}>${k}</button>`).join('')}
       </div>
       <div class="lock-links">
-        <button class="btn link" data-action="to-profiles">Anderes Profil wählen</button>
-        <button class="btn link muted" data-action="pin-forgot">PIN vergessen?</button>
+        <button class="btn link" data-action="to-profiles">${T('Anderes Profil wählen')}</button>
+        <button class="btn link muted" data-action="pin-forgot">${T('PIN vergessen?')}</button>
       </div>
     </section>`;
 }
@@ -390,15 +409,15 @@ function renderApp() {
   const p = S.profile;
   appEl.innerHTML = `
     <header class="topbar">
-      <span class="topbar-title">${{ calendar: 'Kalender', notes: 'Notizen', map: 'Karte' }[S.view]}</span>
-      <button class="avatar-btn" data-action="profile-menu" aria-label="Profil ${esc(p.name)}: Einstellungen und Backup${backupDue() ? ', Backup empfohlen' : ''}">${avatar(p)}${backupDue() ? '<i class="due-dot" aria-hidden="true"></i>' : ''}</button>
+      <span class="topbar-title">${T({ calendar: 'Kalender', notes: 'Notizen', map: 'Karte' }[S.view])}</span>
+      <button class="avatar-btn" data-action="profile-menu" aria-label="${T('Profil {n}: Einstellungen und Backup', { n: esc(p.name) })}${backupDue() ? T(', Backup empfohlen') : ''}">${avatar(p)}${backupDue() ? '<i class="due-dot" aria-hidden="true"></i>' : ''}</button>
     </header>
     ${installHintHTML()}
     <main id="view" class="view view-${S.view}"></main>
-    <nav class="tabbar" aria-label="Bereiche">
-      <button class="tab" data-action="tab" data-tab="calendar" aria-current="${S.view === 'calendar' ? 'page' : 'false'}">${ICON.cal}<span>Kalender</span></button>
-      <button class="tab" data-action="tab" data-tab="notes" aria-current="${S.view === 'notes' ? 'page' : 'false'}">${ICON.list}<span>Notizen</span></button>
-      <button class="tab" data-action="tab" data-tab="map" aria-current="${S.view === 'map' ? 'page' : 'false'}">${ICON.map}<span>Karte</span></button>
+    <nav class="tabbar" aria-label="${T('Bereiche')}">
+      <button class="tab" data-action="tab" data-tab="calendar" aria-current="${S.view === 'calendar' ? 'page' : 'false'}">${ICON.cal}<span>${T('Kalender')}</span></button>
+      <button class="tab" data-action="tab" data-tab="notes" aria-current="${S.view === 'notes' ? 'page' : 'false'}">${ICON.list}<span>${T('Notizen')}</span></button>
+      <button class="tab" data-action="tab" data-tab="map" aria-current="${S.view === 'map' ? 'page' : 'false'}">${ICON.map}<span>${T('Karte')}</span></button>
     </nav>`;
   renderView();
 }
@@ -410,8 +429,8 @@ function installHintHTML() {
   if (!isIOS() || isStandalone()) return '';
   if (Date.now() - store.get('hk.hintHidden', 0) < 14 * 86400000) return '';
   return `<aside class="install-hint">
-    <p><b>Wichtig:</b> Füge die App über <b>Teilen</b> und dann <b>„Zum Home-Bildschirm“</b> hinzu und öffne sie nur von dort. Im Safari-Tab speichert das iPhone deine Daten getrennt und kann sie nach einiger Zeit löschen.</p>
-    <button class="btn soft sm" data-action="hide-hint">Verstanden</button>
+    <p>${T('<b>Wichtig:</b> Füge die App über <b>Teilen</b> und dann <b>„Zum Home-Bildschirm“</b> hinzu und öffne sie nur von dort. Im Safari-Tab speichert das iPhone deine Daten getrennt und kann sie nach einiger Zeit löschen.')}</p>
+    <button class="btn soft sm" data-action="hide-hint">${T('Verstanden')}</button>
   </aside>`;
 }
 
@@ -448,7 +467,7 @@ function barChip(e, ds, { rowStart = false, wide = false, col = 0 } = {}) {
   const s = ds === e.date, en = ds === e.end;
   const showText = wide || s || rowStart;
   // In der Woche steht „bis …“ nur am ersten Tag (oder dem ersten sichtbaren) und „letzter Tag“ am Ende
-  const text = wide ? `${n.title}${en ? ' · letzter Tag' : s || rowStart ? ` · bis ${fmtShort(e.end).slice(0, 6)}` : ''}` : n.title;
+  const text = wide ? `${n.title}${en ? T(' · letzter Tag') : s || rowStart ? T(' · bis {d}', { d: fmtShort(e.end).slice(0, 6) }) : ''}` : n.title;
   return `<span class="chip bar ${statusClass(e)}${rangeRunning(e) ? ' run' : ''}${s ? ' s' : ''}${en ? ' e' : ''}${!en && col === 6 ? ' re' : ''}${wide ? ' w' : ''}${s || rowStart ? ' lbl' : ''}" style="--c:${colorOf(n.color)};--n:${Math.min(dayDiff(e.end, ds) + 1, 7 - col)}"><span class="chip-t">${showText ? esc(text) : '&nbsp;'}</span></span>`;
 }
 
@@ -485,24 +504,24 @@ function calFilterHTML(first, last, unitLabel) {
   const f = calFilter();
   const notes = [...S.notes].sort((a, b) => a.title.localeCompare(b.title, 'de'));
   if (!notes.length) return '';
-  const name = f.size === 0 ? 'Alle Notizen' : f.size === 1 ? noteById([...f][0]).title : `${f.size} Notizen`;
+  const name = f.size === 0 ? T('Alle Notizen') : f.size === 1 ? noteById([...f][0]).title : T('{n} Notizen', { n: f.size });
   const times = (k, w) => `${k}× ${w}`;
   return `
     <div class="cal-filter">
       <div class="cf-wrap">
-        <button class="cf-btn${f.size ? ' on' : ''}" data-action="cal-filter-open" aria-haspopup="menu" aria-expanded="${!!S.calFilterOpen}" aria-controls="cf-menu">${ICON_FILTER}<span>Filter: <b>${esc(name)}</b></span><i aria-hidden="true"></i></button>
-        <div class="cf-menu" id="cf-menu" role="menu" aria-label="Nur diese Notizen im Kalender zeigen"${S.calFilterOpen ? '' : ' hidden'}>
-          <button role="menuitemradio" aria-checked="${f.size === 0}" data-action="cal-filter-all">Alle Notizen</button>
+        <button class="cf-btn${f.size ? ' on' : ''}" data-action="cal-filter-open" aria-haspopup="menu" aria-expanded="${!!S.calFilterOpen}" aria-controls="cf-menu">${ICON_FILTER}<span>${T('Filter:')} <b>${esc(name)}</b></span><i aria-hidden="true"></i></button>
+        <div class="cf-menu" id="cf-menu" role="menu" aria-label="${T('Nur diese Notizen im Kalender zeigen')}"${S.calFilterOpen ? '' : ' hidden'}>
+          <button role="menuitemradio" aria-checked="${f.size === 0}" data-action="cal-filter-all">${T('Alle Notizen')}</button>
           <hr role="separator">
           ${notes.map(n => `<button role="menuitemcheckbox" aria-checked="${f.has(n.id)}" data-action="cal-filter-note" data-id="${n.id}" style="--c:${colorOf(n.color)}"><i class="sw"></i>${esc(n.title)}</button>`).join('')}
         </div>
       </div>
-      ${f.size ? `<button class="btn link sm" data-action="cal-filter-all">Filter aufheben</button>` : ''}
+      ${f.size ? `<button class="btn link sm" data-action="cal-filter-all">${T('Filter aufheben')}</button>` : ''}
     </div>
-    ${f.size ? `<ul class="cf-sum" aria-label="So oft ${esc(unitLabel)}">${[...f].map(id => {
+    ${f.size ? `<ul class="cf-sum" aria-label="${T('So oft {u}', { u: esc(unitLabel) })}">${[...f].map(id => {
       const n = noteById(id), c = filterCounts(id, first, last);
-      const parts = [c.done && times(c.done, 'erledigt'), c.open && times(c.open, 'geplant'), c.overdue && times(c.overdue, 'überfällig'), c.missed && times(c.missed, 'verpasst')].filter(Boolean);
-      return `<li style="--c:${colorOf(n.color)}"><i class="sw"></i><b>${esc(n.title)}</b><span>${parts.length ? parts.join(', ') : 'nicht'} ${esc(unitLabel)}</span></li>`;
+      const parts = [c.done && times(c.done, T('erledigt')), c.open && times(c.open, T('geplant')), c.overdue && times(c.overdue, T('überfällig')), c.missed && times(c.missed, T('verpasst'))].filter(Boolean);
+      return `<li style="--c:${colorOf(n.color)}"><i class="sw"></i><b>${esc(n.title)}</b><span>${parts.length ? parts.join(', ') : T('nicht')} ${esc(unitLabel)}</span></li>`;
     }).join('')}</ul>` : ''}`;
 }
 
@@ -533,7 +552,7 @@ function atToday() {
 // Kleines Heute-Symbol wie bei Google Kalender: erscheint nur, wenn man woanders ist
 function todayBtn() {
   const here = atToday();
-  return `<button class="today-btn" data-action="cal-today" ${here ? 'aria-hidden="true" tabindex="-1" data-here' : ''} aria-label="Zu heute springen, ${esc(fmtLong(todayIso()))}" title="Heute"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="3.5"/><path d="M8 3v4M16 3v4"/></svg><span>${new Date().getDate()}</span></button>`;
+  return `<button class="today-btn" data-action="cal-today" ${here ? 'aria-hidden="true" tabindex="-1" data-here' : ''} aria-label="${T('Zu heute springen, {d}', { d: esc(fmtLong(todayIso())) })}" title="${T('Heute')}"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="3.5"/><path d="M8 3v4M16 3v4"/></svg><span>${new Date().getDate()}</span></button>`;
 }
 
 // Mini-Kalender zum Springen: Monat wählen, Tag antippen
@@ -549,16 +568,16 @@ function pickerHTML() {
     rows.push(`<div class="pk-row"><span class="pk-kw" aria-hidden="true">${isoWeek(ws)}</span>${[...Array(7)].map((_, i) => {
       const d = addDays(ws, i), ds = iso(d);
       const cls = [d.getMonth() !== m && 'out', ds === today && 'today', ds >= selS && ds <= selE && 'sel'].filter(Boolean).join(' ');
-      return `<button class="${cls}" data-action="pick-day" data-date="${ds}" aria-label="${esc(fmtLong(ds))}${ds === today ? ', heute' : ''}"${ds >= selS && ds <= selE ? ' aria-current="date"' : ''}>${d.getDate()}</button>`;
+      return `<button class="${cls}" data-action="pick-day" data-date="${ds}" aria-label="${esc(fmtLong(ds))}${ds === today ? T(', heute') : ''}"${ds >= selS && ds <= selE ? ' aria-current="date"' : ''}>${d.getDate()}</button>`;
     }).join('')}</div>`);
   }
-  return `<div class="cal-picker" id="cal-picker" role="dialog" aria-label="Datum wählen">
+  return `<div class="cal-picker" id="cal-picker" role="dialog" aria-label="${T('Datum wählen')}">
     <div class="pk-head">
-      <button class="icon-btn sm" data-action="pick-shift" data-d="-1" aria-label="Vorheriger Monat">${ICON.left}</button>
+      <button class="icon-btn sm" data-action="pick-shift" data-d="-1" aria-label="${T('Vorheriger Monat')}">${ICON.left}</button>
       <strong aria-live="polite">${MONTH_LONG[m]} ${y}</strong>
-      <button class="icon-btn sm" data-action="pick-shift" data-d="1" aria-label="Nächster Monat">${ICON.right}</button>
+      <button class="icon-btn sm" data-action="pick-shift" data-d="1" aria-label="${T('Nächster Monat')}">${ICON.right}</button>
     </div>
-    <div class="pk-row pk-wd" aria-hidden="true"><span class="pk-kw">KW</span>${WD.map(w => `<span>${w}</span>`).join('')}</div>
+    <div class="pk-row pk-wd" aria-hidden="true"><span class="pk-kw">${T('KW')}</span>${WD.map(w => `<span>${w}</span>`).join('')}</div>
     ${rows.join('')}
   </div>`;
 }
@@ -581,34 +600,34 @@ function calendarHTML() {
     const end = addDays(startOfWeek(last), 6);
     days = [];
     for (let d = start; d <= end; d = addDays(d, 1)) days.push(d);
-    title = c.toLocaleDateString('de-DE', { month: 'long' });
+    title = c.toLocaleDateString(LOC(), { month: 'long' });
     sub = String(c.getFullYear());
   } else {
     const s = startOfWeek(c);
     days = [...Array(7)].map((_, i) => addDays(s, i));
     const e = days[6];
-    title = `KW ${isoWeek(s)}`;
-    sub = `${s.toLocaleDateString('de-DE', { day: 'numeric', month: 'short' })} bis ${e.toLocaleDateString('de-DE', { day: 'numeric', month: 'short', year: 'numeric' })}`;
+    title = T('KW {n}', { n: isoWeek(s) });
+    sub = T('{a} bis {b}', { a: s.toLocaleDateString(LOC(), { day: 'numeric', month: 'short' }), b: e.toLocaleDateString(LOC(), { day: 'numeric', month: 'short', year: 'numeric' }) });
   }
   const byDate = entriesByDate(days);
   const span = S.calMode === 'month'
-    ? [iso(new Date(c.getFullYear(), c.getMonth(), 1)), iso(new Date(c.getFullYear(), c.getMonth() + 1, 0)), `im ${c.toLocaleDateString('de-DE', { month: 'long' })}`]
-    : [iso(days[0]), iso(days[6]), `in KW ${isoWeek(days[0])}`];
+    ? [iso(new Date(c.getFullYear(), c.getMonth(), 1)), iso(new Date(c.getFullYear(), c.getMonth() + 1, 0)), T('im {m}', { m: c.toLocaleDateString(LOC(), { month: 'long' }) })]
+    : [iso(days[0]), iso(days[6]), T('in KW {n}', { n: isoWeek(days[0]) })];
   const rowLanes = [];
   for (let i = 0; i < days.length; i += 7) rowLanes.push(rangeLanes(days.slice(i, i + 7)));
   const head = `
     <div class="cal-head">
-      <h1 class="cal-title"><button class="cal-pick-btn" data-action="cal-pick" aria-expanded="${!!S.pick}" aria-controls="cal-picker" aria-label="${esc(title)} ${esc(sub)}. Datum wählen"><span>${esc(title)}</span><small>${esc(sub)}<svg class="caret" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5l3 3 3-3"/></svg></small></button></h1>
+      <h1 class="cal-title"><button class="cal-pick-btn" data-action="cal-pick" aria-expanded="${!!S.pick}" aria-controls="cal-picker" aria-label="${esc(title)} ${esc(sub)}. ${T('Datum wählen')}"><span>${esc(title)}</span><small>${esc(sub)}<svg class="caret" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5l3 3 3-3"/></svg></small></button></h1>
       ${S.pick ? pickerHTML() : ''}
       <div class="cal-tools">
-        <div class="seg" role="group" aria-label="Ansicht">
-          <button data-action="cal-mode" data-mode="month" aria-pressed="${S.calMode === 'month'}">Monat</button>
-          <button data-action="cal-mode" data-mode="week" aria-pressed="${S.calMode === 'week'}">Woche</button>
+        <div class="seg" role="group" aria-label="${T('Ansicht')}">
+          <button data-action="cal-mode" data-mode="month" aria-pressed="${S.calMode === 'month'}">${T('Monat')}</button>
+          <button data-action="cal-mode" data-mode="week" aria-pressed="${S.calMode === 'week'}">${T('Woche')}</button>
         </div>
         <div class="cal-nav">
           ${todayBtn()}
-          <button class="icon-btn" data-action="cal-prev" aria-label="${S.calMode === 'month' ? 'Vorheriger Monat' : 'Vorherige Woche'}">${ICON.left}</button>
-          <button class="icon-btn" data-action="cal-next" aria-label="${S.calMode === 'month' ? 'Nächster Monat' : 'Nächste Woche'}">${ICON.right}</button>
+          <button class="icon-btn" data-action="cal-prev" aria-label="${T(S.calMode === 'month' ? 'Vorheriger Monat' : 'Vorherige Woche')}">${ICON.left}</button>
+          <button class="icon-btn" data-action="cal-next" aria-label="${T(S.calMode === 'month' ? 'Nächster Monat' : 'Nächste Woche')}">${ICON.right}</button>
         </div>
       </div>
     </div>`;
@@ -616,16 +635,16 @@ function calendarHTML() {
   const label = (ds, list) => {
     const parts = [fmtLong(ds)];
     const nn = new Set(list.map(e => e.noteId)).size;
-    if (nn) parts.push(`${nn} ${nn === 1 ? 'Notiz' : 'Notizen'}${list.length > nn ? `, ${list.length} Einträge` : ''}`);
+    if (nn) parts.push(T(nn === 1 ? '1 Notiz' : '{n} Notizen', { n: nn }) + (list.length > nn ? T(', {n} Einträge', { n: list.length }) : ''));
     const od = list.filter(isOverdue).length;
-    if (od) parts.push(`${od} überfällig`);
-    if (hasDiary(ds)) parts.push('Tagebucheintrag');
+    if (od) parts.push(T('{n} überfällig', { n: od }));
+    if (hasDiary(ds)) parts.push(T('Tagebucheintrag'));
     return esc(parts.join(', '));
   };
 
   let body;
   if (S.calMode === 'month') {
-    const wd = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
+    const wd = WD;
     // Auf großen Bildschirmen ist in jedem Tag Platz für mehr Termine, bevor „+n“ kommt
     const MAXC = innerWidth >= 1100 && innerHeight >= 820 ? 5 : innerWidth >= 900 && innerHeight >= 700 ? 4 : 3;
     body = `
@@ -669,30 +688,30 @@ function calendarHTML() {
       const text = (di?.text || '').trim();
       const cls = ['wrow', ds === today && 'today', ds === S.selected && 'sel'].filter(Boolean).join(' ');
       return `<button class="${cls}" data-action="open-day" data-date="${ds}" aria-label="${label(ds, list)}">
-        <span class="wdate"><span class="wd">${d.toLocaleDateString('de-DE', { weekday: 'short' }).replace('.', '')}</span><span class="wn">${d.getDate()}</span></span>
+        <span class="wdate"><span class="wd">${d.toLocaleDateString(LOC(), { weekday: 'short' }).replace('.', '')}</span><span class="wn">${d.getDate()}</span></span>
         <span class="wcontent">
-          ${list.length ? `<span class="chips wide">${bars}${list.filter(e => !isRange(e)).sort(byTime).map(e => chip(e, { time: true })).join('')}</span>` : '<span class="wempty">Nichts eingetragen</span>'}
-          ${hasDiary(ds) ? `<span class="wdiary"><i class="dot"></i>${text ? esc(text.slice(0, 90)) + (text.length > 90 ? '…' : '') : di.loc && !di.mediaCount ? `Tagebuch: ${esc(di.loc.name)}` : 'Tagebuch mit Medien'}</span>` : ''}
+          ${list.length ? `<span class="chips wide">${bars}${list.filter(e => !isRange(e)).sort(byTime).map(e => chip(e, { time: true })).join('')}</span>` : `<span class="wempty">${T('Nichts eingetragen')}</span>`}
+          ${hasDiary(ds) ? `<span class="wdiary"><i class="dot"></i>${text ? esc(text.slice(0, 90)) + (text.length > 90 ? '…' : '') : di.loc && !di.mediaCount ? T('Tagebuch: {n}', { n: esc(di.loc.name) }) : T('Tagebuch mit Medien')}</span>` : ''}
         </span>
       </button>`;
     }).join('')}</div>`;
   }
 
   const legend = `
-    <div class="legend" aria-label="Legende">
-      <span><span class="chip done" style="--c:var(--accent)"><span class="chip-t">Erledigt</span></span></span>
-      <span><span class="chip planned" style="--c:var(--accent)"><span class="chip-t">Geplant</span></span></span>
-      <span><span class="chip overdue"><span class="chip-t">Überfällig</span></span></span>
-      ${S.notes.some(n => n.recur) ? '<span><span class="chip missed"><span class="chip-t">Verpasst</span></span></span>' : ''}
-      ${S.entries.some(isRange) ? '<span><span class="chip bar planned s e lg-bar" style="--c:var(--accent)"><span class="chip-t">Zeitraum</span></span></span>' : ''}
-      <span class="lg-dot"><i class="dot"></i>Tagebuch</span>
+    <div class="legend" aria-label="${T('Legende')}">
+      <span><span class="chip done" style="--c:var(--accent)"><span class="chip-t">${T('Erledigt')}</span></span></span>
+      <span><span class="chip planned" style="--c:var(--accent)"><span class="chip-t">${T('Geplant')}</span></span></span>
+      <span><span class="chip overdue"><span class="chip-t">${T('Überfällig')}</span></span></span>
+      ${S.notes.some(n => n.recur) ? `<span><span class="chip missed"><span class="chip-t">${T('Verpasst')}</span></span></span>` : ''}
+      ${S.entries.some(isRange) ? `<span><span class="chip bar planned s e lg-bar" style="--c:var(--accent)"><span class="chip-t">${T('Zeitraum')}</span></span></span>` : ''}
+      <span class="lg-dot"><i class="dot"></i>${T('Tagebuch')}</span>
     </div>`;
 
   const hint = S.notes.length === 0
-    ? `<p class="cal-hint"><b>So geht's:</b> Tippe auf einen Tag. Dort trägst du ein, was du gemacht hast oder vorhast, und schreibst dein Tagebuch.</p>` : '';
+    ? `<p class="cal-hint">${T("<b>So geht's:</b> Tippe auf einen Tag. Dort trägst du ein, was du gemacht hast oder vorhast, und schreibst dein Tagebuch.")}</p>` : '';
 
   // Sichtbarer Einstieg zum Eintragen: öffnet den markierten Tag (sonst heute) bei „Termine“
-  const fab = `<button class="fab" data-action="fab-add" aria-label="Für ${esc(fmtLong(S.selected || todayIso()))} etwas eintragen">${ICON.plus}<span>Eintragen</span></button>`;
+  const fab = `<button class="fab" data-action="fab-add" aria-label="${T('Für {d} etwas eintragen', { d: esc(fmtLong(S.selected || todayIso())) })}">${ICON.plus}<span>${T('Eintragen')}</span></button>`;
   return head + calFilterHTML(...span) + hint + `<div class="cal-body" id="cal-body">${body}</div>` + legend + fab;
 }
 
@@ -705,26 +724,26 @@ function notesHTML() {
         const n = noteById(e.noteId);
         const od = isOverdue(e);
         return `<li class="orow ${od ? 'overdue' : ''}" style="--c:${colorOf(n.color)}">
-          ${isRange(e) ? '<span class="check-ph" aria-hidden="true"></span>' : `<button class="check" data-action="toggle-entry" data-id="${e.id}" aria-label="${esc(n.title)} am ${fmtShort(e.date)}${timeOf(e) ? ` um ${timeOf(e).from}` : ''} als erledigt markieren">${ICON.check}</button>`}
+          ${isRange(e) ? '<span class="check-ph" aria-hidden="true"></span>' : `<button class="check" data-action="toggle-entry" data-id="${e.id}" aria-label="${T('{n} am {d}{t} als erledigt markieren', { n: esc(n.title), d: fmtShort(e.date), t: timeOf(e) ? T(' um {t}', { t: timeOf(e).from }) : '' })}">${ICON.check}</button>`}
           <button class="o-main" data-action="goto-day" data-date="${e.date}">
-            <span class="o-title"><i class="sw"></i>${esc(n.title)}${e.virtual ? `<span class="rep-ic" title="Wiederkehrend">${ICON_REPEAT}<span class="sr">wiederkehrend</span></span>` : ''}</span>
-            <span class="o-date">${isRange(e) ? `${e.date <= todayIso() ? `Läuft noch bis ${fmt(e.end, { weekday: 'short' })} ${fmtShort(e.end)}, noch ${dayDiff(e.end, todayIso()) + 1} von ${spanDays(e)} Tagen` : `Geplant für ${fmtSpan(e)}, ${spanDays(e)} Tage`}` : `${od ? 'Überfällig seit' : 'Geplant für'} ${fmt(e.date, { weekday: 'short' })} ${fmtShort(e.date)}${timeOf(e) ? `, ${fmtTime(timeOf(e))}` : ''}`}</span>
+            <span class="o-title"><i class="sw"></i>${esc(n.title)}${e.virtual ? `<span class="rep-ic" title="${T('Wiederkehrend')}">${ICON_REPEAT}<span class="sr">${T('wiederkehrend')}</span></span>` : ''}</span>
+            <span class="o-date">${isRange(e) ? (e.date <= todayIso() ? T('Läuft noch bis {w} {d}, noch {a} von {b} Tagen', { w: fmt(e.end, { weekday: 'short' }), d: fmtShort(e.end), a: dayDiff(e.end, todayIso()) + 1, b: spanDays(e) }) : T('Geplant für {s}, {n} Tage', { s: fmtSpan(e), n: spanDays(e) })) : `${T(od ? 'Überfällig seit' : 'Geplant für')} ${fmt(e.date, { weekday: 'short' })} ${fmtShort(e.date)}${timeOf(e) ? `, ${fmtTime(timeOf(e))}` : ''}`}</span>
           </button>
         </li>`;
       }).join('')}</ul>`
-    : '<p class="empty">Nichts offen. Wenn du eine Notiz als „geplant“ einträgst, erscheint sie hier, bis du sie abhakst.</p>';
+    : `<p class="empty">${T('Nichts offen. Wenn du eine Notiz als „geplant“ einträgst, erscheint sie hier, bis du sie abhakst.')}</p>`;
 
   const list = S.notes.length
     ? `<div class="nlist">${(ro => S.notes.map(n => noteCard(n, ro)).join(''))(recurringOpen())}</div>`
-    : `<div class="empty-card"><p class="empty-title">Noch keine Notizen</p><p>Leg eine Notiz an, zum Beispiel „Bettwäsche gewechselt“. Danach trägst du die Tage ein, an denen du es gemacht hast. Jeder Tag erscheint im Kalender.</p><button class="btn primary" data-action="new-note">${ICON.plus}Erste Notiz anlegen</button></div>`;
+    : `<div class="empty-card"><p class="empty-title">${T('Noch keine Notizen')}</p><p>${T('Leg eine Notiz an, zum Beispiel „Bettwäsche gewechselt“. Danach trägst du die Tage ein, an denen du es gemacht hast. Jeder Tag erscheint im Kalender.')}</p><button class="btn primary" data-action="new-note">${ICON.plus}${T('Erste Notiz anlegen')}</button></div>`;
 
   return `
     <section class="sec">
-      <div class="sec-head"><h2>Offen</h2>${open.length ? `<span class="count">${open.length}</span>` : ''}</div>
+      <div class="sec-head"><h2>${T('Offen')}</h2>${open.length ? `<span class="count">${open.length}</span>` : ''}</div>
       ${openList}
     </section>
     <section class="sec">
-      <div class="sec-head"><h2>Deine Notizen</h2>${S.notes.length ? `<button class="btn primary sm" data-action="new-note">${ICON.plus}Neue Notiz</button>` : ''}</div>
+      <div class="sec-head"><h2>${T('Deine Notizen')}</h2>${S.notes.length ? `<button class="btn primary sm" data-action="new-note">${ICON.plus}${T('Neue Notiz')}</button>` : ''}</div>
       ${list}
     </section>`;
 }
@@ -732,26 +751,26 @@ function notesHTML() {
 // Abhak-Knopf. Ein vergangener Zeitraum ist automatisch erledigt und lässt sich nicht umschalten.
 function checkBtn(e, who) {
   if (isRange(e) && !rangeOver(e)) return `<span class="check-ph" aria-hidden="true"></span>`;
-  if (rangeOver(e)) return `<button class="check on locked" data-action="toggle-entry" data-id="${e.id}" aria-disabled="true" aria-label="${who}Zeitraum vorbei, automatisch erledigt">${ICON.check}</button>`;
-  return `<button class="check ${eStatus(e) === 'done' ? 'on' : ''}" data-action="toggle-entry" data-id="${e.id}" aria-label="${who}${eStatus(e) === 'done' ? 'als geplant markieren' : 'als erledigt markieren'}">${ICON.check}</button>`;
+  if (rangeOver(e)) return `<button class="check on locked" data-action="toggle-entry" data-id="${e.id}" aria-disabled="true" aria-label="${who}${T('Zeitraum vorbei, automatisch erledigt')}">${ICON.check}</button>`;
+  return `<button class="check ${eStatus(e) === 'done' ? 'on' : ''}" data-action="toggle-entry" data-id="${e.id}" aria-label="${who}${T(eStatus(e) === 'done' ? 'als geplant markieren' : 'als erledigt markieren')}">${ICON.check}</button>`;
 }
 
 function kindSeg(range = false, recur = false) {
-  return `<fieldset class="seg sm kind" aria-label="${recur ? 'Einzelner Tag, Zeitraum oder Wiederholung' : 'Einzelner Tag oder Zeitraum'}">
-    <label><input type="radio" name="kind" value="day" ${range ? '' : 'checked'}><span>Einzelner Tag</span></label>
-    <label><input type="radio" name="kind" value="range" ${range ? 'checked' : ''}><span>Zeitraum</span></label>
-    ${recur ? '<label><input type="radio" name="kind" value="recur"><span>Wiederholen</span></label>' : ''}
+  return `<fieldset class="seg sm kind" aria-label="${T(recur ? 'Einzelner Tag, Zeitraum oder Wiederholung' : 'Einzelner Tag oder Zeitraum')}">
+    <label><input type="radio" name="kind" value="day" ${range ? '' : 'checked'}><span>${T('Einzelner Tag')}</span></label>
+    <label><input type="radio" name="kind" value="range" ${range ? 'checked' : ''}><span>${T('Zeitraum')}</span></label>
+    ${recur ? `<label><input type="radio" name="kind" value="recur"><span>${T('Wiederholen')}</span></label>` : ''}
   </fieldset>`;
 }
 
 // Liest Start und Ende aus einem Formular mit kindSeg(). Gibt einen Fehlertext oder {date, end} zurück.
 function readSpan(fd) {
   const date = fd.get('date');
-  if (!date) return { error: 'Wähle zuerst ein Datum.' };
+  if (!date) return { error: T('Wähle zuerst ein Datum.') };
   if (fd.get('kind') !== 'range') return { date, end: null };
   const end = fd.get('end');
-  if (!end) return { error: 'Wähle, bis wann der Zeitraum geht.' };
-  if (end < date) return { error: 'Das Ende liegt vor dem Start.' };
+  if (!end) return { error: T('Wähle, bis wann der Zeitraum geht.') };
+  if (end < date) return { error: T('Das Ende liegt vor dem Start.') };
   return { date, end: end > date ? end : null };
 }
 
@@ -762,8 +781,8 @@ function noteCard(n, ro) {
   const overdue = es.filter(isOverdue).length;
   const isOpen = S.openNote === n.id;
   const lastDone = done.map(endOf).filter(d => d <= todayIso()).sort().pop();
-  const metaParts = [lastDone ? `Zuletzt am ${fmtShort(lastDone)}` : 'Noch nie erledigt'];
-  if (planned) metaParts.push(`${planned} geplant`);
+  const metaParts = [lastDone ? T('Zuletzt am {d}', { d: fmtShort(lastDone) }) : T('Noch nie erledigt')];
+  if (planned) metaParts.push(T('{n} geplant', { n: planned }));
   const openV = n.recur || n.recurPast?.length ? (ro || recurringOpen()).filter(v => v.noteId === n.id) : [];
   const nextV = n.recur ? openV.filter(v => !isOverdue(v))[0] || null : null;
   const overdueV = openV.filter(v => isOverdue(v)).length;
@@ -773,7 +792,7 @@ function noteCard(n, ro) {
       <button class="note-head" data-action="toggle-note" data-id="${n.id}" aria-expanded="${isOpen}">
         <i class="sw lg"></i>
         <span class="n-text"><span class="n-title">${esc(n.title)}</span><span class="n-meta">${esc(metaParts.join(', '))}</span>${n.recur ? `<span class="n-rep">${ICON_REPEAT}${esc(recurText(n.recur))}</span>` : ''}</span>
-        ${overdue + overdueV ? `<span class="badge-od">${overdue + overdueV} überfällig</span>` : ''}
+        ${overdue + overdueV ? `<span class="badge-od">${T('{n} überfällig', { n: overdue + overdueV })}</span>` : ''}
         <span class="chev">${ICON.down}</span>
       </button>
       ${isOpen ? `
@@ -783,28 +802,28 @@ function noteCard(n, ro) {
           <div class="k-recur-box">${recurFields(n.recur || { freq: 'weekly', start: def, days: [wdIdx(new Date())] }, true)}</div>
           <p class="add-msg" role="alert" hidden></p>
           <div class="row dates">
-            <label class="field"><span class="when-l"><span class="k-day">Datum</span><span class="k-range">Von</span></span><input type="date" name="date" value="${def}" required></label>
-            <label class="field r-end"><span>Bis</span><input type="date" name="end" value="${iso(addDays(parse(def), 1))}" min="${iso(addDays(parse(def), 1))}"></label>
+            <label class="field"><span class="when-l"><span class="k-day">${T('Datum')}</span><span class="k-range">${T('Von')}</span></span><input type="date" name="date" value="${def}" required></label>
+            <label class="field r-end"><span>${T('Bis')}</span><input type="date" name="end" value="${iso(addDays(parse(def), 1))}" min="${iso(addDays(parse(def), 1))}"></label>
           </div>
-          <fieldset class="seg st-seg" aria-label="Status">
-            <label><input type="radio" name="status" value="done" checked><span>Erledigt</span></label>
-            <label><input type="radio" name="status" value="planned"><span>Geplant</span></label>
+          <fieldset class="seg st-seg" aria-label="${T('Status')}">
+            <label><input type="radio" name="status" value="done" checked><span>${T('Erledigt')}</span></label>
+            <label><input type="radio" name="status" value="planned"><span>${T('Geplant')}</span></label>
           </fieldset>
-          <button class="btn primary"><span class="k-day">Datum hinzufügen</span><span class="k-range">Zeitraum hinzufügen</span><span class="k-recur">Wiederholung speichern</span></button>
+          <button class="btn primary"><span class="k-day">${T('Datum hinzufügen')}</span><span class="k-range">${T('Zeitraum hinzufügen')}</span><span class="k-recur">${T('Wiederholung speichern')}</span></button>
         </form>
-        ${n.recur ? `<p class="next-occ">${ICON_REPEAT}<span>${esc(recurText(n.recur))}. ${nextV ? `Nächster Termin: <button class="link-inline" data-action="goto-day" data-date="${nextV.date}">${fmt(nextV.date, { weekday: 'short' })} ${fmtShort(nextV.date)}</button>` : 'Keine weiteren Termine.'}</span></p>` : ''}
+        ${n.recur ? `<p class="next-occ">${ICON_REPEAT}<span>${esc(recurText(n.recur))}. ${nextV ? `${T('Nächster Termin:')} <button class="link-inline" data-action="goto-day" data-date="${nextV.date}">${fmt(nextV.date, { weekday: 'short' })} ${fmtShort(nextV.date)}</button>` : T('Keine weiteren Termine.')}</span></p>` : ''}
         <ul class="dlist">${es.length ? es.map(e => `
           <li class="drow ${statusClass(e)}">
             ${checkBtn(e, '')}
-            <button class="d-date" data-action="${isRange(e) ? 'edit-range' : 'goto-day'}" data-${isRange(e) ? `id="${e.id}"` : `date="${e.date}"`}${isRange(e) ? ` aria-label="Zeitraum ${sayRange(e)} bearbeiten"` : ''}>${isRange(e) ? `<span class="nw">${fmtSpan(e)}</span><small class="d-span">${spanDays(e)} Tage</small>` : `<span class="nw">${fmt(e.date, { weekday: 'short' })} ${fmtShort(e.date)}${timeOf(e) ? `, ${fmtTime(timeOf(e))}` : ''}</span>`}${locLine(e.loc)}</button>
+            <button class="d-date" data-action="${isRange(e) ? 'edit-range' : 'goto-day'}" data-${isRange(e) ? `id="${e.id}"` : `date="${e.date}"`}${isRange(e) ? ` aria-label="${T('Zeitraum {r} bearbeiten', { r: sayRange(e) })}"` : ''}>${isRange(e) ? `<span class="nw">${fmtSpan(e)}</span><small class="d-span">${T('{n} Tage', { n: spanDays(e) })}</small>` : `<span class="nw">${fmt(e.date, { weekday: 'short' })} ${fmtShort(e.date)}${timeOf(e) ? `, ${fmtTime(timeOf(e))}` : ''}</span>`}${locLine(e.loc)}</button>
             <span class="tag">${statusLabel(e)}</span>
             ${locBtn(e, n.title)}
-            <button class="icon-btn sm" data-action="delete-entry" data-id="${e.id}" aria-label="${isRange(e) ? `Zeitraum ${sayRange(e)}` : `Datum ${fmtShort(e.date)}`} löschen" title="Löschen">${ICON.trash}</button>
-          </li>`).join('') : `<li class="empty">${n.recur ? 'Noch nichts abgehakt. Die wiederkehrenden Termine stehen im Kalender, dort hakst du sie ab.' : 'Noch keine Daten. Trag oben ein, wann du das gemacht hast oder machen willst.'}</li>`}
+            <button class="icon-btn sm" data-action="delete-entry" data-id="${e.id}" aria-label="${isRange(e) ? T('Zeitraum {r} löschen', { r: sayRange(e) }) : T('Datum {d} löschen', { d: fmtShort(e.date) })}" title="${T('Löschen')}">${ICON.trash}</button>
+          </li>`).join('') : `<li class="empty">${T(n.recur ? 'Noch nichts abgehakt. Die wiederkehrenden Termine stehen im Kalender, dort hakst du sie ab.' : 'Noch keine Daten. Trag oben ein, wann du das gemacht hast oder machen willst.')}</li>`}
         </ul>
         <div class="note-actions">
-          <button class="btn ghost sm" data-action="edit-note" data-id="${n.id}">Bearbeiten</button>
-          <button class="btn danger sm" data-action="delete-note" data-id="${n.id}">Notiz löschen</button>
+          <button class="btn ghost sm" data-action="edit-note" data-id="${n.id}">${T('Bearbeiten')}</button>
+          <button class="btn danger sm" data-action="delete-note" data-id="${n.id}">${T('Notiz löschen')}</button>
         </div>
       </div>` : ''}
     </article>`;
@@ -814,11 +833,11 @@ function noteCard(n, ro) {
 
 function relLabel(ds) {
   const t = todayIso();
-  if (ds === t) return 'Heute';
-  if (ds === iso(addDays(new Date(), -1))) return 'Gestern';
-  if (ds === iso(addDays(new Date(), 1))) return 'Morgen';
+  if (ds === t) return T('Heute');
+  if (ds === iso(addDays(new Date(), -1))) return T('Gestern');
+  if (ds === iso(addDays(new Date(), 1))) return T('Morgen');
   const d = dayDiff(ds, t);
-  if (Math.abs(d) <= 30) return d > 0 ? `In ${d} Tagen` : `Vor ${-d} Tagen`;
+  if (Math.abs(d) <= 30) return d > 0 ? T('In {n} Tagen', { n: d }) : T('Vor {n} Tagen', { n: -d });
   return String(parse(ds).getFullYear());
 }
 
@@ -847,24 +866,24 @@ async function openDay(ds, keepReturn = false, tab = 'plan') {
       <div class="grabber" aria-hidden="true"></div>
       <header class="sheet-head">
         <div><p class="sheet-sub">${relLabel(ds)}</p><h2 id="sheet-title">${esc(fmtLong(ds))}</h2></div>
-        <button class="icon-btn" data-action="close-sheet" aria-label="Tag schließen">${ICON.x}</button>
+        <button class="icon-btn" data-action="close-sheet" aria-label="${T('Tag schließen')}">${ICON.x}</button>
       </header>
       <div class="sheet-body">
-        <div class="seg day-tabs" role="tablist" aria-label="Ansicht des Tages">
-          ${[['plan', 'Tagesplan'], ['tasks', 'Termine'], ['diary', 'Tagebuch']].map(([k, t]) => `<button role="tab" id="tab-${k}" data-action="day-tab" data-t="${k}" aria-controls="pane-${k}" aria-selected="${k === 'plan'}"${k === 'plan' ? '' : ' tabindex="-1"'}>${t}</button>`).join('')}
+        <div class="seg day-tabs" role="tablist" aria-label="${T('Ansicht des Tages')}">
+          ${[['plan', 'Tagesplan'], ['tasks', 'Termine'], ['diary', 'Tagebuch']].map(([k, t]) => `<button role="tab" id="tab-${k}" data-action="day-tab" data-t="${k}" aria-controls="pane-${k}" aria-selected="${k === 'plan'}"${k === 'plan' ? '' : ' tabindex="-1"'}>${T(t)}</button>`).join('')}
         </div>
         <section class="ssec" id="pane-plan" role="tabpanel" aria-labelledby="tab-plan">
-          <h3 class="sr">Tagesplan</h3>
+          <h3 class="sr">${T('Tagesplan')}</h3>
           <div id="day-plan"></div>
         </section>
         <section class="ssec" id="pane-tasks" role="tabpanel" aria-labelledby="tab-tasks" hidden>
-          <h3 class="sr">Termine</h3>
+          <h3 class="sr">${T('Termine')}</h3>
           <div id="day-tasks"></div>
         </section>
         <section class="ssec" id="pane-diary" role="tabpanel" aria-labelledby="tab-diary" hidden>
-          <h3 class="sr">Tagebuch</h3>
-          <label class="sr" for="diary-text">Tagebucheintrag</label>
-          <textarea id="diary-text" rows="5" placeholder="Was war heute los?">${esc(di?.text || '')}</textarea>
+          <h3 class="sr">${T('Tagebuch')}</h3>
+          <label class="sr" for="diary-text">${T('Tagebucheintrag')}</label>
+          <textarea id="diary-text" rows="5" placeholder="${T('Was war heute los?')}">${esc(di?.text || '')}</textarea>
           <p class="saved" id="saved-ind" aria-live="polite"></p>
           <div id="diary-loc"></div>
           <div id="media-area"></div>
@@ -917,49 +936,49 @@ function renderDayTasksInner(el) {
       const t = timeOf(e), editing = S.editEntry === e.id;
       return `<li class="drow ${statusClass(e)}${editing ? ' editing' : ''}" style="--c:${colorOf(n.color)}" data-row="${e.id}">
         ${checkBtn(e, `${esc(n.title)}: `)}
-        <button class="d-title" data-action="entry-edit" data-id="${e.id}" aria-expanded="${editing}" aria-label="${esc(n.title)}${t ? `, ${fmtTime(t)}` : ''} bearbeiten"><i class="sw"></i><span class="d-name">${t ? `<span class="d-time">${fmtTime(t)}</span>` : ''}${esc(n.title)}${isRange(e) ? `<small class="d-span">${fmtSpan(e)}, Tag ${dayDiff(ds, e.date) + 1} von ${spanDays(e)}${n.pause ? ' · Wiederholungen pausiert' : ''}</small>` : ''}${locLine(e.loc)}</span>${e.virtual ? `<span class="rep-ic" title="Wiederkehrend">${ICON_REPEAT}<span class="sr">wiederkehrend</span></span>` : ''}</button>
+        <button class="d-title" data-action="entry-edit" data-id="${e.id}" aria-expanded="${editing}" aria-label="${T('{n} bearbeiten', { n: esc(n.title) + (t ? `, ${fmtTime(t)}` : '') })}"><i class="sw"></i><span class="d-name">${t ? `<span class="d-time">${fmtTime(t)}</span>` : ''}${esc(n.title)}${isRange(e) ? `<small class="d-span">${fmtSpan(e)}, ${T('Tag {a} von {b}', { a: dayDiff(ds, e.date) + 1, b: spanDays(e) })}${n.pause ? T(' · Wiederholungen pausiert') : ''}</small>` : ''}${locLine(e.loc)}</span>${e.virtual ? `<span class="rep-ic" title="${T('Wiederkehrend')}">${ICON_REPEAT}<span class="sr">${T('wiederkehrend')}</span></span>` : ''}</button>
         <span class="tag">${statusLabel(e)}</span>
         ${e.virtual ? '' : locBtn(e, n.title)}
-        <button class="icon-btn sm" data-action="delete-entry" data-id="${e.id}" aria-label="${e.virtual ? `${esc(n.title)}: diesen Termin überspringen` : isRange(e) ? `${esc(n.title)}: ganzen Zeitraum löschen` : `${esc(n.title)} von diesem Tag entfernen`}" title="${e.virtual ? 'Überspringen' : isRange(e) ? 'Ganzen Zeitraum löschen' : 'Von diesem Tag entfernen'}">${isRange(e) ? ICON.trash : ICON.x}</button>
+        <button class="icon-btn sm" data-action="delete-entry" data-id="${e.id}" aria-label="${T(e.virtual ? '{n}: diesen Termin überspringen' : isRange(e) ? '{n}: ganzen Zeitraum löschen' : '{n} von diesem Tag entfernen', { n: esc(n.title) })}" title="${T(e.virtual ? 'Überspringen' : isRange(e) ? 'Ganzen Zeitraum löschen' : 'Von diesem Tag entfernen')}" data-kind="${e.virtual ? 'skip' : 'del'}">${isRange(e) ? ICON.trash : ICON.x}</button>
       </li>${editing ? entryEditor(e, n) : ''}`;
-    }).join('')}</ul>` : '<p class="empty">Für diesen Tag ist noch kein Termin eingetragen.</p>'}
+    }).join('')}</ul>` : `<p class="empty">${T('Für diesen Tag ist noch kein Termin eingetragen.')}</p>`}
     <div class="add-box">
       ${S.addEnd !== null || S.addRecur ? '' : `<div class="add-row">
-        <span class="add-label">Eintragen als</span>
-        <div class="seg sm" role="group" aria-label="Status für neue Einträge">
-          <button data-action="add-status" data-s="done" aria-pressed="${S.addStatus === 'done'}">Erledigt</button>
-          <button data-action="add-status" data-s="planned" aria-pressed="${S.addStatus === 'planned'}">Geplant</button>
+        <span class="add-label">${T('Eintragen als')}</span>
+        <div class="seg sm" role="group" aria-label="${T('Status für neue Einträge')}">
+          <button data-action="add-status" data-s="done" aria-pressed="${S.addStatus === 'done'}">${T('Erledigt')}</button>
+          <button data-action="add-status" data-s="planned" aria-pressed="${S.addStatus === 'planned'}">${T('Geplant')}</button>
         </div>
       </div>`}
       <div class="add-row">
-        <span class="add-label">Für</span>
-        <div class="seg sm" role="group" aria-label="Einzelner Tag, Zeitraum oder Wiederholung">
-          <button data-action="add-range" data-r="0" aria-pressed="${S.addEnd === null && !S.addRecur}">Einzelner Tag</button>
-          <button data-action="add-range" data-r="1" aria-pressed="${S.addEnd !== null}">Zeitraum</button>
-          <button data-action="add-range" data-r="2" aria-pressed="${!!S.addRecur}">Wiederholen</button>
+        <span class="add-label">${T('Für')}</span>
+        <div class="seg sm" role="group" aria-label="${T('Einzelner Tag, Zeitraum oder Wiederholung')}">
+          <button data-action="add-range" data-r="0" aria-pressed="${S.addEnd === null && !S.addRecur}">${T('Einzelner Tag')}</button>
+          <button data-action="add-range" data-r="1" aria-pressed="${S.addEnd !== null}">${T('Zeitraum')}</button>
+          <button data-action="add-range" data-r="2" aria-pressed="${!!S.addRecur}">${T('Wiederholen')}</button>
         </div>
       </div>
       ${S.addEnd !== null ? `<div class="row dates add-end">
-        <label class="field"><span>Von</span><input type="date" id="add-start" value="${dayStart()}"></label>
-        <label class="field"><span>Bis</span><input type="date" id="add-end" value="${S.addEnd}" min="${iso(addDays(parse(dayStart()), 1))}"></label>
+        <label class="field"><span>${T('Von')}</span><input type="date" id="add-start" value="${dayStart()}"></label>
+        <label class="field"><span>${T('Bis')}</span><input type="date" id="add-end" value="${S.addEnd}" min="${iso(addDays(parse(dayStart()), 1))}"></label>
       </div>
-      <p class="add-hint${S.addEnd && S.addEnd < dayStart() ? ' err" role="alert' : ''}">${S.addEnd && S.addEnd < dayStart() ? 'Das Ende liegt vor dem Start.' : S.addEnd ? `${fmtSpan({ date: dayStart(), end: S.addEnd })}, ${dayDiff(S.addEnd, dayStart()) + 1} Tage. Tippe jetzt auf eine Notiz oder gib eine neue ein.` : 'Wähle zuerst das Ende, dann tippe auf eine Notiz.'}</p>` : S.addRecur ? `
+      <p class="add-hint${S.addEnd && S.addEnd < dayStart() ? ' err" role="alert' : ''}">${S.addEnd && S.addEnd < dayStart() ? T('Das Ende liegt vor dem Start.') : S.addEnd ? T('{s}, {n} Tage. Tippe jetzt auf eine Notiz oder gib eine neue ein.', { s: fmtSpan({ date: dayStart(), end: S.addEnd }), n: dayDiff(S.addEnd, dayStart()) + 1 }) : T('Wähle zuerst das Ende, dann tippe auf eine Notiz.')}</p>` : S.addRecur ? `
       <form id="add-recur-form" class="add-recur" novalidate onsubmit="return false">${recurFields(S.addRecurVal || { freq: 'weekly', start: ds, days: [wdIdx(parse(ds))] }, true)}</form>
-      <p class="add-hint">Tippe jetzt auf eine Notiz oder gib eine neue ein. Sie wiederholt sich dann so wie oben eingestellt.</p>` : `
+      <p class="add-hint">${T('Tippe jetzt auf eine Notiz oder gib eine neue ein. Sie wiederholt sich dann so wie oben eingestellt.')}</p>` : `
       <fieldset class="field add-time">
-        <legend>Uhrzeit (optional)</legend>
+        <legend>${T('Uhrzeit (optional)')}</legend>
         <div class="row times">
-          <label class="field"><span>Von</span><input type="time" id="add-from" value="${S.addTime?.from || ''}"></label>
-          <label class="field"><span>Bis</span><input type="time" id="add-to" value="${S.addTime?.to || ''}"></label>
+          <label class="field"><span>${T('Von')}</span><input type="time" id="add-from" value="${S.addTime?.from || ''}"></label>
+          <label class="field"><span>${T('Bis')}</span><input type="time" id="add-to" value="${S.addTime?.to || ''}"></label>
         </div>
-        <p class="add-hint">Gilt für die Notiz, die du unten antippst.</p>
+        <p class="add-hint">${T('Gilt für die Notiz, die du unten antippst.')}</p>
       </fieldset>`}
       <p class="add-msg" id="add-msg" role="alert" hidden></p>
       ${quick.length ? `<div class="quick">${quick.map(n => `<button class="qchip" data-action="quick-add" data-id="${n.id}" style="--c:${colorOf(n.color)}">${ICON.plus}${esc(n.title)}</button>`).join('')}</div>` : ''}
       <form class="inline-new" data-submit="day-new-note" novalidate>
-        <label class="sr" for="day-new-title">Neuer Termin</label>
-        <input id="day-new-title" name="title" maxlength="60" autocomplete="off" placeholder="${S.notes.length ? 'Oder neuer Termin …' : 'z. B. Wäsche gemacht'}">
-        <button class="btn primary">Eintragen</button>
+        <label class="sr" for="day-new-title">${T('Neuer Termin')}</label>
+        <input id="day-new-title" name="title" maxlength="60" autocomplete="off" placeholder="${T(S.notes.length ? 'Oder neuer Termin …' : 'z. B. Wäsche gemacht')}">
+        <button class="btn primary">${T('Eintragen')}</button>
       </form>
     </div>`;
   renderDayPlan();
@@ -968,20 +987,20 @@ function renderDayTasksInner(el) {
 // Bearbeiten unter einem Termin: Uhrzeit ändern. Abhaken, Ort und Löschen stehen schon in der Zeile darüber.
 function entryEditor(e, n) {
   if (isRange(e)) {
-    return `<li class="d-edit"><p class="help">Zeiträume über mehrere Tage haben keine Uhrzeit.</p>
-      <div class="d-edit-act"><button type="button" class="btn ghost sm" data-action="edit-range" data-id="${e.id}">Zeitraum ändern</button></div>${noteActions(n)}</li>`;
+    return `<li class="d-edit"><p class="help">${T('Zeiträume über mehrere Tage haben keine Uhrzeit.')}</p>
+      <div class="d-edit-act"><button type="button" class="btn ghost sm" data-action="edit-range" data-id="${e.id}">${T('Zeitraum ändern')}</button></div>${noteActions(n)}</li>`;
   }
   const t = timeOf(e);
   return `<li class="d-edit"><form data-submit="entry-time" data-id="${e.id}" novalidate>
     <div class="row times">
-      <label class="field"><span>Von</span><input type="time" name="from" value="${t?.from || ''}"></label>
-      <label class="field"><span>Bis (optional)</span><input type="time" name="to" value="${t?.to || ''}"></label>
+      <label class="field"><span>${T('Von')}</span><input type="time" name="from" value="${t?.from || ''}"></label>
+      <label class="field"><span>${T('Bis (optional)')}</span><input type="time" name="to" value="${t?.to || ''}"></label>
     </div>
     <p class="add-msg t-err" role="alert" hidden></p>
-    ${e.virtual ? `<p class="help">${e.date < todayIso() ? `Die Uhrzeit gilt nur für diesen vergangenen Termin.` : `Die Uhrzeit gilt ab heute für alle kommenden Termine von „${esc(n.title)}“. Frühere Termine behalten ihre Uhrzeit.`}</p>` : ''}
+    ${e.virtual ? `<p class="help">${e.date < todayIso() ? T('Die Uhrzeit gilt nur für diesen vergangenen Termin.') : T('Die Uhrzeit gilt ab heute für alle kommenden Termine von „{n}“. Frühere Termine behalten ihre Uhrzeit.', { n: esc(n.title) })}</p>` : ''}
     <div class="d-edit-act">
-      ${t ? `<button type="button" class="btn ghost sm" data-action="entry-time-clear" data-id="${e.id}">Ohne Uhrzeit</button>` : ''}
-      <button class="btn primary sm">Uhrzeit speichern</button>
+      ${t ? `<button type="button" class="btn ghost sm" data-action="entry-time-clear" data-id="${e.id}">${T('Ohne Uhrzeit')}</button>` : ''}
+      <button class="btn primary sm">${T('Uhrzeit speichern')}</button>
     </div>
   </form>${noteActions(n)}</li>`;
 }
@@ -989,9 +1008,9 @@ function entryEditor(e, n) {
 // Dieselben Möglichkeiten wie unter „Notizen“: Notiz bearbeiten (Name, Farbe, Wiederholung), dort öffnen, löschen
 function noteActions(n) {
   return `<div class="d-edit-note">
-    <button type="button" class="btn ghost sm" data-action="edit-note" data-id="${n.id}">Notiz bearbeiten</button>
-    <button type="button" class="btn ghost sm" data-action="open-in-notes" data-id="${n.id}">In Notizen öffnen</button>
-    <button type="button" class="btn danger sm" data-action="delete-note" data-id="${n.id}">Notiz löschen</button>
+    <button type="button" class="btn ghost sm" data-action="edit-note" data-id="${n.id}">${T('Notiz bearbeiten')}</button>
+    <button type="button" class="btn ghost sm" data-action="open-in-notes" data-id="${n.id}">${T('In Notizen öffnen')}</button>
+    <button type="button" class="btn danger sm" data-action="delete-note" data-id="${n.id}">${T('Notiz löschen')}</button>
   </div>`;
 }
 
@@ -1023,7 +1042,7 @@ async function setEntryTime(id, time) {
   }
   S.editEntry = null;
   refreshAll();
-  toast(time ? `Uhrzeit gespeichert: ${fmtTime(time)}` : 'Termin ist jetzt ohne Uhrzeit');
+  toast(time ? T('Uhrzeit gespeichert: {t}', { t: fmtTime(time) }) : T('Termin ist jetzt ohne Uhrzeit'));
 }
 
 // Uhrzeit aus dem Formular für neue Termine. false = ungültig (Hinweis gezeigt), null = ohne Uhrzeit
@@ -1069,26 +1088,26 @@ function renderDayPlan() {
   const chip = e => `<button class="dp-chip ${statusClass(e)}" data-action="plan-open" data-id="${e.id}" style="--c:${colorOf(noteById(e.noteId).color)}"><i class="sw"></i>${esc(name(e))}${isRange(e) ? `<small>${fmtSpan(e)}</small>` : ''}</button>`;
   el.innerHTML = `
     <div class="dp-untimed">
-      <span class="dp-ul">Ohne Uhrzeit</span>
-      ${untimed.length ? `<div class="dp-chips">${untimed.map(e => `<span class="dp-item">${isRange(e) && !rangeOver(e) ? '' : checkBtn(e, `${esc(name(e))}: `)}${chip(e)}</span>`).join('')}</div>` : '<span class="dp-none">Keine</span>'}
+      <span class="dp-ul">${T('Ohne Uhrzeit')}</span>
+      ${untimed.length ? `<div class="dp-chips">${untimed.map(e => `<span class="dp-item">${isRange(e) && !rangeOver(e) ? '' : checkBtn(e, `${esc(name(e))}: `)}${chip(e)}</span>`).join('')}</div>` : `<span class="dp-none">${T('Keine')}</span>`}
     </div>
     <div class="dp-wrap">
     <button class="dp-more up" data-action="plan-more" data-dir="up" hidden></button>
     <div class="dp-scroll" id="dp-scroll">
       <div class="dp-grid" style="height:${24 * HOUR_PX}px">
-        ${Array.from({ length: 24 }, (_, h) => `<button class="dp-hour" data-action="plan-hour" data-h="${h}" style="top:${h * HOUR_PX}px;height:${HOUR_PX}px" aria-label="Neuer Termin um ${pad(h)} Uhr"><span>${pad(h)}</span></button>`).join('')}
+        ${Array.from({ length: 24 }, (_, h) => `<button class="dp-hour" data-action="plan-hour" data-h="${h}" style="top:${h * HOUR_PX}px;height:${HOUR_PX}px" aria-label="${T('Neuer Termin um {t} Uhr', { t: pad(h) })}"><span>${pad(h)}</span></button>`).join('')}
         ${ds === todayIso() ? `<div class="dp-now" style="top:${(nowMin / 60) * HOUR_PX}px" aria-hidden="true"></div>` : ''}
         ${timed.map(it => {
           const n = noteById(it.e.noteId);
           const h = Math.max(((it.b - it.a) / 60) * HOUR_PX - 2, 20);
           // Spät am Abend (z. B. 23:45) nicht unten aus dem Raster ragen
-          return `<button class="dp-ev ${statusClass(it.e)}${h < 30 ? ' short' : ''}" data-action="plan-open" data-id="${it.e.id}" data-from="${it.t.from}" style="--c:${colorOf(n.color)};top:${Math.min((it.a / 60) * HOUR_PX + 1, 24 * HOUR_PX - h - 1)}px;height:${h}px;left:calc(52px + (100% - 56px) * ${it.col} / ${it.n});width:calc((100% - 56px) / ${it.n} - 3px)" aria-label="${esc(n.title)}, ${fmtTime(it.t)}, ${statusLabel(it.e)}. Bearbeiten"><b>${esc(n.title)}</b><small>${fmtTime(it.t)}</small></button>`;
+          return `<button class="dp-ev ${statusClass(it.e)}${h < 30 ? ' short' : ''}" data-action="plan-open" data-id="${it.e.id}" data-from="${it.t.from}" style="--c:${colorOf(n.color)};top:${Math.min((it.a / 60) * HOUR_PX + 1, 24 * HOUR_PX - h - 1)}px;height:${h}px;left:calc(52px + (100% - 56px) * ${it.col} / ${it.n});width:calc((100% - 56px) / ${it.n} - 3px)" aria-label="${esc(n.title)}, ${fmtTime(it.t)}, ${statusLabel(it.e)}. ${T('Bearbeiten')}"><b>${esc(n.title)}</b><small>${fmtTime(it.t)}</small></button>`;
         }).join('')}
       </div>
     </div>
     <button class="dp-more down" data-action="plan-more" data-dir="down" hidden></button>
     </div>
-    <button class="btn soft sm dp-add" data-action="plan-add">${ICON.plus}Termin hinzufügen</button>`;
+    <button class="btn soft sm dp-add" data-action="plan-add">${ICON.plus}${T('Termin hinzufügen')}</button>`;
   // Beim Öffnen zum ersten Termin bzw. 7 Uhr scrollen (heute: kurz vor jetzt), danach den Scrollstand behalten
   const sc = $('#dp-scroll');
   if (!sc?.clientHeight) return;
@@ -1118,7 +1137,7 @@ function planMore() {
     btn.hidden = !list.length;
     if (!list.length) continue;
     const t = (dir === 'up' ? list[list.length - 1] : list[0]).dataset.from;
-    btn.textContent = `${dir === 'up' ? '↑' : '↓'} ${list.length === 1 ? `1 weiterer um ${t}` : `${list.length} weitere, ${dir === 'up' ? 'bis' : 'ab'} ${t}`}`;
+    btn.textContent = `${dir === 'up' ? '↑' : '↓'} ${list.length === 1 ? T('1 weiterer um {t}', { t }) : T(dir === 'up' ? '{n} weitere, bis {t}' : '{n} weitere, ab {t}', { n: list.length, t })}`;
   }
 }
 
@@ -1167,21 +1186,21 @@ function renderMedia() {
   const recording = S.rec && S.rec.date === S.selected;
   el.innerHTML = `
     ${photos.length ? `<div class="photos">${photos.map((m, i) => `
-      <button class="photo" data-action="view-photo" data-id="${m.id}" aria-label="Foto ${i + 1} öffnen"><img src="${url(m.blob)}" alt="" loading="lazy"></button>`).join('')}</div>` : ''}
+      <button class="photo" data-action="view-photo" data-id="${m.id}" aria-label="${T('Foto {n} öffnen', { n: i + 1 })}"><img src="${url(m.blob)}" alt="" loading="lazy"></button>`).join('')}</div>` : ''}
     ${memos.length ? `<ul class="memos">${memos.map((m, i) => `
-      <li class="memo"><span class="memo-label">${ICON.mic}Sprachmemo ${i + 1}<small>${fmtDur(m.duration || 0)}</small></span>
+      <li class="memo"><span class="memo-label">${ICON.mic}${T('Sprachmemo {n}', { n: i + 1 })}<small>${fmtDur(m.duration || 0)}</small></span>
         <audio controls preload="metadata" src="${url(m.blob)}"></audio>
-        <button class="icon-btn sm" data-action="delete-media" data-id="${m.id}" aria-label="Sprachmemo ${i + 1} löschen">${ICON.x}</button>
+        <button class="icon-btn sm" data-action="delete-media" data-id="${m.id}" aria-label="${T('Sprachmemo {n} löschen', { n: i + 1 })}">${ICON.x}</button>
       </li>`).join('')}</ul>` : ''}
     ${recording ? `
       <div class="recbar" role="status">
         <span class="rec-dot" aria-hidden="true"></span>
-        <span class="rec-time" id="rec-time">0:00</span><span class="rec-max">von ${fmtDur(MAX_REC_SECONDS)}</span>
-        <button class="btn danger sm" data-action="rec-stop">Aufnahme beenden</button>
+        <span class="rec-time" id="rec-time">0:00</span><span class="rec-max">${T('von {t}', { t: fmtDur(MAX_REC_SECONDS) })}</span>
+        <button class="btn danger sm" data-action="rec-stop">${T('Aufnahme beenden')}</button>
       </div>` : `
       <div class="media-actions">
-        <button class="btn soft" data-action="add-photo">${ICON.camera}Foto hinzufügen</button>
-        <button class="btn soft" data-action="rec-start">${ICON.mic}Sprachmemo aufnehmen</button>
+        <button class="btn soft" data-action="add-photo">${ICON.camera}${T('Foto hinzufügen')}</button>
+        <button class="btn soft" data-action="rec-start">${ICON.mic}${T('Sprachmemo aufnehmen')}</button>
       </div>`}`;
 }
 
@@ -1233,7 +1252,7 @@ async function saveDiaryText(ds, text) {
   S.diary.set(ds, rec);
   await DB.put('diary', rec);
   const ind = $('#saved-ind');
-  if (ind && S.selected === ds) ind.innerHTML = `${ICON.check}Gespeichert`;
+  if (ind && S.selected === ds) ind.innerHTML = `${ICON.check}${T('Gespeichert')}`;
   renderView();
 }
 
@@ -1249,7 +1268,7 @@ document.addEventListener('input', e => {
   if (e.target.id !== 'diary-text') return;
   const ds = S.selected;
   const ind = $('#saved-ind');
-  if (ind) ind.textContent = 'Wird gespeichert …';
+  if (ind) ind.textContent = T('Wird gespeichert …');
   clearTimeout(diaryTimer);
   diaryTimer = setTimeout(() => { diaryTimer = null; saveDiaryText(ds, e.target.value); }, 500);
 });
@@ -1302,9 +1321,9 @@ async function handlePhotos(files) {
   for (const f of files) {
     let blob;
     try { blob = await compressImage(f); } catch { failed++; continue; }
-    try { await addMedia(ds, 'photo', blob); } catch (err) { toast(saveErrorText(err, 'Das Foto')); return; }
+    try { await addMedia(ds, 'photo', blob); } catch (err) { toast(saveErrorText(err, T('Das Foto'))); return; }
   }
-  if (failed) toast(`${failed} ${failed === 1 ? 'Foto konnte' : 'Fotos konnten'} nicht gelesen werden. Versuch es mit einem JPEG- oder PNG-Bild.`);
+  if (failed) toast(T(failed === 1 ? '1 Foto konnte nicht gelesen werden. Versuch es mit einem JPEG- oder PNG-Bild.' : '{n} Fotos konnten nicht gelesen werden. Versuch es mit einem JPEG- oder PNG-Bild.', { n: failed }));
 }
 
 async function startRec() {
@@ -1341,7 +1360,7 @@ async function startRecInner() {
     try {
       if (blob.size) { await addMedia(date, 'audio', blob, duration); toast('Sprachmemo gespeichert'); } else renderMedia();
     } catch (err) {
-      toast(saveErrorText(err, 'Das Sprachmemo'));
+      toast(saveErrorText(err, T('Das Sprachmemo')));
       renderMedia();
     }
     resolveDone();
@@ -1367,8 +1386,8 @@ function stopRec() {
 }
 
 function saveErrorText(err, what) {
-  if (err && err.name === 'QuotaExceededError') return `${what} konnte nicht gespeichert werden: Der Speicher ist voll. Lösche alte Fotos oder Sprachmemos und versuch es nochmal.`;
-  return `${what} konnte nicht gespeichert werden. Versuch es nochmal.`;
+  if (err && err.name === 'QuotaExceededError') return T('{w} konnte nicht gespeichert werden: Der Speicher ist voll. Lösche alte Fotos oder Sprachmemos und versuch es nochmal.', { w: what });
+  return T('{w} konnte nicht gespeichert werden. Versuch es nochmal.', { w: what });
 }
 
 function viewPhoto(id) {
@@ -1377,10 +1396,10 @@ function viewPhoto(id) {
   const u = URL.createObjectURL(m.blob);
   openModal(`
     <div class="lightbox">
-      <img src="${u}" alt="Foto vom ${esc(fmtLong(m.date))}">
+      <img src="${u}" alt="${T('Foto vom {d}', { d: esc(fmtLong(m.date)) })}">
       <div class="lb-actions">
-        <button class="btn danger" data-action="delete-media" data-id="${m.id}">Foto löschen</button>
-        <button class="btn soft" data-action="close-modal">Schließen</button>
+        <button class="btn danger" data-action="delete-media" data-id="${m.id}">${T('Foto löschen')}</button>
+        <button class="btn soft" data-action="close-modal">${T('Schließen')}</button>
       </div>
     </div>`, { wide: true, onClose: () => URL.revokeObjectURL(u) });
 }
@@ -1418,9 +1437,9 @@ function dayRecurInput() {
 function recurInput(form, box) {
   if (!form) return null;
   const fd = new FormData(form);
-  let err = fd.get('freq') ? recurError(fd) : 'Wähle aus, wie oft sich der Termin wiederholt.';
+  let err = fd.get('freq') ? recurError(fd) : T('Wähle aus, wie oft sich der Termin wiederholt.');
   const un = fd.get('runtil');
-  if (!err && un && un < todayIso()) err = 'Das Enddatum liegt in der Vergangenheit. Wiederholungen gelten erst ab heute.';
+  if (!err && un && un < todayIso()) err = T('Das Enddatum liegt in der Vergangenheit. Wiederholungen gelten erst ab heute.');
   if (box) { box.textContent = err; box.hidden = !err; }
   if (err) return null;
   // Auch an einem vergangenen Tag gilt die Wiederholung erst ab heute: keine rückwirkend verpassten Termine.
@@ -1436,20 +1455,20 @@ async function applyDayRecur(n, r = dayRecurInput()) {
   if (!r) return;
   const today = todayIso(), from = r.start > today ? r.start : today;
   if (n.recur && sameRecur(r, n.recur) && JSON.stringify(r.time || null) === JSON.stringify(n.recur.time || null)) {
-    toast(`„${n.title}“ wiederholt sich schon so: ${recurText(n.recur)}`);
+    toast(T('„{n}“ wiederholt sich schon so: {r}', { n: n.title, r: recurText(n.recur) }));
     return;
   }
   if (n.recur) {
     const ok = await confirmDialog({
-      title: `Wiederholung von „${n.title}“ ersetzen?`,
-      text: `„${n.title}“ wiederholt sich schon: ${recurText(n.recur)}. Ab ${fmtShort(from)} gilt dann: ${recurText(r)}. Frühere Termine bleiben, wie sie waren.`,
+      title: T('Wiederholung von „{n}“ ersetzen?', { n: n.title }),
+      text: T('„{n}“ wiederholt sich schon: {a}. Ab {d} gilt dann: {b}. Frühere Termine bleiben, wie sie waren.', { n: n.title, a: recurText(n.recur), d: fmtShort(from), b: recurText(r) }),
       ok: 'Wiederholung ersetzen',
       danger: false,
     });
     if (!ok) return;
   }
   const n2 = noteById(n.id);
-  if (!n2) { toast(`„${n.title}“ wurde inzwischen gelöscht.`); return; }
+  if (!n2) { toast(T('„{n}“ wurde inzwischen gelöscht.', { n: n.title })); return; }
   const before = structuredClone({ recur: n2.recur ?? null, recurPast: n2.recurPast || [] });
   const old = n2.recur;
   if (old && old.start < from) {
@@ -1466,7 +1485,7 @@ async function applyDayRecur(n, r = dayRecurInput()) {
   S.addRecurVal = null;
   refreshAll();
   $('#day-new-title')?.focus({ preventScroll: true });
-  toast(`„${n2.title}“ wiederholt sich jetzt: ${recurText(n2.recur)}`, async () => {
+  toast(T('„{n}“ wiederholt sich jetzt: {r}', { n: n2.title, r: recurText(n2.recur) }), async () => {
     const n3 = noteById(n.id);
     if (!n3) return;
     n3.recur = before.recur;
@@ -1495,11 +1514,11 @@ function clashOf(noteId, date, end, time, except = null) {
 
 function clashText(clash, noteId, date, end, time) {
   const title = noteById(noteId).title;
-  if (isRange(clash) || (end && end > date)) return `„${title}“ ist in diesem Zeitraum schon eingetragen (${fmtSpan(clash)}).`;
+  if (isRange(clash) || (end && end > date)) return T('„{n}“ ist in diesem Zeitraum schon eingetragen ({s}).', { n: title, s: fmtSpan(clash) });
   const t = validTime(time);
-  if (t && timeOf(clash)) return `„${title}“ ist am ${fmtShort(date)} um ${timeOf(clash).from} schon eingetragen. Wähle eine andere Uhrzeit.`;
-  if (!timeOf(clash)) return `„${title}“ steht am ${fmtShort(date)} schon ohne Uhrzeit drin. Gib dem Eintrag dort eine Uhrzeit, dann geht ein zweiter.`;
-  return `„${title}“ steht am ${fmtShort(date)} schon um ${timeOf(clash).from} drin. Ein zweiter Eintrag braucht eine eigene Uhrzeit.`;
+  if (t && timeOf(clash)) return T('„{n}“ ist am {d} um {t} schon eingetragen. Wähle eine andere Uhrzeit.', { n: title, d: fmtShort(date), t: timeOf(clash).from });
+  if (!timeOf(clash)) return T('„{n}“ steht am {d} schon ohne Uhrzeit drin. Gib dem Eintrag dort eine Uhrzeit, dann geht ein zweiter.', { n: title, d: fmtShort(date) });
+  return T('„{n}“ steht am {d} schon um {t} drin. Ein zweiter Eintrag braucht eine eigene Uhrzeit.', { n: title, d: fmtShort(date), t: timeOf(clash).from });
 }
 
 // Hinweis beim Eintragen: direkt unter den Feldern, wenn man dort gerade einträgt, sonst als Meldung
@@ -1514,7 +1533,7 @@ function showTimeErr(box, msg) {
 function addMsg(msg) {
   const el = $('#add-msg');
   if (!el || sheetLayer.hidden || el.parentElement.closest('[hidden]')) return toast(msg);
-  el.textContent = msg;
+  el.textContent = T(msg);
   el.hidden = false;
   el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
 }
@@ -1526,7 +1545,7 @@ async function addEntry(noteId, date, status, end = null, time = null) {
   const v = range ? null : virtualFor(noteById(noteId), date);
   if (v && timeOf(v) && !validTime(time)) {
     if (status !== 'done') {
-      addMsg(`„${noteById(noteId).title}“ steht am ${fmtShort(date)} schon um ${timeOf(v).from} im Plan. Ein zweiter Eintrag braucht eine eigene Uhrzeit.`);
+      addMsg(T('„{n}“ steht am {d} schon um {t} im Plan. Ein zweiter Eintrag braucht eine eigene Uhrzeit.', { n: noteById(noteId).title, d: fmtShort(date), t: timeOf(v).from }));
       return null;
     }
     time = timeOf(v);
@@ -1578,10 +1597,10 @@ async function offerResolvePlanned(doneEntry, sameDay = false) {
   }
   const open = [...real, ...virt].sort((a, b) => a.date.localeCompare(b.date) || byTime(a, b));
   if (!open.length) return;
-  const dates = open.map(x => `${fmt(x.date, { weekday: 'short' })} ${fmtShort(x.date)}${timeOf(x) ? ` um ${timeOf(x).from}` : ''}`).join(', ');
+  const dates = open.map(x => `${fmt(x.date, { weekday: 'short' })} ${fmtShort(x.date)}${timeOf(x) ? T(' um {t}', { t: timeOf(x).from }) : ''}`).join(', ');
   const ok = await confirmDialog({
     title: 'Geplanten Termin damit erledigt?',
-    text: `„${n.title}“ war für ${dates} geplant. Wenn das mit dem ${fmtShort(doneEntry.date)}${timeOf(doneEntry) ? ` um ${timeOf(doneEntry).from}` : ''} erledigt ist, entferne ich den offenen Termin. Sonst bleibt er ${open.every(x => x.date === today) ? 'offen' : 'als überfällig'} stehen.`,
+    text: T(open.every(x => x.date === today) ? '„{n}“ war für {a} geplant. Wenn das mit dem {d}{t} erledigt ist, entferne ich den offenen Termin. Sonst bleibt er offen stehen.' : '„{n}“ war für {a} geplant. Wenn das mit dem {d}{t} erledigt ist, entferne ich den offenen Termin. Sonst bleibt er als überfällig stehen.', { n: n.title, a: dates, d: fmtShort(doneEntry.date), t: timeOf(doneEntry) ? T(' um {t}', { t: timeOf(doneEntry).from }) : '' }),
     ok: open.length === 1 ? 'Ja, Termin ist erledigt' : 'Ja, Termine sind erledigt',
     cancel: 'Nein, offen lassen',
     danger: false,
@@ -1594,7 +1613,7 @@ async function offerResolvePlanned(doneEntry, sameDay = false) {
     await DB.put('notes', n);
   }
   refreshAll();
-  toast(open.length === 1 ? 'Offener Termin entfernt' : `${open.length} offene Termine entfernt`, async () => {
+  toast(open.length === 1 ? T('Offener Termin entfernt') : T('{n} offene Termine entfernt', { n: open.length }), async () => {
     await DB.bulk('entries', { put: real });
     S.entries.push(...real);
     if (virt.length) {
@@ -1622,7 +1641,7 @@ async function toggleEntry(id, opts) {
 function doneToast(e) {
   const n = noteById(e.noteId);
   const next = n && recurringOpen().find(v => v.noteId === n.id && v.date > e.date);
-  toast(`„${n.title}“ am ${fmtShort(e.date)} erledigt${next ? `. Nächster Termin: ${fmt(next.date, { weekday: 'short' })} ${fmtShort(next.date)}` : ''}`, async () => {
+  toast(T('„{n}“ am {d} erledigt', { n: n.title, d: fmtShort(e.date) }) + (next ? T('. Nächster Termin: {d}', { d: `${fmt(next.date, { weekday: 'short' })} ${fmtShort(next.date)}` }) : ''), async () => {
     const cur = S.entries.find(x => x.id === e.id);
     if (!cur) return;
     if (e.created) { await DB.del('entries', cur.id); S.entries = S.entries.filter(x => x.id !== cur.id); }
@@ -1655,18 +1674,18 @@ async function skipOccurrence(id) {
   const [, noteId, date] = id.split('|');
   const n = noteById(noteId);
   const ok = await confirmDialog({
-    title: `Termin am ${fmtShort(date)} überspringen?`,
-    text: `„${n.title}“ fällt an diesem Tag aus. Die anderen Termine der Wiederholung bleiben.`,
+    title: T('Termin am {d} überspringen?', { d: fmtShort(date) }),
+    text: T('„{n}“ fällt an diesem Tag aus. Die anderen Termine der Wiederholung bleiben.', { n: n.title }),
     ok: 'Termin überspringen',
   });
   if (!ok) return;
   // Während der Dialog offen war, kann ein Abgleich die Notiz ersetzt haben: frisch holen
   const n2 = noteById(noteId);
-  if (!n2) { toast(`„${n.title}“ wurde inzwischen gelöscht.`); return; }
+  if (!n2) { toast(T('„{n}“ wurde inzwischen gelöscht.', { n: n.title })); return; }
   if (!setSkip(n2, date, true)) return;
   await DB.put('notes', n2);
   refreshAll();
-  toast(`Termin am ${fmtShort(date)} übersprungen`, async () => {
+  toast(T('Termin am {d} übersprungen', { d: fmtShort(date) }), async () => {
     const n3 = noteById(noteId);
     if (!n3 || !setSkip(n3, date, false)) return;
     await DB.put('notes', n3);
@@ -1679,18 +1698,18 @@ async function editRange(id) {
   if (!e) return;
   const n = noteById(e.noteId);
   const fd = await formDialog({
-    title: `${n.title}: Zeitraum ändern`,
+    title: T('{n}: Zeitraum ändern', { n: n.title }),
     body: `<div class="row dates">
-      <label class="field"><span>Von</span><input type="date" name="date" value="${e.date}" required></label>
-      <label class="field"><span>Bis</span><input type="date" name="end" value="${e.end}" min="${e.date}" required></label>
+      <label class="field"><span>${T('Von')}</span><input type="date" name="date" value="${e.date}" required></label>
+      <label class="field"><span>${T('Bis')}</span><input type="date" name="end" value="${e.end}" min="${e.date}" required></label>
     </div>`,
     ok: 'Speichern',
     validate: fd => {
       const date = fd.get('date'), end = fd.get('end');
-      if (end < date) return 'Das Ende liegt vor dem Start.';
+      if (end < date) return T('Das Ende liegt vor dem Start.');
       const clash = clashOf(e.noteId, date, end, null, e);
       if (!clash) return '';
-      return end > date || isRange(clash) ? clashText(clash, e.noteId, date, end, null) : `„${n.title}“ ist am ${fmtShort(date)} schon eingetragen.`;
+      return end > date || isRange(clash) ? clashText(clash, e.noteId, date, end, null) : T('„{n}“ ist am {d} schon eingetragen.', { n: n.title, d: fmtShort(date) });
     },
   });
   if (!fd) return;
@@ -1701,7 +1720,7 @@ async function editRange(id) {
   if (fd.get('end') > e.date) e.end = fd.get('end'); else delete e.end;
   await DB.put('entries', e);
   refreshAll();
-  toast(e.end ? `Zeitraum geändert: ${fmtSpan(e)}` : `Jetzt nur noch am ${fmtShort(e.date)}`, async () => {
+  toast(e.end ? T('Zeitraum geändert: {s}', { s: fmtSpan(e) }) : T('Jetzt nur noch am {d}', { d: fmtShort(e.date) }), async () => {
     Object.keys(e).forEach(k => delete e[k]);
     Object.assign(e, before);
     await DB.put('entries', e);
@@ -1719,11 +1738,11 @@ async function deleteEntry(id) {
   const keep = S.entries; S.entries = keep.filter(x => x !== e);
   const back = hidden ? virtualFor(n, e.date) : null;
   S.entries = keep;
-  const when = `am ${fmtShort(e.date)}${timeOf(e) ? ` um ${timeOf(e).from}` : ''}`;
+  const when = T('am {a}', { a: fmtShort(e.date) }) + (timeOf(e) ? T(' um {t}', { t: timeOf(e).from }) : '');
   const ok = await confirmDialog({
-    title: isRange(e) ? `${n.title}, ${fmtSpan(e)} löschen?` : `${n.title} ${when} entfernen?`,
-    text: isRange(e) ? `Der ganze Zeitraum (${spanDays(e)} Tage) verschwindet aus dem Kalender und aus der Notiz. Die Notiz selbst bleibt erhalten.` : back
-      ? `Der Eintrag wird entfernt. Weil die Notiz sich wiederholt, steht an diesem Tag danach wieder der geplante Termin${timeOf(back) ? ` um ${timeOf(back).from}` : ''}.`
+    title: isRange(e) ? T('{n}, {s} löschen?', { n: n.title, s: fmtSpan(e) }) : T('{n} {w} entfernen?', { n: n.title, w: when }),
+    text: isRange(e) ? T('Der ganze Zeitraum ({n} Tage) verschwindet aus dem Kalender und aus der Notiz. Die Notiz selbst bleibt erhalten.', { n: spanDays(e) }) : back
+      ? T('Der Eintrag wird entfernt. Weil die Notiz sich wiederholt, steht an diesem Tag danach wieder der geplante Termin{t}.', { t: timeOf(back) ? T(' um {t}', { t: timeOf(back).from }) : '' })
       : 'Der Eintrag verschwindet aus dem Kalender und aus der Notiz. Die Notiz selbst bleibt erhalten.',
     ok: isRange(e) ? 'Zeitraum löschen' : 'Eintrag entfernen',
   });
@@ -1731,7 +1750,7 @@ async function deleteEntry(id) {
   await DB.del('entries', id);
   S.entries = S.entries.filter(x => x.id !== id);
   refreshAll();
-  toast(`${n.title} ${isRange(e) ? fmtSpan(e) : when} entfernt`, async () => {
+  toast(T('{n} {w} entfernt', { n: n.title, w: isRange(e) ? fmtSpan(e) : when }), async () => {
     await DB.put('entries', e);
     S.entries.push(e);
     refreshAll();
@@ -1741,23 +1760,23 @@ async function deleteEntry(id) {
 function noteForm(n) {
   const sel = n?.color || nextColor();
   return `
-    <label class="field"><span>Name</span><input name="title" maxlength="60" required autocomplete="off" value="${esc(n?.title || '')}" placeholder="z. B. Bettwäsche gewechselt"></label>
-    ${n ? '' : '<p class="help">Eine Notiz ist eine Aufgabe, die immer wieder vorkommt. Jedes Mal, wenn du sie machst oder planst, trägst du ein Datum oder einen Termin dazu ein.</p>'}
-    <fieldset class="field"><legend>Farbe</legend>${swatches(sel)}</fieldset>
+    <label class="field"><span>${T('Name')}</span><input name="title" maxlength="60" required autocomplete="off" value="${esc(n?.title || '')}" placeholder="${T('z. B. Bettwäsche gewechselt')}"></label>
+    ${n ? '' : `<p class="help">${T('Eine Notiz ist eine Aufgabe, die immer wieder vorkommt. Jedes Mal, wenn du sie machst oder planst, trägst du ein Datum oder einen Termin dazu ein.')}</p>`}
+    <fieldset class="field"><legend>${T('Farbe')}</legend>${swatches(sel)}</fieldset>
     ${recurFields(n?.recur)}
-    <label class="check-row pause-row"><input type="checkbox" name="pause" ${n?.pause ? 'checked' : ''}${n ? ' data-touched="1"' : ''}><span><b>Pausiert Wiederholungen</b><small>Während dieser Notiz als Zeitraum (z. B. Urlaub) erscheinen wiederkehrende Aufgaben nicht und gelten nicht als verpasst. Bei Namen wie „Urlaub“, „Ferien“ oder „Reise“ ist das schon angekreuzt.</small></span></label>
+    <label class="check-row pause-row"><input type="checkbox" name="pause" ${n?.pause ? 'checked' : ''}${n ? ' data-touched="1"' : ''}><span><b>${T('Pausiert Wiederholungen')}</b><small>${T('Während dieser Notiz als Zeitraum (z. B. Urlaub) erscheinen wiederkehrende Aufgaben nicht und gelten nicht als verpasst. Bei Namen wie „Urlaub“, „Ferien“ oder „Reise“ ist das schon angekreuzt.')}</small></span></label>
     ${n ? '' : `
     <fieldset class="field opt first-date">
-      <legend>Erstes Datum (optional)</legend>
+      <legend>${T('Erstes Datum (optional)')}</legend>
       ${kindSeg()}
       <div class="row dates">
-        <label class="field"><span class="when-l"><span class="k-day">Datum</span><span class="k-range">Von</span></span><input type="date" name="date"></label>
-        <label class="field r-end"><span>Bis</span><input type="date" name="end"></label>
+        <label class="field"><span class="when-l"><span class="k-day">${T('Datum')}</span><span class="k-range">${T('Von')}</span></span><input type="date" name="date"></label>
+        <label class="field r-end"><span>${T('Bis')}</span><input type="date" name="end"></label>
       </div>
       <div class="row">
         <div class="seg sm st-seg">
-          <label><input type="radio" name="status" value="done" checked><span>Erledigt</span></label>
-          <label><input type="radio" name="status" value="planned"><span>Geplant</span></label>
+          <label><input type="radio" name="status" value="done" checked><span>${T('Erledigt')}</span></label>
+          <label><input type="radio" name="status" value="planned"><span>${T('Geplant')}</span></label>
         </div>
       </div>
     </fieldset>`}`;
@@ -1769,32 +1788,32 @@ function recurFields(r, inline = false) {
   const days = r?.days || [wdIdx(new Date())];
   return `
     <fieldset class="field opt recur" data-freq="${freq}">
-      ${inline ? '' : '<legend>Wiederholen</legend>'}
+      ${inline ? '' : `<legend>${T('Wiederholen')}</legend>`}
       <div class="row">
-        <select name="freq" aria-label="Wie oft">
-          ${inline ? '' : `<option value="" ${freq === '' ? 'selected' : ''}>Nicht wiederholen</option>`}
-          <option value="daily" ${freq === 'daily' ? 'selected' : ''}>Nach Tagen</option>
-          <option value="weekly" ${freq === 'weekly' ? 'selected' : ''}>An Wochentagen</option>
-          <option value="monthly" ${freq === 'monthly' ? 'selected' : ''}>Jeden Monat am selben Tag</option>
+        <select name="freq" aria-label="${T('Wie oft')}">
+          ${inline ? '' : `<option value="" ${freq === '' ? 'selected' : ''}>${T('Nicht wiederholen')}</option>`}
+          <option value="daily" ${freq === 'daily' ? 'selected' : ''}>${T('Nach Tagen')}</option>
+          <option value="weekly" ${freq === 'weekly' ? 'selected' : ''}>${T('An Wochentagen')}</option>
+          <option value="monthly" ${freq === 'monthly' ? 'selected' : ''}>${T('Jeden Monat am selben Tag')}</option>
         </select>
-        <select name="interval" class="r-more" aria-label="Abstand">${[1, 2, 3, 4].map(i => `<option value="${i}" ${(r?.interval || 1) === i ? 'selected' : ''}>${intervalLabel(freq || 'weekly', i)}</option>`).join('')}</select>
+        <select name="interval" class="r-more" aria-label="${T('Abstand')}">${[1, 2, 3, 4].map(i => `<option value="${i}" ${(r?.interval || 1) === i ? 'selected' : ''}>${intervalLabel(freq || 'weekly', i)}</option>`).join('')}</select>
       </div>
-      <div class="r-days r-weekly" role="group" aria-label="Wochentage">${WD.map((w, i) => `<label class="dchk"><input type="checkbox" name="rday" value="${i}" ${days.includes(i) ? 'checked' : ''}><span>${w}</span></label>`).join('')}</div>
+      <div class="r-days r-weekly" role="group" aria-label="${T('Wochentage')}">${WD.map((w, i) => `<label class="dchk"><input type="checkbox" name="rday" value="${i}" ${days.includes(i) ? 'checked' : ''}><span>${w}</span></label>`).join('')}</div>
       <div class="row r-more">
-        <label class="field"><span>Ab</span><input type="date" name="rstart" value="${start}"></label>
-        <label class="field"><span>Bis (optional)</span><input type="date" name="runtil" value="${r?.until || ''}"></label>
+        <label class="field"><span>${T('Ab')}</span><input type="date" name="rstart" value="${start}"></label>
+        <label class="field"><span>${T('Bis (optional)')}</span><input type="date" name="runtil" value="${r?.until || ''}"></label>
       </div>
       <div class="row r-more times">
-        <label class="field"><span>Uhrzeit von (optional)</span><input type="time" name="rfrom" value="${r?.time?.from || ''}"></label>
-        <label class="field"><span>Bis (optional)</span><input type="time" name="rto" value="${r?.time?.to || ''}"></label>
+        <label class="field"><span>${T('Uhrzeit von (optional)')}</span><input type="time" name="rfrom" value="${r?.time?.from || ''}"></label>
+        <label class="field"><span>${T('Bis (optional)')}</span><input type="time" name="rto" value="${r?.time?.to || ''}"></label>
       </div>
-      <p class="help r-more">Die Termine erscheinen im Kalender als geplant. Dort hakst du sie ab oder überspringst einzelne. Änderst du die Wiederholung später, gilt das ab dem Tag der Änderung.</p>
+      <p class="help r-more">${T('Die Termine erscheinen im Kalender als geplant. Dort hakst du sie ab oder überspringst einzelne. Änderst du die Wiederholung später, gilt das ab dem Tag der Änderung.')}</p>
     </fieldset>`;
 }
 
 function intervalLabel(freq, i) {
   const u = { daily: ['Jeden Tag', 'Tage'], weekly: ['Jede Woche', 'Wochen'], monthly: ['Jeden Monat', 'Monate'] }[freq];
-  return i === 1 ? u[0] : `Alle ${i} ${u[1]}`;
+  return i === 1 ? T(u[0]) : T('Alle {n} ' + u[1], { n: i });
 }
 
 function readRecur(fd) {
@@ -1841,13 +1860,13 @@ document.addEventListener('change', e => {
 });
 
 function swatches(sel) {
-  return `<div class="swatches">${COLORS.map(([k, hex, name]) => `
-    <label class="swatch" title="${name}"><input type="radio" name="color" value="${k}" ${k === sel ? 'checked' : ''}><span style="--c:${hex}"></span><span class="sr">${name}</span></label>`).join('')}</div>`;
+  return `<div class="swatches">${COLORS.map(([k, hex, name]) => (name = T(name), `
+    <label class="swatch" title="${name}"><input type="radio" name="color" value="${k}" ${k === sel ? 'checked' : ''}><span style="--c:${hex}"></span><span class="sr">${name}</span></label>`)).join('')}</div>`;
 }
 
 const dupName = (title, exceptId) => {
   const t = (title || '').trim().toLowerCase();
-  return t && S.notes.some(n => n.id !== exceptId && n.title.toLowerCase() === t) ? `Es gibt schon eine Notiz „${title.trim()}“. Wähle einen anderen Namen.` : '';
+  return t && S.notes.some(n => n.id !== exceptId && n.title.toLowerCase() === t) ? T('Es gibt schon eine Notiz „{n}“. Wähle einen anderen Namen.', { n: title.trim() }) : '';
 };
 
 async function newNoteDialog() {
@@ -1855,13 +1874,13 @@ async function newNoteDialog() {
   if (!fd) return;
   const title = fd.get('title').trim();
   if (!title) return;
-  if (S.notes.some(n => n.title.toLowerCase() === title.toLowerCase())) { toast(`Es gibt schon eine Notiz „${title}“.`); return; }
+  if (S.notes.some(n => n.title.toLowerCase() === title.toLowerCase())) { toast(T('Es gibt schon eine Notiz „{n}“.', { n: title })); return; }
   const n = await createNote(title, fd.get('color'), readRecur(fd), fd.get('pause') === 'on');
   const date = fd.get('date');
   if (date) { const sp = readSpan(fd); await addEntry(n.id, sp.date, fd.get('status') || 'done', sp.end); }
   S.openNote = n.id;
   renderView();
-  toast(`Notiz „${n.title}“ angelegt`);
+  toast(T('Notiz „{n}“ angelegt', { n: n.title }));
 }
 
 async function editNoteDialog(id) {
@@ -1873,7 +1892,7 @@ async function editNoteDialog(id) {
   if (!n) { toast('Die Notiz wurde inzwischen gelöscht.'); return; }
   const title = fd.get('title').trim();
   if (!title) return;
-  if (S.notes.some(x => x.id !== id && x.title.toLowerCase() === title.toLowerCase())) { toast(`Es gibt schon eine Notiz „${title}“.`); return; }
+  if (S.notes.some(x => x.id !== id && x.title.toLowerCase() === title.toLowerCase())) { toast(T('Es gibt schon eine Notiz „{n}“.', { n: title })); return; }
   n.title = title;
   n.color = fd.get('color') || n.color;
   if (fd.get('pause') === 'on') n.pause = true; else delete n.pause;
@@ -1898,7 +1917,7 @@ async function editNoteDialog(id) {
   }
   n.updatedAt = Date.now();
   await DB.put('notes', n);
-  S.notes.sort((a, b) => a.title.localeCompare(b.title, 'de'));
+  S.notes.sort((a, b) => a.title.localeCompare(b.title, LOC()));
   refreshAll();
   toast(fromToday ? 'Gespeichert. Die geänderte Wiederholung gilt ab heute, frühere Termine bleiben, wie sie waren.' : 'Änderungen gespeichert');
 }
@@ -1908,8 +1927,8 @@ async function deleteNote(id) {
   const n = noteById(id);
   const es = S.entries.filter(e => e.noteId === id);
   const ok = await confirmDialog({
-    title: `„${n.title}“ löschen?`,
-    text: es.length ? `Die Notiz und ${es.length === 1 ? 'das eingetragene Datum' : `alle ${es.length} eingetragenen Daten`} verschwinden aus dem Kalender${n.recur ? ', ebenso die wiederkehrenden Termine' : ''}.` : n.recur ? 'Die Notiz und ihre wiederkehrenden Termine verschwinden aus dem Kalender.' : 'Die Notiz wird gelöscht.',
+    title: T('„{n}“ löschen?', { n: n.title }),
+    text: es.length ? T(es.length === 1 ? (n.recur ? 'Die Notiz und das eingetragene Datum verschwinden aus dem Kalender, ebenso die wiederkehrenden Termine.' : 'Die Notiz und das eingetragene Datum verschwinden aus dem Kalender.') : (n.recur ? 'Die Notiz und alle {n} eingetragenen Daten verschwinden aus dem Kalender, ebenso die wiederkehrenden Termine.' : 'Die Notiz und alle {n} eingetragenen Daten verschwinden aus dem Kalender.'), { n: es.length }) : n.recur ? 'Die Notiz und ihre wiederkehrenden Termine verschwinden aus dem Kalender.' : 'Die Notiz wird gelöscht.',
     ok: 'Notiz löschen',
   });
   if (!ok || !noteById(id)) return;
@@ -1921,7 +1940,7 @@ async function deleteNote(id) {
   if (S.editEntry && es.some(e => e.id === S.editEntry)) S.editEntry = null;
   refreshAll();
   if (sheetOpen) $('#day-new-title')?.focus({ preventScroll: true });
-  toast(`„${n.title}“ gelöscht`, async () => {
+  toast(T('„{n}“ gelöscht', { n: n.title }), async () => {
     await DB.put('notes', n);
     await DB.bulk('entries', { put: es });
     S.notes.push(n);
@@ -1935,15 +1954,16 @@ async function deleteNote(id) {
 
 function profileForm(p) {
   return `
-    <label class="field"><span>Name</span><input name="name" maxlength="30" required autocomplete="off" value="${esc(p?.name || '')}" placeholder="z. B. Felix"></label>
-    <fieldset class="field"><legend>Farbe</legend>${swatches(p?.color || COLORS[S.profiles.length % COLORS.length][0])}</fieldset>
+    <label class="field"><span>${T('Name')}</span><input name="name" maxlength="30" required autocomplete="off" value="${esc(p?.name || '')}" placeholder="${T('z. B. Felix')}"></label>
+    <fieldset class="field"><legend>${T('Farbe')}</legend>${swatches(p?.color || COLORS[S.profiles.length % COLORS.length][0])}</fieldset>
+    ${p ? '' : langField(lang())}
     ${p ? '' : `
     <fieldset class="field opt">
-      <legend>PIN (optional)</legend>
-      <p class="help">Mit PIN lässt sich dein Profil in der App nur mit dieser PIN öffnen. Leer lassen, wenn du keine willst.</p>
+      <legend>${T('PIN (optional)')}</legend>
+      <p class="help">${T('Mit PIN lässt sich dein Profil in der App nur mit dieser PIN öffnen. Leer lassen, wenn du keine willst.')}</p>
       <div class="row">
-        <input name="pin" type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="new-password" placeholder="4 Ziffern" aria-label="PIN">
-        <input name="pin2" type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="new-password" placeholder="Wiederholen" aria-label="PIN wiederholen">
+        <input name="pin" type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="new-password" placeholder="${T('4 Ziffern')}" aria-label="PIN">
+        <input name="pin2" type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="new-password" placeholder="${T('Wiederholen')}" aria-label="${T('PIN wiederholen')}">
       </div>
     </fieldset>`}`;
 }
@@ -1965,7 +1985,7 @@ async function newProfileDialog() {
     },
   });
   if (!fd) return;
-  const p = { id: uid(), name: fd.get('name').trim(), color: fd.get('color'), pin: null, createdAt: Date.now() };
+  const p = { id: uid(), name: fd.get('name').trim(), color: fd.get('color'), lang: fd.get('lang') === 'en' ? 'en' : 'de', pin: null, createdAt: Date.now() };
   if (fd.get('pin')) p.pin = await makePin(fd.get('pin'));
   await DB.put('profiles', p);
   await loadProfiles();
@@ -1985,6 +2005,7 @@ async function enterProfile(p) {
   S.pinInput = '';
   hideToast();
   store.set('hk.lastProfile', p.id);
+  setLang(p.lang || 'de');
   await loadProfileData();
   S.screen = 'app';
   render();
@@ -2000,7 +2021,7 @@ async function pinKey(k) {
   try { ok = await checkPin(S.lockTarget, S.pinInput); } catch {
     S.pinInput = '';
     updatePinDots();
-    $('#lock-hint').textContent = 'Die PIN kann hier nicht geprüft werden. Öffne die App über ihre sichere Adresse (HTTPS) oder diesen Computer.';
+    $('#lock-hint').textContent = T('Die PIN kann hier nicht geprüft werden. Öffne die App über ihre sichere Adresse (HTTPS) oder diesen Computer.');
     return;
   }
   if (ok) { setPinState(pid, { fails: 0, until: 0 }); await enterProfile(S.lockTarget); return; }
@@ -2018,7 +2039,7 @@ async function pinKey(k) {
     setTimeout(() => { if (S.screen === 'lock') renderLock(); }, 30000);
   } else {
     setPinState(pid, st);
-    $('#lock-hint').textContent = 'Falsche PIN. Versuch es nochmal.';
+    $('#lock-hint').textContent = T('Falsche PIN. Versuch es nochmal.');
   }
 }
 
@@ -2048,28 +2069,31 @@ function profileMenu() {
   const p = S.profile;
   openModal(`
     <div class="menu">
-      <div class="menu-head">${avatar(p, 'lg')}<div><p class="menu-name">${esc(p.name)}</p><p class="menu-sub">${p.pin ? 'Mit PIN geschützt' : 'Ohne PIN'}</p></div></div>
+      <div class="menu-head">${avatar(p, 'lg')}<div><p class="menu-name">${esc(p.name)}</p><p class="menu-sub">${p.pin ? T('Mit PIN geschützt') : T('Ohne PIN')}</p></div></div>
       <div class="menu-group">
-        <button class="mitem" data-action="switch-profile">Profil wechseln</button>
-        ${p.pin ? '<button class="mitem" data-action="lock-now">Jetzt sperren</button>' : ''}
+        <button class="mitem" data-action="switch-profile">${T('Profil wechseln')}</button>
+        ${p.pin ? `<button class="mitem" data-action="lock-now">${T('Jetzt sperren')}</button>` : ''}
       </div>
       <div class="menu-group">
-        <button class="mitem" data-action="edit-profile">Name und Farbe ändern</button>
-        <button class="mitem" data-action="pin-set">${p.pin ? 'PIN ändern' : 'PIN festlegen'}</button>
-        ${p.pin ? '<button class="mitem" data-action="pin-remove">PIN entfernen</button>' : ''}
+        <div class="mitem lang-row"><span>Sprache / Language</span><div class="seg sm">${['de', 'en'].map(l => `<button type="button" data-action="set-lang" data-lang="${l}" aria-pressed="${lang() === l}">${l === 'de' ? 'Deutsch' : 'English'}</button>`).join('')}</div></div>
       </div>
       <div class="menu-group">
-        <button class="mitem" data-action="cloud"><span>Online-Sicherung<small class="msub ${cloudState().error ? 'err' : ''}">${esc(cloudStatusText())}</small></span>${!cloudState().on || cloudState().warn ? '<span class="due">Empfohlen</span>' : ''}</button>
+        <button class="mitem" data-action="edit-profile">${T('Name und Farbe ändern')}</button>
+        <button class="mitem" data-action="pin-set">${p.pin ? T('PIN ändern') : T('PIN festlegen')}</button>
+        ${p.pin ? `<button class="mitem" data-action="pin-remove">${T('PIN entfernen')}</button>` : ''}
       </div>
       <div class="menu-group">
-        <button class="mitem" data-action="export">Backup als Datei speichern</button>
-        <button class="mitem" data-action="import">Backup-Datei wiederherstellen</button>
-        <p class="help">${cloudState().on ? 'Zusätzlich zur Online-Sicherung kannst du eine Datei speichern, zum Beispiel in iCloud Drive.' : `${p.lastBackupAt ? `Letztes Backup am ${new Date(p.lastBackupAt).toLocaleDateString('de-DE')}.` : 'Noch kein Backup gespeichert.'} Ohne Online-Sicherung liegen deine Daten nur auf diesem Gerät. Speichere dann etwa einmal im Monat ein Backup.`}</p>
+        <button class="mitem" data-action="cloud"><span>${T('Online-Sicherung')}<small class="msub ${cloudState().error ? 'err' : ''}">${esc(T(cloudStatusText()))}</small></span>${!cloudState().on || cloudState().warn ? `<span class="due">${T('Empfohlen')}</span>` : ''}</button>
       </div>
       <div class="menu-group">
-        <button class="mitem danger" data-action="delete-profile">Profil löschen</button>
+        <button class="mitem" data-action="export">${T('Backup als Datei speichern')}</button>
+        <button class="mitem" data-action="import">${T('Backup-Datei wiederherstellen')}</button>
+        <p class="help">${cloudState().on ? T('Zusätzlich zur Online-Sicherung kannst du eine Datei speichern, zum Beispiel in iCloud Drive.') : `${p.lastBackupAt ? T('Letztes Backup am {d}.', { d: new Date(p.lastBackupAt).toLocaleDateString(LOC()) }) : T('Noch kein Backup gespeichert.')} ${T('Ohne Online-Sicherung liegen deine Daten nur auf diesem Gerät. Speichere dann etwa einmal im Monat ein Backup.')}`}</p>
       </div>
-      <button class="btn soft wide" data-action="close-modal">Schließen</button>
+      <div class="menu-group">
+        <button class="mitem danger" data-action="delete-profile">${T('Profil löschen')}</button>
+      </div>
+      <button class="btn soft wide" data-action="close-modal">${T('Schließen')}</button>
     </div>`);
 }
 
@@ -2078,12 +2102,12 @@ async function requireCurrentPin() {
   if (!p.pin) return true;
   const fd = await formDialog({
     title: 'Aktuelle PIN',
-    body: '<label class="field"><span>Aktuelle PIN</span><input name="pin" type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="current-password" required></label>',
+    body: `<label class="field"><span>${T('Aktuelle PIN')}</span><input name="pin" type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="current-password" required></label>`,
     ok: 'Weiter',
     validate: async f => {
       // Dieselbe Sperre wie beim Entsperren: nach 5 Fehlversuchen 30 Sekunden warten
       const st = pinState(p.id);
-      if (Date.now() < st.until) return `Zu viele Fehlversuche. Warte noch ${Math.ceil((st.until - Date.now()) / 1000)} Sekunden.`;
+      if (Date.now() < st.until) return T('Zu viele Fehlversuche. Warte noch {n} Sekunden.', { n: Math.ceil((st.until - Date.now()) / 1000) });
       let ok;
       try { ok = await checkPin(p, f.get('pin')); } catch { return 'Die PIN kann hier nicht geprüft werden.'; }
       if (ok) { setPinState(p.id, { fails: 0, until: 0 }); return ''; }
@@ -2100,9 +2124,9 @@ async function setPin() {
   if (!(await requireCurrentPin())) return;
   const fd = await formDialog({
     title: S.profile.pin ? 'Neue PIN' : 'PIN festlegen',
-    body: `<p class="help">Die PIN wird beim Öffnen der App abgefragt und nach 2 Minuten im Hintergrund erneut. Sie schützt vor Mitnutzern dieses Geräts, verschlüsselt die Daten aber nicht.</p>
-      <div class="row"><input name="pin" type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="new-password" placeholder="4 Ziffern" aria-label="Neue PIN" required>
-      <input name="pin2" type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="new-password" placeholder="Wiederholen" aria-label="PIN wiederholen" required></div>`,
+    body: `<p class="help">${T('Die PIN wird beim Öffnen der App abgefragt und nach 2 Minuten im Hintergrund erneut. Sie schützt vor Mitnutzern dieses Geräts, verschlüsselt die Daten aber nicht.')}</p>
+      <div class="row"><input name="pin" type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="new-password" placeholder="${T('4 Ziffern')}" aria-label="${T('Neue PIN')}" required>
+      <input name="pin2" type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="new-password" placeholder="${T('Wiederholen')}" aria-label="${T('PIN wiederholen')}" required></div>`,
     ok: 'PIN speichern',
     validate: f => pinError(f.get('pin'), f.get('pin2')),
   });
@@ -2126,9 +2150,11 @@ async function editProfile() {
   if (!fd) return;
   S.profile.name = fd.get('name').trim();
   S.profile.color = fd.get('color') || S.profile.color;
+  if (fd.get('lang')) S.profile.lang = fd.get('lang') === 'en' ? 'en' : 'de';
   S.profile.metaAt = Date.now(); // Name und Farbe gleichen sich mit den anderen Geräten ab, die PIN nicht
   await DB.put('profiles', S.profile);
   await loadProfiles();
+  setLang(S.profile.lang || 'de');
   render();
   toast('Änderungen gespeichert');
 }
@@ -2144,7 +2170,7 @@ async function removeProfile(p, { undo }) {
   await loadProfiles();
   S.screen = 'profiles';
   render();
-  toast(`Profil „${p.name}“ gelöscht`, snap && (async () => {
+  toast(T('Profil „{n}“ gelöscht', { n: p.name }), snap && (async () => {
     await DB.put('profiles', p);
     await DB.replaceProfileData(p.id, snap);
     await loadProfiles();
@@ -2157,7 +2183,7 @@ async function deleteProfile() {
   const p = S.profile;
   await stopRec();
   const ok = await confirmDialog({
-    title: `Profil „${p.name}“ löschen?`,
+    title: T('Profil „{n}“ löschen?', { n: p.name }),
     text: 'Alle Notizen, Tagebucheinträge, Fotos und Sprachmemos dieses Profils werden von diesem Gerät gelöscht. Direkt danach kannst du das noch kurz rückgängig machen, später nicht mehr.',
     ok: 'Profil löschen',
   });
@@ -2170,7 +2196,7 @@ async function forgotPin() {
   const p = S.lockTarget;
   const ok = await confirmDialog({
     title: 'PIN vergessen?',
-    text: `Ohne PIN lässt sich „${p.name}“ nicht mehr öffnen. Du kannst das Profil nur löschen und neu anlegen. Alle Daten dieses Profils gehen dabei verloren. Direkt danach kannst du das Löschen noch rückgängig machen. ${typeof pCloud === 'function' && pCloud(p.id)?.enabled ? 'Die Online-Sicherung bleibt erhalten. Zurückholen bringt aber auch die alte PIN zurück.' : 'Hast du ein Backup gespeichert, kannst du es im neuen Profil über „Backup-Datei wiederherstellen“ zurückholen.'}`,
+    text: `${T('Ohne PIN lässt sich „{n}“ nicht mehr öffnen. Du kannst das Profil nur löschen und neu anlegen. Alle Daten dieses Profils gehen dabei verloren. Direkt danach kannst du das Löschen noch rückgängig machen.', { n: p.name })} ${typeof pCloud === 'function' && pCloud(p.id)?.enabled ? T('Die Online-Sicherung bleibt erhalten. Zurückholen bringt aber auch die alte PIN zurück.') : T('Hast du ein Backup gespeichert, kannst du es im neuen Profil über „Backup-Datei wiederherstellen“ zurückholen.')}`,
     ok: 'Profil löschen',
   });
   if (!ok) return;
@@ -2186,10 +2212,10 @@ async function exportDialog() {
   const mb = media.reduce((sum, m) => sum + (m.blob?.size || 0), 0) / 1048576;
   const fd = await formDialog({
     title: 'Backup speichern',
-    body: `<p class="help">Das Backup enthält nur das Profil „${esc(S.profile.name)}“. Es ist eine Datei, die du an einem sicheren Ort ablegst, zum Beispiel in iCloud Drive.</p>
+    body: `<p class="help">${T('Das Backup enthält nur das Profil „{n}“. Es ist eine Datei, die du an einem sicheren Ort ablegst, zum Beispiel in iCloud Drive.', { n: esc(S.profile.name) })}</p>
       <fieldset class="field choice">
-        <label><input type="radio" name="mode" value="all" checked><span><b>Alles</b><small>Mit ${media.length} Fotos und Sprachmemos, etwa ${Math.max(0.1, mb * 1.37).toFixed(1).replace('.', ',')} MB</small></span></label>
-        <label><input type="radio" name="mode" value="text"><span><b>Nur Text</b><small>Notizen, Daten und Tagebuchtexte, ohne Fotos und Sprachmemos. Klein und schnell.</small></span></label>
+        <label><input type="radio" name="mode" value="all" checked><span><b>${T('Alles')}</b><small>${T('Mit {n} Fotos und Sprachmemos, etwa {mb} MB', { n: media.length, mb: Math.max(0.1, mb * 1.37).toLocaleString(LOC(), { minimumFractionDigits: 1, maximumFractionDigits: 1 }) })}</small></span></label>
+        <label><input type="radio" name="mode" value="text"><span><b>${T('Nur Text')}</b><small>${T('Notizen, Daten und Tagebuchtexte, ohne Fotos und Sprachmemos. Klein und schnell.')}</small></span></label>
       </fieldset>`,
     ok: 'Backup speichern',
   });
@@ -2263,12 +2289,12 @@ async function importBackup(file) {
   try { data = JSON.parse(await file.text()); } catch { toast('Diese Datei ist kein Backup der Haushalt-App.'); return; }
   if (data?.app !== 'haushalt-kalender' || !Array.isArray(data.notes) || !Array.isArray(data.entries)) { toast('Diese Datei ist kein Backup der Haushalt-App.'); return; }
   const p = S.profile;
-  const when = data.exportedAt ? new Date(data.exportedAt).toLocaleDateString('de-DE') : 'unbekannt';
+  const when = data.exportedAt ? new Date(data.exportedAt).toLocaleDateString(LOC()) : T('unbekannt');
   // Ein Backup „Nur Text“ enthält keine Fotos und Sprachmemos: Die vorhandenen bleiben dann erhalten
   const keepMedia = data.textOnly === true || !(data.media || []).length;
   const ok = await confirmDialog({
     title: 'Backup wiederherstellen?',
-    text: `Backup vom ${when} mit ${data.notes.length} Notizen. Alle aktuellen Daten von „${p.name}“ werden dadurch ersetzt${keepMedia ? ', deine Fotos und Sprachmemos bleiben erhalten' : ''}. Direkt danach kannst du das noch rückgängig machen.`,
+    text: T(keepMedia ? 'Backup vom {d} mit {c} Notizen. Alle aktuellen Daten von „{n}“ werden dadurch ersetzt, deine Fotos und Sprachmemos bleiben erhalten. Direkt danach kannst du das noch rückgängig machen.' : 'Backup vom {d} mit {c} Notizen. Alle aktuellen Daten von „{n}“ werden dadurch ersetzt. Direkt danach kannst du das noch rückgängig machen.', { d: when, c: data.notes.length, n: p.name }),
     ok: 'Daten ersetzen',
   });
   if (!ok) return;
@@ -2334,7 +2360,7 @@ const validLoc = l => (l && typeof l.name === 'string' && Number.isFinite(+l.lat
   ? { name: l.name.trim().slice(0, 120) || 'Standort', lat: Math.round(l.lat * 1e4) / 1e4, lon: Math.round(l.lon * 1e4) / 1e4, ...(/^[a-z]{2}$/.test(l.cc) ? { cc: l.cc } : {}) } : null);
 const gmapsUrl = l => `https://www.google.com/maps/search/?api=1&query=${l.lat.toFixed(6)},${l.lon.toFixed(6)}`;
 const locLine = l => (l ? `<small class="d-loc">${ICON.pin}<span>${esc(l.name)}</span></small>` : '');
-const locBtn = (e, title) => `<button class="icon-btn sm loc-btn ${e.loc ? 'on' : ''}" data-action="entry-loc" data-id="${e.id}" title="${e.loc ? `Ort: ${esc(e.loc.name)}` : 'Ort hinzufügen'}" aria-label="${esc(title)}: ${e.loc ? `Standort ${esc(e.loc.name)} ändern` : 'Standort hinzufügen'}">${ICON.pin}</button>`;
+const locBtn = (e, title) => `<button class="icon-btn sm loc-btn ${e.loc ? 'on' : ''}" data-action="entry-loc" data-id="${e.id}" title="${e.loc ? T('Ort: {n}', { n: esc(e.loc.name) }) : T('Ort hinzufügen')}" aria-label="${esc(title)}: ${e.loc ? T('Standort {n} ändern', { n: esc(e.loc.name) }) : T('Standort hinzufügen')}">${ICON.pin}</button>`;
 
 // Kurzer Name aus einem Treffer der Ortssuche: erster Teil und Land, z. B. „Riva del Garda, Italien“
 function geoName(r) {
@@ -2353,7 +2379,7 @@ function geoFetch(path) {
   if (geoCache.has(path)) return Promise.resolve(geoCache.get(path));
   if (!navigator.onLine) return Promise.reject(new Error('offline'));
   const run = geoQueue.then(async () => {
-    const res = await fetch(`${GEO}${path}${path.includes('?') ? '&' : '?'}format=jsonv2&addressdetails=1&accept-language=de`);
+    const res = await fetch(`${GEO}${path}${path.includes('?') ? '&' : '?'}format=jsonv2&addressdetails=1&accept-language=${lang()}`);
     if (!res.ok) throw new Error('geo');
     const data = await res.json();
     geoCache.set(path, data);
@@ -2368,27 +2394,27 @@ function geoFetch(path) {
 function pickLocation({ title, current }) {
   return new Promise(resolve => {
     openModal(`
-      <h2 class="m-title">${esc(title)}</h2>
-      ${current ? `<p class="loc-now">${ICON.pin}<span>Jetzt: <b>${esc(current.name)}</b></span></p>` : ''}
+      <h2 class="m-title">${esc(T(title))}</h2>
+      ${current ? `<p class="loc-now">${ICON.pin}<span>${T('Jetzt:')} <b>${esc(current.name)}</b></span></p>` : ''}
       <form class="loc-search" novalidate>
-        <label class="sr" for="loc-q">Ort oder Adresse</label>
-        <input id="loc-q" name="q" type="search" enterkeyhint="search" autocomplete="off" maxlength="120" placeholder="z. B. Gardasee">
-        <button class="btn primary">Suchen</button>
+        <label class="sr" for="loc-q">${T('Ort oder Adresse')}</label>
+        <input id="loc-q" name="q" type="search" enterkeyhint="search" autocomplete="off" maxlength="120" placeholder="${T('z. B. Gardasee')}">
+        <button class="btn primary">${T('Suchen')}</button>
       </form>
-      <button type="button" class="btn soft loc-gps" data-gps>${ICON.pin}Meinen Standort verwenden</button>
+      <button type="button" class="btn soft loc-gps" data-gps>${ICON.pin}${T('Meinen Standort verwenden')}</button>
       <p class="m-error" role="alert"></p>
-      <ul class="loc-results" aria-label="Suchergebnisse"></ul>
-      <p class="loc-fine">Die Ortssuche läuft über OpenStreetMap. Daten © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a></p>
+      <ul class="loc-results" aria-label="${T('Suchergebnisse')}"></ul>
+      <p class="loc-fine">${T('Die Ortssuche läuft über OpenStreetMap. Daten ©')} <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a></p>
       <div class="m-actions">
-        ${current ? '<button type="button" class="btn danger" data-remove>Standort entfernen</button>' : ''}
-        <button type="button" class="btn soft" data-cancel>Abbrechen</button>
+        ${current ? `<button type="button" class="btn danger" data-remove>${T('Standort entfernen')}</button>` : ''}
+        <button type="button" class="btn soft" data-cancel>${T('Abbrechen')}</button>
       </div>`, { onClose: () => resolve(null) });
     const box = $('.modal', modalLayer);
     const errEl = $('.m-error', box), list = $('.loc-results', box);
     const done = v => { modalClose = null; closeModal(); resolve(v); };
     const fail = err => {
       list.innerHTML = '';
-      errEl.textContent = err?.message === 'offline' ? 'Keine Internetverbindung. Die Ortssuche braucht Internet.' : 'Die Ortssuche hat gerade nicht geklappt. Versuch es gleich noch einmal.';
+      errEl.textContent = T(err?.message === 'offline' ? 'Keine Internetverbindung. Die Ortssuche braucht Internet.' : 'Die Ortssuche hat gerade nicht geklappt. Versuch es gleich noch einmal.');
     };
     let busy = false;
     $('[data-cancel]', box).addEventListener('click', () => closeModal());
@@ -2397,13 +2423,13 @@ function pickLocation({ title, current }) {
       ev.preventDefault();
       const q = $('#loc-q').value.trim();
       errEl.textContent = '';
-      if (q.length < 2) { errEl.textContent = 'Gib einen Ort oder eine Adresse ein.'; $('#loc-q').focus(); return; }
+      if (q.length < 2) { errEl.textContent = T('Gib einen Ort oder eine Adresse ein.'); $('#loc-q').focus(); return; }
       if (busy) return;
       busy = true;
-      list.innerHTML = '<li class="loc-wait">Suche läuft …</li>';
+      list.innerHTML = `<li class="loc-wait">${T('Suche läuft …')}</li>`;
       try {
         const res = await geoFetch(`/search?q=${encodeURIComponent(q.toLowerCase())}&limit=6`);
-        if (!res.length) { list.innerHTML = ''; errEl.textContent = `Nichts gefunden für „${q}“. Versuch es mit einem anderen Namen oder mit Ort und Land.`; return; }
+        if (!res.length) { list.innerHTML = ''; errEl.textContent = T('Nichts gefunden für „{q}“. Versuch es mit einem anderen Namen oder mit Ort und Land.', { q }); return; }
         const seen = new Set();
         const uniq = res.filter(r => { const k = geoName(r); if (seen.has(k)) return false; seen.add(k); return true; });
         list.innerHTML = uniq.map((r, i) => `<li><button type="button" class="loc-hit" data-i="${i}"><b>${esc(geoName(r))}</b><small>${esc(r.display_name)}</small></button></li>`).join('');
@@ -2417,20 +2443,20 @@ function pickLocation({ title, current }) {
       if (busy) return;
       busy = true;
       errEl.textContent = '';
-      if (!navigator.geolocation) { busy = false; errEl.textContent = 'Dieses Gerät kann seinen Standort nicht ermitteln. Suche den Ort stattdessen.'; return; }
-      list.innerHTML = '<li class="loc-wait">Standort wird ermittelt …</li>';
+      if (!navigator.geolocation) { busy = false; errEl.textContent = T('Dieses Gerät kann seinen Standort nicht ermitteln. Suche den Ort stattdessen.'); return; }
+      list.innerHTML = `<li class="loc-wait">${T('Standort wird ermittelt …')}</li>`;
       navigator.geolocation.getCurrentPosition(async pos => {
         const lat = Math.round(pos.coords.latitude * 1e4) / 1e4, lon = Math.round(pos.coords.longitude * 1e4) / 1e4;
-        let name = 'Mein Standort', cc;
+        let name = T('Mein Standort'), cc;
         try { const r = await geoFetch(`/reverse?lat=${lat}&lon=${lon}&zoom=16`); if (r && !r.error) { name = geoName(r); cc = r.address?.country_code; } } catch { /* ohne Namen weiter */ }
         busy = false;
         if (modalLayer.contains(box)) done(validLoc({ name, lat, lon, cc }));
       }, err => {
         busy = false;
         list.innerHTML = '';
-        errEl.textContent = err.code === 1
+        errEl.textContent = T(err.code === 1
           ? 'Der Standort ist nicht freigegeben. Erlaube ihn in den Einstellungen deines Handys bzw. Browsers oder suche den Ort.'
-          : 'Der Standort konnte nicht ermittelt werden. Versuch es draußen noch einmal oder suche den Ort.';
+          : 'Der Standort konnte nicht ermittelt werden. Versuch es draußen noch einmal oder suche den Ort.');
       }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
     });
   });
@@ -2442,15 +2468,15 @@ function renderDiaryLoc() {
   const l = S.diary.get(S.selected)?.loc;
   el.innerHTML = l ? `
     <div class="loc-row">
-      <button class="loc-name" data-action="diary-loc" aria-label="Standort ${esc(l.name)} ändern">${ICON.pin}<span>${esc(l.name)}</span></button>
+      <button class="loc-name" data-action="diary-loc" aria-label="${T('Standort {n} ändern', { n: esc(l.name) })}">${ICON.pin}<span>${esc(l.name)}</span></button>
       <a class="btn link sm" href="${gmapsUrl(l)}" target="_blank" rel="noopener">Google Maps</a>
-      <button class="icon-btn sm" data-action="diary-loc-remove" aria-label="Standort entfernen">${ICON.x}</button>
-    </div>` : `<button class="btn soft loc-add" data-action="diary-loc">${ICON.pin}Standort hinzufügen</button>`;
+      <button class="icon-btn sm" data-action="diary-loc-remove" aria-label="${T('Standort entfernen')}">${ICON.x}</button>
+    </div>` : `<button class="btn soft loc-add" data-action="diary-loc">${ICON.pin}${T('Standort hinzufügen')}</button>`;
 }
 
 async function diaryLoc() {
   const ds = S.selected;
-  const l = await pickLocation({ title: `Tagebuch-Standort, ${fmtLong(ds)}`, current: S.diary.get(ds)?.loc });
+  const l = await pickLocation({ title: T('Tagebuch-Standort, {d}', { d: fmtLong(ds) }), current: S.diary.get(ds)?.loc });
   if (l === null || S.selected !== ds) return;
   await setDiaryLoc(ds, l === 'remove' ? null : l);
 }
@@ -2468,7 +2494,7 @@ async function setDiaryLoc(ds, loc) {
   await DB.put('diary', next);
   renderDiaryLoc();
   renderView();
-  if (loc) { toast(`Standort gespeichert: ${loc.name}`); locPrivacyHint(); }
+  if (loc) { toast(T('Standort gespeichert: {n}', { n: loc.name })); locPrivacyHint(); }
   else if (before) toast('Standort entfernt', () => setDiaryLoc(ds, before));
 }
 
@@ -2476,7 +2502,7 @@ async function entryLoc(id) {
   let e = S.entries.find(x => x.id === id);
   if (!e) return;
   const n = noteById(e.noteId);
-  const l = await pickLocation({ title: `Standort für ${n.title}, ${isRange(e) ? fmtSpan(e) : fmtShort(e.date)}`, current: e.loc });
+  const l = await pickLocation({ title: T('Standort für {n}, {d}', { n: n.title, d: isRange(e) ? fmtSpan(e) : fmtShort(e.date) }), current: e.loc });
   if (l === null) return;
   // Die Sicherung kann die Einträge inzwischen neu geladen haben
   e = S.entries.find(x => x.id === id);
@@ -2484,7 +2510,7 @@ async function entryLoc(id) {
   const before = e.loc || null;
   const set = async v => { if (v) e.loc = v; else delete e.loc; e.locAt = Date.now(); await DB.put('entries', e); refreshAll(); };
   await set(l === 'remove' ? null : l);
-  if (e.loc) { toast(`Standort gespeichert: ${e.loc.name}`); locPrivacyHint(); }
+  if (e.loc) { toast(T('Standort gespeichert: {n}', { n: e.loc.name })); locPrivacyHint(); }
   else if (before) toast('Standort entfernt', () => set(before));
 }
 
@@ -2495,10 +2521,10 @@ function locPrivacyHint() {
   if (!pc?.enabled || pc.encrypted || store.get(`hk.locHint.${pid}`, false)) return;
   store.set(`hk.locHint.${pid}`, true);
   openModal(`
-    <h2 class="m-title">Hinweis zu Standorten</h2>
-    <p class="m-text">Deine Online-Sicherung ist nicht mit einem Passwort verschlüsselt. Standorte liegen dort deshalb lesbar in deinem privaten GitHub-Speicher, genau wie Notizen und Tagebuch. Wer Zugriff auf diesen Speicher hat, kann sehen, wo du warst.</p>
-    <p class="m-text">Verschlüsseln kannst du so: Profil antippen, „Online-Sicherung“, ausschalten und mit „Mit eigenem Passwort verschlüsseln“ neu einrichten.</p>
-    <div class="m-actions"><button class="btn primary" data-action="close-modal">Verstanden</button></div>`);
+    <h2 class="m-title">${T('Hinweis zu Standorten')}</h2>
+    <p class="m-text">${T('Deine Online-Sicherung ist nicht mit einem Passwort verschlüsselt. Standorte liegen dort deshalb lesbar in deinem privaten GitHub-Speicher, genau wie Notizen und Tagebuch. Wer Zugriff auf diesen Speicher hat, kann sehen, wo du warst.')}</p>
+    <p class="m-text">${T('Verschlüsseln kannst du so: Profil antippen, „Online-Sicherung“, ausschalten und mit „Mit eigenem Passwort verschlüsseln“ neu einrichten.')}</p>
+    <div class="m-actions"><button class="btn primary" data-action="close-modal">${T('Verstanden')}</button></div>`);
 }
 
 /* ---------- Karte ---------- */
@@ -2519,6 +2545,48 @@ function loadLeaflet() {
     document.head.append(js);
   });
   return leafletReady;
+}
+
+// Vektorkarte (MapLibre über OpenFreeMap): Ortsnamen werden in der App-Sprache beschriftet.
+// Die große Bibliothek wird erst geladen, wenn jemand die Karte öffnet.
+const MAP_STYLE = 'https://tiles.openfreemap.org/styles/liberty';
+const loadScript = src => new Promise((resolve, reject) => {
+  const js = document.createElement('script');
+  js.src = src;
+  js.onload = () => resolve();
+  js.onerror = () => { js.remove(); reject(new Error(src)); };
+  document.head.append(js);
+});
+let vectorReady = null;
+function loadVector() {
+  vectorReady ??= (async () => {
+    await loadLeaflet();
+    if (!$('link[href="lib/maplibre-gl.css"]')) {
+      const css = document.createElement('link');
+      css.rel = 'stylesheet';
+      css.href = 'lib/maplibre-gl.css';
+      document.head.insertBefore(css, $('link[href="style.css"]'));
+    }
+    if (!window.maplibregl) await loadScript('lib/maplibre-gl.js');
+    maplibregl.setWorkerUrl('lib/maplibre-gl-worker.js');
+    if (!L.maplibreGL) await loadScript('lib/leaflet-maplibre-gl.js');
+  })().catch(err => { vectorReady = null; throw err; });
+  return vectorReady;
+}
+// Kartenstil laden und alle Beschriftungen auf die gewählte Sprache stellen.
+// Fehlt ein Name in der Sprache, folgt Englisch bzw. Deutsch, dann die lateinische Umschrift, zuletzt der Originalname.
+const styleCache = {};
+function mapStyle(lg) {
+  styleCache[lg] ??= fetch(MAP_STYLE).then(r => { if (!r.ok) throw new Error('style'); return r.json(); }).then(st => {
+    const other = lg === 'de' ? 'en' : 'de';
+    const field = ['coalesce', ['get', `name:${lg}`], ['get', `name_${lg}`], ['get', `name:${other}`], ['get', `name_${other}`], ['get', 'name:latin'], ['get', 'name']];
+    for (const l of st.layers) {
+      const tf = l.layout?.['text-field'];
+      if (tf && JSON.stringify(tf).includes('"name')) l.layout['text-field'] = field;
+    }
+    return st;
+  }).catch(err => { delete styleCache[lg]; throw err; });
+  return styleCache[lg];
 }
 
 const MAP = { map: null, layer: null };
@@ -2544,16 +2612,16 @@ function mapPopup(g) {
   const rows = g.items.map(it => {
     if (it.d) {
       const t = (it.d.text || '').trim();
-      return `<li><button class="mpop-i" data-date="${it.date}"><i class="mk-dot diary"></i><span><b>${fmt(it.date, { weekday: 'short' })} ${fmtShort(it.date)}</b><small>${t ? esc(t.slice(0, 60)) + (t.length > 60 ? '…' : '') : it.d.mediaCount ? 'Tagebuch mit Fotos oder Sprachmemos' : 'Tagebuch, nur Ort'}</small></span></button></li>`;
+      return `<li><button class="mpop-i" data-date="${it.date}"><i class="mk-dot diary"></i><span><b>${fmt(it.date, { weekday: 'short' })} ${fmtShort(it.date)}</b><small>${t ? esc(t.slice(0, 60)) + (t.length > 60 ? '…' : '') : it.d.mediaCount ? T('Tagebuch mit Fotos oder Sprachmemos') : T('Tagebuch, nur Ort')}</small></span></button></li>`;
     }
     const note = noteById(it.e.noteId);
     return `<li><button class="mpop-i" data-date="${it.date}"><i class="mk-dot note" style="--c:${colorOf(note.color)}"></i><span><b>${esc(note.title)}</b><small>${isRange(it.e) ? fmtSpan(it.e) : `${fmt(it.date, { weekday: 'short' })} ${fmtShort(it.date)}`}, ${statusLabel(it.e)}</small></span></button></li>`;
   }).join('');
   return `<div class="mpop">
     <p class="mpop-t">${esc(g.loc.name)}</p>
-    <p class="mpop-k">${g.type === 'diary' ? (n === 1 ? '1 Tagebucheintrag' : `${n} Tagebucheinträge`) : (n === 1 ? '1 Notiz-Eintrag' : `${n} Notiz-Einträge`)}</p>
+    <p class="mpop-k">${g.type === 'diary' ? (n === 1 ? T('1 Tagebucheintrag') : T('{n} Tagebucheinträge', { n })) : (n === 1 ? T('1 Notiz-Eintrag') : T('{n} Notiz-Einträge', { n }))}</p>
     <ul class="mpop-l">${rows}</ul>
-    <a class="btn primary sm mpop-g" href="${gmapsUrl(g.loc)}" target="_blank" rel="noopener">In Google Maps öffnen</a>
+    <a class="btn primary sm mpop-g" href="${gmapsUrl(g.loc)}" target="_blank" rel="noopener">${T('In Google Maps öffnen')}</a>
   </div>`;
 }
 
@@ -2569,10 +2637,10 @@ window.addEventListener('resize', fitMapHeight);
 
 const mapBar = f => `
   <div class="map-bar">
-    <div class="seg sm" role="group" aria-label="Was die Karte zeigt">
-      ${[['all', 'Alle'], ['diary', 'Tagebuch'], ['notes', 'Notizen'], ['visited', 'Wo war ich']].map(([k, t]) => `<button data-action="map-filter" data-f="${k}" aria-pressed="${f === k}">${t}</button>`).join('')}
+    <div class="seg sm" role="group" aria-label="${T('Was die Karte zeigt')}">
+      ${[['all', 'Alle'], ['diary', 'Tagebuch'], ['notes', 'Notizen'], ['visited', 'Wo war ich']].map(([k, t]) => `<button data-action="map-filter" data-f="${k}" aria-pressed="${f === k}">${T(t)}</button>`).join('')}
     </div>
-    ${f === 'visited' ? '' : '<div class="map-legend" aria-hidden="true"><span><i class="mk-dot diary"></i>Tagebuch</span><span><i class="mk-dot note multi"></i>Notizen (in Notizfarbe)</span></div>'}
+    ${f === 'visited' ? '' : `<div class="map-legend" aria-hidden="true"><span><i class="mk-dot diary"></i>${T('Tagebuch')}</span><span><i class="mk-dot note multi"></i>${T('Notizen (in Notizfarbe)')}</span></div>`}
   </div>`;
 
 async function renderMap(el, refit = false) {
@@ -2582,7 +2650,7 @@ async function renderMap(el, refit = false) {
   el.classList.remove('travel');
   if (!$('#map', el)) {
     el.innerHTML = `${mapBar(f)}
-      <div class="map-box"><div id="map" class="map" role="region" aria-label="Karte mit deinen Standorten"></div><p class="map-note" id="map-note" hidden></p></div>`;
+      <div class="map-box"><div id="map" class="map" role="region" aria-label="${T('Karte mit deinen Standorten')}"></div><p class="map-note" id="map-note" hidden></p></div>`;
     refit = true;
     fitMapHeight();
   } else {
@@ -2590,20 +2658,23 @@ async function renderMap(el, refit = false) {
   }
   const groups = mapGroups();
   const note = $('#map-note', el);
-  const say = t => { note.textContent = t; note.hidden = !t; };
-  try { await loadLeaflet(); } catch {
+  const say = t => { note.textContent = T(t); note.hidden = !t; };
+  let style;
+  try { await loadVector(); style = await mapStyle(lang()); } catch {
     say('Die Karte konnte nicht geladen werden. Prüfe die Internetverbindung und öffne den Reiter noch einmal.');
     return;
   }
   const box = $('#map', el);
   if (!box) return;
-  if (MAP.map && MAP.map.getContainer() !== box) { MAP.map.remove(); MAP.map = null; }
+  if (MAP.map && (MAP.map.getContainer() !== box || MAP.lang !== lang())) { MAP.map.remove(); MAP.map = null; }
   if (!MAP.map) {
-    MAP.map = L.map(box, { worldCopyJump: true, minZoom: 2, zoomControl: true, attributionControl: true }).setView([30, 10], 2);
+    MAP.map = L.map(box, { worldCopyJump: true, minZoom: 2, maxZoom: 19, zoomControl: true, attributionControl: true }).setView([30, 10], 2);
     MAP.map.attributionControl.setPrefix(false);
-    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      maxZoom: 19,
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>',
+    MAP.lang = lang();
+    L.maplibreGL({
+      style,
+      // eigene Quellenangabe in der App-Sprache statt der englischen aus den Kartendaten
+      attributionControl: { customAttribution: `<a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> &copy; <a href="https://www.openmaptiles.org/" target="_blank" rel="noopener">OpenMapTiles</a> ${T('Daten')} &copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>` },
     }).addTo(MAP.map);
     MAP.layer = L.layerGroup().addTo(MAP.map);
     MAP.map.on('popupopen', ev => {
@@ -2623,7 +2694,7 @@ async function renderMap(el, refit = false) {
       html: `<span class="mk ${g.type}"${c ? ` style="--c:${c}"` : ''}>${n}</span>`,
       iconSize: [28, 28], iconAnchor: [shift, 14], popupAnchor: [14 - shift, -14],
     });
-    L.marker([g.loc.lat, g.loc.lon], { icon, keyboard: true, title: `${g.loc.name}: ${n} ${g.type === 'diary' ? 'Tagebuch' : 'Notizen'}`, riseOnHover: true })
+    L.marker([g.loc.lat, g.loc.lon], { icon, keyboard: true, title: `${g.loc.name}: ${n} ${g.type === 'diary' ? T('Tagebuch') : T('Notizen')}`, riseOnHover: true })
       .bindPopup(mapPopup(g), { maxWidth: 280, minWidth: 220, autoPanPadding: [16, 16] })
       .addTo(MAP.layer);
   }
@@ -2670,11 +2741,37 @@ function prepWorld(d) {
   };
   const countries = d.countries.map(c => {
     const polys = shape(c.g);
-    return { iso: c.i, name: c.n, cont: c.k, cap: { name: c.c[0], lat: c.c[1], lon: c.c[2] }, label: c.l, small: !!c.s, polys, box: box(polys) };
-  }).sort((a, b) => a.name.localeCompare(b.name, 'de'));
+    return { iso: c.i, name: c.n, de: c.n, cont: c.k, cap: { name: c.c[0], de: c.c[0], lat: c.c[1], lon: c.c[2] }, label: c.l, small: !!c.s, polys, box: box(polys) };
+  });
   const other = d.other.map(o => { const polys = shape(o.g); return { name: o.n, polys, box: box(polys) }; });
   WORLD = { countries, byIso: new Map(countries.map(c => [c.iso, c])), other, terr: d.terr || {} };
+  worldLang();
   return WORLD;
+}
+
+// Länder- und Hauptstadtnamen in der App-Sprache. Englische Ländernamen liefert der Browser, Hauptstädte eine kleine Liste.
+const EN_COUNTRY = { PS: 'Palestine', CD: 'DR Congo', CG: 'Republic of the Congo', MM: 'Myanmar', VA: 'Vatican City', XK: 'Kosovo' };
+const EN_CAPITAL = {
+  Jerewan: 'Yerevan', Wien: 'Vienna', Brüssel: 'Brussels', Peking: 'Beijing', Havanna: 'Havana', Nikosia: 'Nicosia', Prag: 'Prague', Dschibuti: 'Djibouti',
+  Kopenhagen: 'Copenhagen', Algier: 'Algiers', Kairo: 'Cairo', 'Addis Abeba': 'Addis Ababa', Tiflis: 'Tbilisi', Athen: 'Athens', 'Guatemala-Stadt': 'Guatemala City',
+  'Neu-Delhi': 'New Delhi', Bagdad: 'Baghdad', Teheran: 'Tehran', Rom: 'Rome', Tokio: 'Tokyo', Bischkek: 'Bishkek', Pjöngjang: 'Pyongyang', 'Kuwait-Stadt': 'Kuwait City',
+  Luxemburg: 'Luxembourg', Tripolis: 'Tripoli', 'Mexiko-Stadt': 'Mexico City', Maskat: 'Muscat', 'Panama-Stadt': 'Panama City', Warschau: 'Warsaw', Ostjerusalem: 'East Jerusalem',
+  Lissabon: 'Lisbon', Bukarest: 'Bucharest', Belgrad: 'Belgrade', Moskau: 'Moscow', Riad: 'Riyadh', Khartum: 'Khartoum', Singapur: 'Singapore', Mogadischu: 'Mogadishu',
+  Damaskus: 'Damascus', Duschanbe: 'Dushanbe', 'Aşgabat': 'Ashgabat', Taipeh: 'Taipei', Kiew: 'Kyiv', Taschkent: 'Tashkent', Vatikanstadt: 'Vatican City', Sanaa: "Sana'a",
+  'Santiago de Chile': 'Santiago',
+};
+let enRegion = null;
+function worldLang() {
+  if (!WORLD) return;
+  const en = lang() === 'en';
+  if (en && !enRegion) try { enRegion = new Intl.DisplayNames(['en'], { type: 'region' }); } catch { enRegion = { of: () => '' }; }
+  for (const c of WORLD.countries) {
+    let n = c.de;
+    if (en) { try { n = EN_COUNTRY[c.iso] || enRegion.of(c.iso) || c.de; } catch { n = c.de; } if (n === c.iso) n = c.de; }
+    c.name = n;
+    c.cap.name = en ? EN_CAPITAL[c.cap.de] || c.cap.de : c.cap.de;
+  }
+  WORLD.countries.sort((a, b) => a.name.localeCompare(b.name, LOC()));
 }
 
 function inRing(r, y, x) {
@@ -2725,7 +2822,10 @@ function countryOf(l) {
   const key = `${l.lat},${l.lon},${l.cc || ''},${l.name}`;
   if (countryCache.has(key)) return countryCache.get(key);
   if (!WORLD.byName) {
-    WORLD.byName = new Map(WORLD.countries.map(c => [c.name.toLocaleLowerCase('de'), c.iso]));
+    // Die Ortssuche liefert Ländernamen in der App-Sprache: deutsche und englische Namen erkennen
+    WORLD.byName = new Map(WORLD.countries.map(c => [c.de.toLocaleLowerCase('de'), c.iso]));
+    try { const en = new Intl.DisplayNames(['en'], { type: 'region' }); for (const c of WORLD.countries) { const n = (EN_COUNTRY[c.iso] || en.of(c.iso) || '').toLocaleLowerCase('en'); if (n && !WORLD.byName.has(n)) WORLD.byName.set(n, c.iso); } } catch { /* nur deutsche Namen */ }
+    for (const [k, v] of Object.entries({ 'united states of america': 'US', 'people\'s republic of china': 'CN', 'czech republic': 'CZ', 'russian federation': 'RU', 'great britain': 'GB', 'republic of the congo': 'CG', 'democratic republic of the congo': 'CD', 'palestinian territory': 'PS', 'vatican': 'VA', 'turkey': 'TR', 'türkiye': 'TR', 'ivory coast': 'CI', 'burma': 'MM', 'swaziland': 'SZ', 'east timor': 'TL' })) if (!WORLD.byName.has(k)) WORLD.byName.set(k, v);
     for (const [k, v] of Object.entries(COUNTRY_ALIAS)) WORLD.byName.set(k, v);
   }
   let iso = null;
@@ -2800,32 +2900,32 @@ async function setTravel(changes) {
   await DB.put('profiles', S.profile);
 }
 
-const autoNote = a => (a.diary ? `aus deinem Tagebuch, zuletzt ${fmtShort(a.lastDiary)}` : `aus deinen Notizen, zuletzt ${fmtShort(a.lastNotes)}`);
+const autoNote = a => (a.diary ? T('aus deinem Tagebuch, zuletzt {d}', { d: fmtShort(a.lastDiary) }) : T('aus deinen Notizen, zuletzt {d}', { d: fmtShort(a.lastNotes) }));
 const pct = (n, of) => Math.round((n / of) * 100);
 
 function travelDash(st) {
   const total = WORLD.countries.length;
   const been = st.list.filter(r => r.been).length, caps = st.list.filter(r => r.cap).length;
-  const bar = (n, label) => `<div class="t-bar" role="progressbar" aria-label="${label}" aria-valuemin="0" aria-valuemax="${total}" aria-valuenow="${n}" aria-valuetext="${pct(n, total)} Prozent"><i style="width:${n ? Math.max(2, (n / total) * 100) : 0}%"></i></div>`;
+  const bar = (n, label) => `<div class="t-bar" role="progressbar" aria-label="${label}" aria-valuemin="0" aria-valuemax="${total}" aria-valuenow="${n}" aria-valuetext="${T('{n} Prozent', { n: pct(n, total) })}"><i style="width:${n ? Math.max(2, (n / total) * 100) : 0}%"></i></div>`;
   const rows = CONTINENTS.map(k => {
     const all = st.list.filter(r => r.co.cont === k);
     const b = all.filter(r => r.been).length, c = all.filter(r => r.cap).length;
-    return `<li><span class="t-k">${k}</span><span class="t-n"><b>${b}</b> von ${all.length}</span><span class="t-c">${c === 1 ? '1 Hauptstadt' : `${c} Hauptstädte`}</span></li>`;
+    return `<li><span class="t-k">${T(k)}</span><span class="t-n">${T('<b>{b}</b> von {n}', { b, n: all.length })}</span><span class="t-c">${c === 1 ? T('1 Hauptstadt') : T('{n} Hauptstädte', { n: c })}</span></li>`;
   }).join('');
   return `
     <div class="t-stats">
       <div class="t-stat">
-        <p class="t-big"><b>${been}</b><span>von ${total} Ländern</span><em>${pct(been, total)} %</em></p>
-        ${bar(been, 'Länder')}
-        <p class="t-sub">${total - been === 0 ? 'Alle Länder besucht' : `${total - been} fehlen noch`}</p>
+        <p class="t-big"><b>${been}</b><span>${T('von {n} Ländern', { n: total })}</span><em>${pct(been, total)} %</em></p>
+        ${bar(been, T('Länder'))}
+        <p class="t-sub">${total - been === 0 ? T('Alle Länder besucht') : T('{n} fehlen noch', { n: total - been })}</p>
       </div>
       <div class="t-stat">
-        <p class="t-big"><b>${caps}</b><span>von ${total} Hauptstädten</span><em>${pct(caps, total)} %</em></p>
-        ${bar(caps, 'Hauptstädte')}
-        <p class="t-sub">${total - caps === 0 ? 'Alle Hauptstädte besucht' : `${total - caps} fehlen noch`}</p>
+        <p class="t-big"><b>${caps}</b><span>${T('von {n} Hauptstädten', { n: total })}</span><em>${pct(caps, total)} %</em></p>
+        ${bar(caps, T('Hauptstädte'))}
+        <p class="t-sub">${total - caps === 0 ? T('Alle Hauptstädte besucht') : T('{n} fehlen noch', { n: total - caps })}</p>
       </div>
     </div>
-    <ul class="t-cont" aria-label="Nach Kontinent">${rows}</ul>`;
+    <ul class="t-cont" aria-label="${T('Nach Kontinent')}">${rows}</ul>`;
 }
 
 const fold = s => s.toLocaleLowerCase('de').normalize('NFD').replace(/[̀-ͯ]/g, '');
@@ -2852,23 +2952,23 @@ function travelRows(st) {
     const auto = r.cAuto || r.capAuto;
     return `<li><button class="t-row" data-action="travel-country" data-iso="${r.co.iso}">
       <i class="t-sw${r.been ? ' on' : ''}" aria-hidden="true"></i>
-      <span class="t-rn"><b>${esc(r.co.name)}</b><small>${esc(r.co.cap.name)}${r.cap ? ', Hauptstadt besucht' : ''}</small></span>
-      ${auto ? `<span class="t-auto">${auto.diary ? 'aus deinem Tagebuch' : 'aus deinen Notizen'}</span>` : ''}
-      <span class="sr">${r.been ? 'besucht' : 'noch nicht besucht'}</span>
+      <span class="t-rn"><b>${esc(r.co.name)}</b><small>${esc(r.co.cap.name)}${r.cap ? T(', Hauptstadt besucht') : ''}</small></span>
+      ${auto ? `<span class="t-auto">${auto.diary ? T('aus deinem Tagebuch') : T('aus deinen Notizen')}</span>` : ''}
+      <span class="sr">${r.been ? T('besucht') : T('noch nicht besucht')}</span>
     </button></li>`;
   };
   if (q) {
-    const hits = st.list.filter(r => fold(r.co.name).includes(q) || fold(r.co.cap.name).includes(q) || SEARCH_ALIAS[r.co.iso]?.includes(q));
-    return hits.length ? hits.map(row).join('') : `<li class="t-none">Kein Land und keine Hauptstadt passt zu „${esc(TRAVEL.q.trim())}“.</li>`;
+    const hits = st.list.filter(r => fold(r.co.name).includes(q) || fold(r.co.cap.name).includes(q) || fold(r.co.de).includes(q) || SEARCH_ALIAS[r.co.iso]?.includes(q));
+    return hits.length ? hits.map(row).join('') : `<li class="t-none">${T('Kein Land und keine Hauptstadt passt zu „{q}“.', { q: esc(TRAVEL.q.trim()) })}</li>`;
   }
   if (TRAVEL.all) {
     return CONTINENTS.map(k => {
       const all = st.list.filter(r => r.co.cont === k);
-      return `<li class="t-group"><h3>${k} <span>${all.filter(r => r.been).length} von ${all.length}</span></h3><ul>${all.map(row).join('')}</ul></li>`;
+      return `<li class="t-group"><h3>${T(k)} <span>${T('{b} von {n}', { b: all.filter(r => r.been).length, n: all.length })}</span></h3><ul>${all.map(row).join('')}</ul></li>`;
     }).join('');
   }
   if (TRAVEL.letter) return st.list.filter(r => firstLetter(r.co) === TRAVEL.letter).map(row).join('');
-  return '<li class="t-none">Suche ein Land oder wähle oben einen Buchstaben.</li>';
+  return `<li class="t-none">${T('Suche ein Land oder wähle oben einen Buchstaben.')}</li>`;
 }
 
 // Liste und Bedienelemente auf den aktuellen Stand bringen
@@ -2877,7 +2977,7 @@ function travelListUpdate() {
   $('#t-rows').innerHTML = travelRows(travelState());
   document.querySelectorAll('[data-action=travel-letter]').forEach(b => b.setAttribute('aria-pressed', String(!TRAVEL.q.trim() && !TRAVEL.all && TRAVEL.letter === b.dataset.l)));
   const all = $('#t-all');
-  if (all) { all.setAttribute('aria-expanded', String(TRAVEL.all)); all.textContent = TRAVEL.all ? 'Alle Länder ausblenden' : 'Alle Länder anzeigen'; }
+  if (all) { all.setAttribute('aria-expanded', String(TRAVEL.all)); all.textContent = TRAVEL.all ? T('Alle Länder ausblenden') : T('Alle Länder anzeigen'); }
 }
 
 const T_ON = '#F08A24';
@@ -2899,16 +2999,16 @@ async function renderTravel(el) {
   el.style.height = '';
   if (!$('#tmap', el)) {
     el.innerHTML = `${mapBar('visited')}
-      <section class="t-dash" id="t-dash" aria-label="Übersicht"><p class="t-wait">Länder werden geladen …</p></section>
-      <div class="t-mapbox"><div id="tmap" class="tmap" role="region" aria-label="Weltkarte der besuchten Länder und Hauptstädte"></div></div>
+      <section class="t-dash" id="t-dash" aria-label="${T('Übersicht')}"><p class="t-wait">${T('Länder werden geladen …')}</p></section>
+      <div class="t-mapbox"><div id="tmap" class="tmap" role="region" aria-label="${T('Weltkarte der besuchten Länder und Hauptstädte')}"></div></div>
       <div class="t-legend" id="t-legend" aria-hidden="true"></div>
       <section class="t-list" aria-labelledby="t-list-h">
-        <h2 id="t-list-h">Länder eintragen</h2>
-        <p class="help">Tippe ein Land an, um es einzutragen. Länder aus deinem Tagebuch und aus erledigten Notizen mit Standort zählen automatisch.</p>
-        <label class="sr" for="t-q">Land oder Hauptstadt suchen</label>
-        <input id="t-q" type="search" autocomplete="off" enterkeyhint="search" placeholder="Land oder Hauptstadt suchen" value="${esc(TRAVEL.q)}">
-        <div class="t-abc" id="t-abc" role="group" aria-label="Länder nach Anfangsbuchstabe"></div>
-        <button type="button" class="btn soft t-allbtn" id="t-all" data-action="travel-all" aria-expanded="false" aria-controls="t-rows">Alle Länder anzeigen</button>
+        <h2 id="t-list-h">${T('Länder eintragen')}</h2>
+        <p class="help">${T('Tippe ein Land an, um es einzutragen. Länder aus deinem Tagebuch und aus erledigten Notizen mit Standort zählen automatisch.')}</p>
+        <label class="sr" for="t-q">${T('Land oder Hauptstadt suchen')}</label>
+        <input id="t-q" type="search" autocomplete="off" enterkeyhint="search" placeholder="${T('Land oder Hauptstadt suchen')}" value="${esc(TRAVEL.q)}">
+        <div class="t-abc" id="t-abc" role="group" aria-label="${T('Länder nach Anfangsbuchstabe')}"></div>
+        <button type="button" class="btn soft t-allbtn" id="t-all" data-action="travel-all" aria-expanded="false" aria-controls="t-rows">${T('Alle Länder anzeigen')}</button>
         <ul class="t-rows" id="t-rows" aria-live="polite"></ul>
       </section>`;
     $('#t-q', el).addEventListener('input', e => {
@@ -2931,7 +3031,7 @@ async function renderTravel(el) {
   try { await Promise.all([loadWorld(), loadLeaflet()]); } catch { ok = false; }
   const dash = $('#t-dash', el);
   if (!dash) return;
-  if (!ok) { dash.innerHTML = '<p class="t-wait">Die Länderkarte konnte nicht geladen werden. Öffne die App einmal mit Internet, danach geht sie auch offline.</p>'; return; }
+  if (!ok) { dash.innerHTML = `<p class="t-wait">${T('Die Länderkarte konnte nicht geladen werden. Öffne die App einmal mit Internet, danach geht sie auch offline.')}</p>`; return; }
   refreshTravel();
 }
 
@@ -2942,7 +3042,7 @@ function refreshTravel() {
   const st = travelState();
   dash.innerHTML = travelDash(st);
   const abc = $('#t-abc', el);
-  if (abc && !abc.firstChild) abc.innerHTML = travelLetters();
+  if (abc && (!abc.firstChild || abc.dataset.lang !== lang())) { abc.innerHTML = travelLetters(); abc.dataset.lang = lang(); }
   travelListUpdate();
   paintTravelMap($('#tmap', el), st);
 }
@@ -2958,17 +3058,17 @@ function paintTravelMap(box, st) {
       renderer: L.canvas({ tolerance: 8 }), minZoom: 0.5, maxZoom: 7, zoomSnap: 0.5, worldCopyJump: false,
       maxBounds: [[-62, -200], [86, 200]], maxBoundsViscosity: 0.8, scrollWheelZoom: false, zoomControl: false,
     });
-    L.control.zoom({ zoomInTitle: 'Vergrößern', zoomOutTitle: 'Verkleinern' }).addTo(m);
+    L.control.zoom({ zoomInTitle: T('Vergrößern'), zoomOutTitle: T('Verkleinern') }).addTo(m);
     // Oben rechts: „Anzeigen“ öffnet eine Liste mit Häkchen für Länder und Hauptstädte und dem Sprung zur ganzen Welt
     const Home = L.Control.extend({
       onAdd() {
         const d = L.DomUtil.create('div', 't-ctl');
-        d.innerHTML = `<button type="button" class="t-home" aria-haspopup="true" aria-expanded="false" aria-controls="t-menu">Anzeigen<i aria-hidden="true"></i></button>
-          <div class="t-menu" id="t-menu" role="menu" aria-label="Was die Karte zeigt" hidden>
-            <button type="button" role="menuitemcheckbox" data-show="c" aria-checked="${TRAVEL.show.c}">Länder</button>
-            <button type="button" role="menuitemcheckbox" data-show="k" aria-checked="${TRAVEL.show.k}">Hauptstädte</button>
+        d.innerHTML = `<button type="button" class="t-home" aria-haspopup="true" aria-expanded="false" aria-controls="t-menu">${T('Anzeigen')}<i aria-hidden="true"></i></button>
+          <div class="t-menu" id="t-menu" role="menu" aria-label="${T('Was die Karte zeigt')}" hidden>
+            <button type="button" role="menuitemcheckbox" data-show="c" aria-checked="${TRAVEL.show.c}">${T('Länder')}</button>
+            <button type="button" role="menuitemcheckbox" data-show="k" aria-checked="${TRAVEL.show.k}">${T('Hauptstädte')}</button>
             <hr>
-            <button type="button" role="menuitem" class="t-world">Ganze Welt</button>
+            <button type="button" role="menuitem" class="t-world">${T('Ganze Welt')}</button>
           </div>`;
         L.DomEvent.disableClickPropagation(d);
         L.DomEvent.disableScrollPropagation(d);
@@ -3006,7 +3106,7 @@ function paintTravelMap(box, st) {
       },
     });
     new Home({ position: 'topright' }).addTo(m);
-    m.attributionControl.setPrefix(false).addAttribution('Grenzen: <a href="https://www.naturalearthdata.com" target="_blank" rel="noopener">Natural Earth</a>');
+    m.attributionControl.setPrefix(false).addAttribution(`${T('Grenzen:')} <a href="https://www.naturalearthdata.com" target="_blank" rel="noopener">Natural Earth</a>`);
     box.addEventListener('pointerdown', () => m.scrollWheelZoom.enable());
     box.addEventListener('mouseleave', () => m.scrollWheelZoom.disable());
     m.fitBounds(WORLD_VIEW);
@@ -3052,8 +3152,8 @@ function applyTravelMode(st = travelState()) {
   if (showK) for (const ly of TRAVEL.layers.values()) ly.cap.bringToFront();
   placeCapLabels();
   const lg = $('#t-legend');
-  if (lg) lg.innerHTML = (showC ? '<p><span><i class="t-sw on"></i>Land besucht</span><span><i class="t-sw"></i>Land noch nicht</span></p>' : '')
-    + (showK ? '<p><span><i class="t-dot on"></i>Hauptstadt besucht</span><span><i class="t-dot"></i>Hauptstadt noch nicht</span></p>' : '');
+  if (lg) lg.innerHTML = (showC ? `<p><span><i class="t-sw on"></i>${T('Land besucht')}</span><span><i class="t-sw"></i>${T('Land noch nicht')}</span></p>` : '')
+    + (showK ? `<p><span><i class="t-dot on"></i>${T('Hauptstadt besucht')}</span><span><i class="t-dot"></i>${T('Hauptstadt noch nicht')}</span></p>` : '');
 }
 
 // Gefundenes Land: dunkler, dicker Rand
@@ -3065,7 +3165,7 @@ function travelBestHit() {
   if (q.length < 2 || !WORLD) return null;
   const cs = WORLD.countries;
   const byCap = c => fold(c.cap.name) === q || fold(c.cap.name).startsWith(q);
-  const co = cs.find(c => fold(c.name) === q) || cs.find(c => fold(c.cap.name) === q)
+  const co = cs.find(c => fold(c.name) === q) || cs.find(c => fold(c.de) === q) || cs.find(c => fold(c.cap.name) === q)
     || cs.find(c => fold(c.name).startsWith(q)) || cs.find(c => SEARCH_ALIAS[c.iso]?.split(' ').includes(q)) || cs.find(c => fold(c.cap.name).startsWith(q))
     || cs.find(c => fold(c.name).includes(q) || fold(c.cap.name).includes(q) || SEARCH_ALIAS[c.iso]?.includes(q));
   return co ? { co, cap: !fold(co.name).startsWith(q) && byCap(co) } : null;
@@ -3125,20 +3225,20 @@ function openTravelCountry(iso) {
   const body = () => {
     const r = travelState().byIso.get(iso);
     const cLock = r.cAuto || r.capAuto, kLock = r.capAuto;
-    const cNote = cLock ? `Automatisch ${autoNote(cLock)}` : r.cap ? 'Zählt, weil du in der Hauptstadt warst' : '';
-    const kNote = kLock ? `Automatisch ${autoNote(kLock)}` : `Zählt automatisch, sobald ein Standort höchstens ${CAP_KM} km von ${co.cap.name} entfernt liegt`;
+    const cNote = cLock ? T('Automatisch {a}', { a: autoNote(cLock) }) : r.cap ? T('Zählt, weil du in der Hauptstadt warst') : '';
+    const kNote = kLock ? T('Automatisch {a}', { a: autoNote(kLock) }) : T('Zählt automatisch, sobald ein Standort höchstens {km} km von {c} entfernt liegt', { km: CAP_KM, c: co.cap.name });
     return `
       <div class="t-opts">
         <label class="t-opt${cLock ? ' locked' : ''}">
-          <input type="checkbox" role="switch" data-k="c" aria-label="Hier war ich"${cNote ? ' aria-describedby="t-cn"' : ''} ${r.been ? 'checked' : ''} ${cLock ? 'disabled' : ''}>
-          <span><b>Hier war ich</b>${cNote ? `<small id="t-cn">${cLock ? '<i class="t-lock" aria-hidden="true"></i>' : ''}${esc(cNote)}</small>` : ''}</span>
+          <input type="checkbox" role="switch" data-k="c" aria-label="${T('Hier war ich')}"${cNote ? ' aria-describedby="t-cn"' : ''} ${r.been ? 'checked' : ''} ${cLock ? 'disabled' : ''}>
+          <span><b>${T('Hier war ich')}</b>${cNote ? `<small id="t-cn">${cLock ? '<i class="t-lock" aria-hidden="true"></i>' : ''}${esc(cNote)}</small>` : ''}</span>
         </label>
         <label class="t-opt${kLock ? ' locked' : ''}">
-          <input type="checkbox" role="switch" data-k="k" aria-label="In der Hauptstadt ${esc(co.cap.name)} war ich" aria-describedby="t-kn" ${r.cap ? 'checked' : ''} ${kLock ? 'disabled' : ''}>
-          <span><b>In der Hauptstadt war ich</b><small id="t-kn">${kLock ? '<i class="t-lock" aria-hidden="true"></i>' : ''}${esc(kNote)}</small></span>
+          <input type="checkbox" role="switch" data-k="k" aria-label="${T('In der Hauptstadt {c} war ich', { c: esc(co.cap.name) })}" aria-describedby="t-kn" ${r.cap ? 'checked' : ''} ${kLock ? 'disabled' : ''}>
+          <span><b>${T('In der Hauptstadt war ich')}</b><small id="t-kn">${kLock ? '<i class="t-lock" aria-hidden="true"></i>' : ''}${esc(kNote)}</small></span>
         </label>
       </div>
-      ${cLock ? '<p class="help">Automatisch erkannte Länder kannst du hier nicht abwählen. Entferne dafür den Standort am Tagebuchtag oder am Eintrag.</p>' : ''}`;
+      ${cLock ? `<p class="help">${T('Automatisch erkannte Länder kannst du hier nicht abwählen. Entferne dafür den Standort am Tagebuchtag oder am Eintrag.')}</p>` : ''}`;
   };
   const bind = () => modalLayer.querySelectorAll('[data-k]').forEach(inp => inp.addEventListener('change', async () => {
     const on = inp.checked, k = inp.dataset.k;
@@ -3155,9 +3255,9 @@ function openTravelCountry(iso) {
   }));
   openModal(`
     <h2 class="m-title">${esc(co.name)}</h2>
-    <p class="t-msub">${esc(co.cont)}, Hauptstadt ${esc(co.cap.name)}</p>
+    <p class="t-msub">${T('{k}, Hauptstadt {c}', { k: esc(T(co.cont)), c: esc(co.cap.name) })}</p>
     <div class="t-mbody">${body()}</div>
-    <div class="m-actions"><button class="btn primary" data-action="close-modal">Fertig</button></div>`);
+    <div class="m-actions"><button class="btn primary" data-action="close-modal">${T('Fertig')}</button></div>`);
   bind();
 }
 
@@ -3192,11 +3292,11 @@ function closeModal() {
 function confirmDialog({ title, text, ok, cancel = 'Abbrechen', danger = true }) {
   return new Promise(resolve => {
     openModal(`
-      <h2 class="m-title">${esc(title)}</h2>
-      <p class="m-text">${esc(text)}</p>
+      <h2 class="m-title">${esc(T(title))}</h2>
+      <p class="m-text">${esc(T(text))}</p>
       <div class="m-actions">
-        <button class="btn soft" data-r="0">${esc(cancel)}</button>
-        <button class="btn ${danger ? 'danger solid' : 'primary'}" data-r="1">${esc(ok)}</button>
+        <button class="btn soft" data-r="0">${esc(T(cancel))}</button>
+        <button class="btn ${danger ? 'danger solid' : 'primary'}" data-r="1">${esc(T(ok))}</button>
       </div>`, { onClose: () => resolve(false) });
     modalLayer.querySelectorAll('[data-r]').forEach(b => b.addEventListener('click', () => {
       modalClose = null;
@@ -3210,12 +3310,12 @@ function formDialog({ title, body, ok, validate }) {
   return new Promise(resolve => {
     openModal(`
       <form class="m-form" novalidate>
-        <h2 class="m-title">${esc(title)}</h2>
+        <h2 class="m-title">${esc(T(title))}</h2>
         ${body}
         <p class="m-error" role="alert"></p>
         <div class="m-actions">
-          <button type="button" class="btn soft" data-cancel>Abbrechen</button>
-          <button class="btn primary">${esc(ok)}</button>
+          <button type="button" class="btn soft" data-cancel>${T('Abbrechen')}</button>
+          <button class="btn primary">${esc(T(ok))}</button>
         </div>
       </form>`, { onClose: () => resolve(null) });
     const form = $('.m-form', modalLayer);
@@ -3229,13 +3329,13 @@ function formDialog({ title, body, ok, validate }) {
       const errEl = $('.m-error', form);
       const required = [...form.querySelectorAll('[required]')].find(i => !i.value.trim());
       if (required) {
-        const label = required.closest('.field')?.querySelector('span, legend')?.textContent || required.getAttribute('aria-label') || 'das Feld';
-        errEl.textContent = `Bitte fülle „${label}“ aus.`;
+        const label = required.closest('.field')?.querySelector('span, legend')?.textContent || required.getAttribute('aria-label') || T('das Feld');
+        errEl.textContent = T('Bitte fülle „{l}“ aus.', { l: label });
         required.focus();
         return;
       }
       const err = validate ? await validate(fd) : '';
-      if (err) { errEl.textContent = err; return; }
+      if (err) { errEl.textContent = T(err); return; }
       modalClose = null;
       closeModal();
       resolve(fd);
@@ -3255,7 +3355,7 @@ function toast(msg, undo) {
   const el = $('#toast');
   const pid = S.profile?.id || null;
   clearTimeout(toastTimer);
-  el.innerHTML = `<span>${esc(msg)}</span>${undo ? '<button class="toast-undo">Rückgängig</button>' : ''}`;
+  el.innerHTML = `<span>${esc(T(msg))}</span>${undo ? `<button class="toast-undo">${T('Rückgängig')}</button>` : ''}`;
   el.classList.add('show');
   if (undo) {
     $('.toast-undo', el).addEventListener('click', async () => {
@@ -3280,6 +3380,17 @@ function shiftCal(dir) {
 /* ---------- Ereignisse ---------- */
 
 const actions = {
+  'set-lang': async el => {
+    const l = el.dataset.lang === 'en' ? 'en' : 'de';
+    if (!S.profile || l === lang()) return;
+    S.profile.lang = l;
+    S.profile.metaAt = Date.now(); // die Sprache gleicht sich wie Name und Farbe mit den anderen Geräten ab
+    await DB.put('profiles', S.profile);
+    await loadProfiles();
+    setLang(l);
+    render();
+    profileMenu();
+  },
   'new-profile': newProfileDialog,
   'pick-profile': el => pickProfile(el.dataset.id),
   'pin-key': el => pinKey(el.dataset.k),
@@ -3462,8 +3573,8 @@ const actions = {
     const e = await addEntry(el.dataset.id, end ? dayStart() : S.selected, S.addStatus, end, time);
     if (e?.end) { S.addEnd = null; S.addStart = null; }
     if (e && !e.end) S.addTime = null;
-    if (e && !e.end) toast(`„${noteById(e.noteId).title}“ eingetragen${timeOf(e) ? `, ${fmtTime(timeOf(e))}` : ''}`);
-    if (e?.end) toast(`„${noteById(e.noteId).title}“ eingetragen: ${fmtSpan(e)}`);
+    if (e && !e.end) toast(T('„{n}“ eingetragen', { n: noteById(e.noteId).title }) + (timeOf(e) ? `, ${fmtTime(timeOf(e))}` : ''));
+    if (e?.end) toast(T('„{n}“ eingetragen: {s}', { n: noteById(e.noteId).title, s: fmtSpan(e) }));
     if (e) refreshAll();
   }),
   'add-photo': () => $('#photo-input').click(),
@@ -3521,7 +3632,7 @@ const submits = {
     const sp = readSpan(fd);
     if (sp.error) { toast(sp.error); return; }
     const e = await addEntry(form.dataset.id, sp.date, fd.get('status'), sp.end);
-    if (e) { renderView(); toast(`${fmtSpan(e)} eingetragen`); }
+    if (e) { renderView(); toast(T('{s} eingetragen', { s: fmtSpan(e) })); }
   },
   'day-new-note': form => onceAdding(async () => {
     const title = new FormData(form).get('title').trim();
@@ -3537,7 +3648,7 @@ const submits = {
       S.addRecurVal = null;
       refreshAll();
       $('#day-new-title')?.focus({ preventScroll: true });
-      toast(`„${n.title}“ angelegt: ${recurText(r)}`, async () => {
+      toast(T('„{n}“ angelegt: {r}', { n: n.title, r: recurText(r) }), async () => {
         // Auch Daten, die inzwischen zu dieser Notiz eingetragen wurden, mit entfernen
         const es = S.entries.filter(e => e.noteId === n.id);
         await DB.del('notes', n.id);
@@ -3559,7 +3670,7 @@ const submits = {
     if (e?.end) { S.addEnd = null; S.addStart = null; }
     if (e && !e.end) S.addTime = null;
     if (e && $('#day-new-title')) $('#day-new-title').value = '';
-    if (e) { refreshAll(); toast(isNew ? `„${n.title}“ eingetragen und unter Notizen angelegt` : `„${n.title}“ eingetragen`); }
+    if (e) { refreshAll(); toast(T(isNew ? '„{n}“ eingetragen und unter Notizen angelegt' : '„{n}“ eingetragen', { n: n.title })); }
     $('#day-new-title')?.focus();
   }),
 };
@@ -3825,9 +3936,9 @@ document.addEventListener('touchmove', e => {
     const right = v > 0, armed = Math.abs(v) > 80;
     g.under.className = `swipe-under ${right ? 'r' : 'l'}${armed ? ' armed' : ''}`;
     g.under.style.width = `${Math.abs(v)}px`;
-    g.under.textContent = right
+    g.under.textContent = T(right
       ? (chk?.classList.contains('on') ? 'Wieder offen' : 'Erledigt')
-      : (del?.title === 'Überspringen' ? 'Überspringen' : 'Löschen');
+      : (del?.dataset.kind === 'skip' ? 'Überspringen' : 'Löschen'));
   }
 }, { passive: true });
 
@@ -3908,7 +4019,7 @@ async function init() {
   try {
     await openDB();
   } catch {
-    appEl.innerHTML = '<section class="welcome"><h1 class="welcome-title">Speicher nicht verfügbar</h1><p class="welcome-lead">Dieser Browser erlaubt keinen lokalen Speicher, zum Beispiel im privaten Modus. Öffne die App in einem normalen Fenster.</p></section>';
+    appEl.innerHTML = `<section class="welcome"><h1 class="welcome-title">${T('Speicher nicht verfügbar')}</h1><p class="welcome-lead">${T('Dieser Browser erlaubt keinen lokalen Speicher, zum Beispiel im privaten Modus. Öffne die App in einem normalen Fenster.')}</p></section>`;
     return;
   }
   navigator.storage?.persist?.().catch(() => {});

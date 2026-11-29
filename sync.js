@@ -60,12 +60,12 @@ class CloudError extends Error {
 }
 
 function cloudErrorText(status) {
-  if (status === 401) return 'Der Zugangsschlüssel ist ungültig oder abgelaufen. Leg auf GitHub einen neuen an und trag ihn hier ein.';
-  if (status === 403) return 'Der Zugangsschlüssel darf in diesem Speicher nichts ändern. Gib ihm auf GitHub das Recht „Contents: Read and write“.';
-  if (status === 429) return 'GitHub bremst gerade, weil viel auf einmal gesichert wird. Die Sicherung läuft in ein paar Minuten von selbst weiter.';
-  if (status === 404) return 'Der Speicherort wurde nicht gefunden, oder der Zugangsschlüssel hat keinen Zugriff darauf.';
-  if (status === 0) return 'Keine Verbindung zu GitHub. Die Sicherung wird nachgeholt, sobald du online bist.';
-  return `GitHub hat die Sicherung abgelehnt (Fehler ${status}). Sie wird später erneut versucht.`;
+  if (status === 401) return T('Der Zugangsschlüssel ist ungültig oder abgelaufen. Leg auf GitHub einen neuen an und trag ihn hier ein.');
+  if (status === 403) return T('Der Zugangsschlüssel darf in diesem Speicher nichts ändern. Gib ihm auf GitHub das Recht „Contents: Read and write“.');
+  if (status === 429) return T('GitHub bremst gerade, weil viel auf einmal gesichert wird. Die Sicherung läuft in ein paar Minuten von selbst weiter.');
+  if (status === 404) return T('Der Speicherort wurde nicht gefunden, oder der Zugangsschlüssel hat keinen Zugriff darauf.');
+  if (status === 0) return T('Keine Verbindung zu GitHub. Die Sicherung wird nachgeholt, sobald du online bist.');
+  return T('GitHub hat die Sicherung abgelehnt (Fehler {s}). Sie wird später erneut versucht.', { s: status });
 }
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -125,14 +125,14 @@ async function checkRepo(cfg) {
   } catch { throw new CloudError(cloudErrorText(0), 0); }
   if (!res.ok) throw new CloudError(cloudErrorText(res.status), res.status);
   const info = await res.json();
-  if (info.private === false) throw new CloudError('Dieser Speicher ist öffentlich. Nimm ein privates Repository, sonst könnte jeder deine Daten lesen.', 400);
+  if (info.private === false) throw new CloudError(T('Dieser Speicher ist öffentlich. Nimm ein privates Repository, sonst könnte jeder deine Daten lesen.'), 400);
   if (info.permissions && info.permissions.push === false) throw new CloudError(cloudErrorText(403), 403);
 }
 
 // Für Formulare: Fehlertext statt Ausnahme, damit das Fenster offen bleibt
 async function checkRepoMsg(cfg) {
   const err = $('.m-form .m-error');
-  if (err) err.textContent = 'Verbindung wird geprüft …';
+  if (err) err.textContent = T('Verbindung wird geprüft …');
   try { await checkRepo(cfg); return ''; } catch (e) { return e.message; }
 }
 
@@ -148,7 +148,7 @@ const mediaPath = (pid, m, encrypted) => `profiles/${pid}/media/${m.id}.${encryp
 function cloudDoc(profile, snap) {
   return {
     app: 'haushalt-kalender', version: 1, kind: 'online-backup',
-    profile: { id: profile.id, name: profile.name, color: profile.color, metaAt: profile.metaAt || 0, pin: profile.pin || null, createdAt: profile.createdAt, ...(profile.travel ? { travel: profile.travel } : {}) },
+    profile: { id: profile.id, name: profile.name, color: profile.color, ...(profile.lang ? { lang: profile.lang } : {}), metaAt: profile.metaAt || 0, pin: profile.pin || null, createdAt: profile.createdAt, ...(profile.travel ? { travel: profile.travel } : {}) },
     notes: snap.notes, entries: snap.entries,
     diary: snap.diary.map(d => ({ ...d })),
     media: snap.media.map(m => ({ id: m.id, date: m.date, type: m.type, mime: m.mime, duration: m.duration || 0, createdAt: m.createdAt })),
@@ -227,10 +227,11 @@ async function mergeRemote(pid, remote, pc) {
   const rp = remote.profile;
   if (rp && Number.isFinite(rp.metaAt) && typeof rp.name === 'string' && rp.name.trim()) {
     const prof = await DB.get('profiles', pid);
-    if (prof && rp.metaAt > (prof.metaAt || 0) && (rp.name !== prof.name || rp.color !== prof.color)) {
-      const next = { ...prof, name: rp.name.trim().slice(0, 40), color: COLORS.some(c => c[0] === rp.color) ? rp.color : prof.color, metaAt: rp.metaAt };
+    const rl = rp.lang === 'en' || rp.lang === 'de' ? rp.lang : null;
+    if (prof && rp.metaAt > (prof.metaAt || 0) && (rp.name !== prof.name || rp.color !== prof.color || (rl && rl !== (prof.lang || 'de')))) {
+      const next = { ...prof, name: rp.name.trim().slice(0, 40), color: COLORS.some(c => c[0] === rp.color) ? rp.color : prof.color, ...(rl ? { lang: rl } : {}), metaAt: rp.metaAt };
       await rawPut('profiles', next);
-      if (S.profile?.id === pid) Object.assign(S.profile, { name: next.name, color: next.color, metaAt: next.metaAt });
+      if (S.profile?.id === pid) { Object.assign(S.profile, { name: next.name, color: next.color, lang: next.lang, metaAt: next.metaAt }); setLang(next.lang || 'de'); }
       await loadProfiles();
       profChanged = true;
     }
@@ -350,8 +351,8 @@ async function readRemoteDoc(path, pc) {
   if (!raw) return null;
   let doc = JSON.parse(new TextDecoder().decode(raw));
   if (doc.encrypted) {
-    if (!pc.encrypted || doc.salt !== pc.salt) throw new CloudError('Online liegt für dieses Profil eine Sicherung mit einem anderen Passwort. Damit nichts überschrieben wird, ist die Sicherung angehalten. Hol das Profil über „Aus Online-Sicherung wiederherstellen“ mit dem alten Passwort zurück.', 409);
-    try { doc = JSON.parse(new TextDecoder().decode(await decryptBytes(pc.key, b64ToBytes(doc.data)))); } catch { throw new CloudError('Die Online-Sicherung lässt sich mit dem gespeicherten Passwort nicht öffnen. Die Sicherung ist angehalten, damit nichts verloren geht.', 409); }
+    if (!pc.encrypted || doc.salt !== pc.salt) throw new CloudError(T('Online liegt für dieses Profil eine Sicherung mit einem anderen Passwort. Damit nichts überschrieben wird, ist die Sicherung angehalten. Hol das Profil über „Aus Online-Sicherung wiederherstellen“ mit dem alten Passwort zurück.'), 409);
+    try { doc = JSON.parse(new TextDecoder().decode(await decryptBytes(pc.key, b64ToBytes(doc.data)))); } catch { throw new CloudError(T('Die Online-Sicherung lässt sich mit dem gespeicherten Passwort nicht öffnen. Die Sicherung ist angehalten, damit nichts verloren geht.'), 409); }
   }
   return doc;
 }
@@ -385,7 +386,7 @@ async function cloudSync(pid, { force = false } = {}) {
 }
 
 async function cloudSyncInner(pid, force, depth) {
-  if (depth > 3) throw new CloudError('Zwei Geräte sichern gerade gleichzeitig. Die Sicherung läuft gleich noch einmal.', 409);
+  if (depth > 3) throw new CloudError(T('Zwei Geräte sichern gerade gleichzeitig. Die Sicherung läuft gleich noch einmal.'), 409);
   const cfg = cloudCfg();
   const pc = pCloud(pid);
   if (!pc?.enabled || !cfg.token) return false;
@@ -460,7 +461,7 @@ async function cloudSyncInner(pid, force, depth) {
     updateCloudStatus();
     return true;
   } catch (err) {
-    setPCloud(pid, { ...pCloud(pid), lastError: err instanceof CloudError ? err.message : 'Die Sicherung ist fehlgeschlagen. Sie wird später erneut versucht.' });
+    setPCloud(pid, { ...pCloud(pid), lastError: err instanceof CloudError ? err.message : T('Die Sicherung ist fehlgeschlagen. Sie wird später erneut versucht.') });
     updateCloudStatus();
     throw err;
   }
@@ -511,15 +512,15 @@ function cloudState(pid = S.profile?.id) {
   const stale = !pc.lastSyncAt || Date.now() - pc.lastSyncAt > 3 * 86400000;
   const exp = cloudCfg().expires;
   const expSoon = exp && dayDiff(exp, todayIso()) <= 14;
-  const error = pc.lastError || (expSoon ? `Der Zugangsschlüssel läuft am ${fmtShort(exp)} ab. Leg rechtzeitig einen neuen an und trag ihn unter „Zugangsschlüssel ändern“ ein.` : null);
+  const error = pc.lastError || (expSoon ? T('Der Zugangsschlüssel läuft am {d} ab. Leg rechtzeitig einen neuen an und trag ihn unter „Zugangsschlüssel ändern“ ein.', { d: fmtShort(exp) }) : null);
   return { on: true, ok: !error, error, last: pc.lastSyncAt, encrypted: pc.encrypted, warn: (!!pc.lastError && stale) || !!expSoon };
 }
 
 function cloudStatusText(st = cloudState()) {
-  if (!st.on) return 'Aus. Deine Daten liegen nur auf diesem Gerät.';
-  const when = st.last ? new Date(st.last).toLocaleString('de-DE', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) : null;
-  if (st.error) return `${st.error}${when ? ` Zuletzt gesichert am ${when}.` : ''}`;
-  return when ? `Zuletzt gesichert am ${when} Uhr.` : 'Erste Sicherung läuft …';
+  if (!st.on) return T('Aus. Deine Daten liegen nur auf diesem Gerät.');
+  const when = st.last ? new Date(st.last).toLocaleString(LOC(), { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) : null;
+  if (st.error) return `${T(st.error)}${when ? ' ' + T('Zuletzt gesichert am {w}.', { w: when }) : ''}`;
+  return when ? T('Zuletzt gesichert am {w} Uhr.', { w: when }) : T('Erste Sicherung läuft …');
 }
 
 function updateCloudStatus() {
@@ -532,21 +533,21 @@ function updateCloudStatus() {
 
 function tokenFields(cfg) {
   return `
-    <label class="field"><span>Zugangsschlüssel von GitHub</span>
-      <input name="token" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${cfg.token ? 'Gespeichert. Leer lassen, um ihn zu behalten' : 'github_pat_…'}">
+    <label class="field"><span>${T('Zugangsschlüssel von GitHub')}</span>
+      <input name="token" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${cfg.token ? T('Gespeichert. Leer lassen, um ihn zu behalten') : 'github_pat_…'}">
     </label>
-    <details class="howto"><summary>Wo bekomme ich den Schlüssel?</summary>
-      <p>Die Online-Sicherung legt die Daten in einem privaten Speicher auf GitHub ab. Dafür brauchst du ein GitHub-Konto mit Zugriff auf diesen Speicher. Wenn jemand anderes ihn für dich eingerichtet hat, bekommst du den Schlüssel von dieser Person. Die Seiten von GitHub sind auf Englisch.</p>
+    <details class="howto"><summary>${T('Wo bekomme ich den Schlüssel?')}</summary>
+      <p>${T('Die Online-Sicherung legt die Daten in einem privaten Speicher auf GitHub ab. Dafür brauchst du ein GitHub-Konto mit Zugriff auf diesen Speicher. Wenn jemand anderes ihn für dich eingerichtet hat, bekommst du den Schlüssel von dieser Person. Die Seiten von GitHub sind auf Englisch.')}</p>
       <ol>
-        <li>Öffne <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">diese Seite auf GitHub</a> und melde dich an.</li>
-        <li>Bei „Token name“ trägst du zum Beispiel „Haushalt-App“ ein. Bei „Expiration“ wählst du „No expiration“ oder ein Datum in einem Jahr. Sonst läuft der Schlüssel schon nach 30 Tagen ab und die Sicherung stoppt.</li>
-        <li>Bei „Repository access“ wählst du „Only select repositories“ und dann <b>${esc(cfg.repo || CLOUD_DEFAULT_REPO)}</b>.</li>
-        <li>Unter „Permissions“ setzt du „Contents“ auf „Read and write“.</li>
-        <li>Tippe unten auf „Generate token“, kopiere den Schlüssel und füge ihn hier ein. Trag das Ablaufdatum unten ein, dann erinnert dich die App rechtzeitig.</li>
+        <li>${T('Öffne <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">diese Seite auf GitHub</a> und melde dich an.')}</li>
+        <li>${T('Bei „Token name“ trägst du zum Beispiel „Haushalt-App“ ein. Bei „Expiration“ wählst du „No expiration“ oder ein Datum in einem Jahr. Sonst läuft der Schlüssel schon nach 30 Tagen ab und die Sicherung stoppt.')}</li>
+        <li>${T('Bei „Repository access“ wählst du „Only select repositories“ und dann <b>{r}</b>.', { r: esc(cfg.repo || CLOUD_DEFAULT_REPO) })}</li>
+        <li>${T('Unter „Permissions“ setzt du „Contents“ auf „Read and write“.')}</li>
+        <li>${T('Tippe unten auf „Generate token“, kopiere den Schlüssel und füge ihn hier ein. Trag das Ablaufdatum unten ein, dann erinnert dich die App rechtzeitig.')}</li>
       </ol>
     </details>
-    <label class="field"><span>Schlüssel läuft ab am (optional)</span><input name="expires" type="date" value="${esc(cfg.expires || '')}"></label>
-    <label class="field"><span>Speicherort auf GitHub (privat)</span>
+    <label class="field"><span>${T('Schlüssel läuft ab am (optional)')}</span><input name="expires" type="date" value="${esc(cfg.expires || '')}"></label>
+    <label class="field"><span>${T('Speicherort auf GitHub (privat)')}</span>
       <input name="repo" value="${esc(cfg.repo || CLOUD_DEFAULT_REPO)}" autocomplete="off" autocapitalize="off" spellcheck="false">
     </label>`;
 }
@@ -565,14 +566,14 @@ async function cloudDialog() {
   const fd = await formDialog({
     title: 'Online-Sicherung einrichten',
     body: `
-      <p class="help">Sichert „${esc(p.name)}“ automatisch in einem privaten GitHub-Speicher, sobald das Gerät online ist, mit Fotos und Sprachmemos. Geht das Handy verloren, holst du alles auf einem neuen Gerät zurück.</p>
-      <p class="help">Was du löschst, verschwindet auch aus der Online-Sicherung. Ältere Stände bleiben aber in der Versionsgeschichte des GitHub-Speichers, bis du ihn dort löschst.</p>
+      <p class="help">${T('Sichert „{n}“ automatisch in einem privaten GitHub-Speicher, sobald das Gerät online ist, mit Fotos und Sprachmemos. Geht das Handy verloren, holst du alles auf einem neuen Gerät zurück.', { n: esc(p.name) })}</p>
+      <p class="help">${T('Was du löschst, verschwindet auch aus der Online-Sicherung. Ältere Stände bleiben aber in der Versionsgeschichte des GitHub-Speichers, bis du ihn dort löschst.')}</p>
       ${tokenFields(cfg)}
       <fieldset class="field opt enc">
-        <label class="check-row"><input type="checkbox" name="encrypt"><span><b>Mit eigenem Passwort verschlüsseln</b><small>Empfohlen, wenn der Online-Speicher einer anderen Person gehört. Dann kann nur lesen, wer das Passwort kennt. Vergisst du es, sind die Online-Daten nicht mehr lesbar. Lässt sich später nur durch Aus- und neu Einschalten ändern.</small></span></label>
+        <label class="check-row"><input type="checkbox" name="encrypt"><span><b>${T('Mit eigenem Passwort verschlüsseln')}</b><small>${T('Empfohlen, wenn der Online-Speicher einer anderen Person gehört. Dann kann nur lesen, wer das Passwort kennt. Vergisst du es, sind die Online-Daten nicht mehr lesbar. Lässt sich später nur durch Aus- und neu Einschalten ändern.')}</small></span></label>
         <div class="enc-fields">
-          <label class="field"><span>Passwort</span><input name="pw" type="password" autocomplete="new-password"></label>
-          <label class="field"><span>Passwort wiederholen</span><input name="pw2" type="password" autocomplete="new-password"></label>
+          <label class="field"><span>${T('Passwort')}</span><input name="pw" type="password" autocomplete="new-password"></label>
+          <label class="field"><span>${T('Passwort wiederholen')}</span><input name="pw2" type="password" autocomplete="new-password"></label>
         </div>
       </fieldset>`,
     ok: 'Einrichten und sichern',
@@ -596,7 +597,7 @@ async function cloudDialog() {
       } catch { remote = null; }
       if (!remote?.encrypted) return '';
       if (!fd.get('encrypt')) return 'Online liegt schon eine verschlüsselte Sicherung von diesem Profil. Setz den Haken und gib das Passwort von damals ein.';
-      $('.m-form .m-error').textContent = 'Passwort wird geprüft …';
+      $('.m-form .m-error').textContent = T('Passwort wird geprüft …');
       try {
         const key = await deriveKey(fd.get('pw'), remote.salt, remote.iter || 310000);
         await decryptBytes(key, b64ToBytes(remote.data));
@@ -639,18 +640,18 @@ async function cloudManageDialog() {
   const st = cloudState();
   openModal(`
     <div class="menu">
-      <h2 class="m-title">Online-Sicherung</h2>
+      <h2 class="m-title">${T('Online-Sicherung')}</h2>
       <p class="help cloud-line ${st.error ? 'err' : ''}" id="cloud-status">${esc(cloudStatusText(st))}</p>
-      <p class="help">Speicherort: ${esc(cloudCfg().repo)}${st.encrypted ? ', mit Passwort verschlüsselt' : ''}. Jede Änderung wird nach ein paar Sekunden automatisch gesichert.</p>
+      <p class="help">${T(st.encrypted ? 'Speicherort: {r}, mit Passwort verschlüsselt. Jede Änderung wird nach ein paar Sekunden automatisch gesichert.' : 'Speicherort: {r}. Jede Änderung wird nach ein paar Sekunden automatisch gesichert.', { r: esc(cloudCfg().repo) })}</p>
       <div class="menu-group">
-        <button class="mitem" data-action="cloud-now">Jetzt sichern</button>
-        <button class="mitem" data-action="cloud-token">Zugangsschlüssel ändern</button>
-        <button class="mitem" data-action="cloud-restore">Aus Online-Sicherung wiederherstellen</button>
+        <button class="mitem" data-action="cloud-now">${T('Jetzt sichern')}</button>
+        <button class="mitem" data-action="cloud-token">${T('Zugangsschlüssel ändern')}</button>
+        <button class="mitem" data-action="cloud-restore">${T('Aus Online-Sicherung wiederherstellen')}</button>
       </div>
       <div class="menu-group">
-        <button class="mitem danger" data-action="cloud-off">Online-Sicherung ausschalten</button>
+        <button class="mitem danger" data-action="cloud-off">${T('Online-Sicherung ausschalten')}</button>
       </div>
-      <button class="btn soft wide" data-action="profile-menu">Zurück</button>
+      <button class="btn soft wide" data-action="profile-menu">${T('Zurück')}</button>
     </div>`);
 }
 
@@ -683,7 +684,7 @@ async function cloudOff() {
 async function cloudRestore() {
   let cfg = cloudCfg();
   if (!cfg.token) {
-    const fd = await formDialog({ title: 'Aus Online-Sicherung wiederherstellen', body: `<p class="help">Trag den Zugangsschlüssel ein, mit dem gesichert wurde.</p>${tokenFields(cfg)}`, ok: 'Weiter', validate: fd => (readTokenFields(fd).token ? checkRepoMsg(readTokenFields(fd)) : 'Bitte füge den Zugangsschlüssel von GitHub ein.') });
+    const fd = await formDialog({ title: 'Aus Online-Sicherung wiederherstellen', body: `<p class="help">${T('Trag den Zugangsschlüssel ein, mit dem gesichert wurde.')}</p>${tokenFields(cfg)}`, ok: 'Weiter', validate: fd => (readTokenFields(fd).token ? checkRepoMsg(readTokenFields(fd)) : 'Bitte füge den Zugangsschlüssel von GitHub ein.') });
     if (!fd) return;
     cfg = readTokenFields(fd);
     setCloudCfg(cfg);
@@ -706,13 +707,13 @@ async function cloudRestore() {
   const pick = await new Promise(resolve => {
     openModal(`
       <div class="menu">
-        <h2 class="m-title">Welches Profil?</h2>
+        <h2 class="m-title">${T('Welches Profil?')}</h2>
         <div class="menu-group">${found.map((f, i) => {
-          const name = f.doc.encrypted ? (local.get(f.pid)?.name ? `${local.get(f.pid).name} (verschlüsselt)` : 'Verschlüsseltes Profil') : f.doc.profile?.name || 'Ohne Namen';
-          const sub = f.doc.encrypted ? 'Passwort nötig' : `${f.doc.notes?.length || 0} Notizen, ${f.doc.diary?.filter(d => d.text).length || 0} Tagebucheinträge`;
-          return `<button class="mitem" data-pick="${i}"><span>${esc(name)}<small class="msub">${esc(sub)}${local.has(f.pid) ? ', schon auf diesem Gerät' : ''}</small></span></button>`;
+          const name = f.doc.encrypted ? (local.get(f.pid)?.name ? T('{n} (verschlüsselt)', { n: local.get(f.pid).name }) : T('Verschlüsseltes Profil')) : f.doc.profile?.name || T('Ohne Namen');
+          const sub = f.doc.encrypted ? T('Passwort nötig') : T('{n} Notizen, {d} Tagebucheinträge', { n: f.doc.notes?.length || 0, d: f.doc.diary?.filter(d => d.text).length || 0 });
+          return `<button class="mitem" data-pick="${i}"><span>${esc(name)}<small class="msub">${esc(sub)}${local.has(f.pid) ? T(', schon auf diesem Gerät') : ''}</small></span></button>`;
         }).join('')}</div>
-        <button class="btn soft wide" data-action="close-modal">Abbrechen</button>
+        <button class="btn soft wide" data-action="close-modal">${T('Abbrechen')}</button>
       </div>`, { onClose: () => resolve(null) });
     modalLayer.querySelectorAll('[data-pick]').forEach(b => b.addEventListener('click', () => { modalClose = null; closeModal(); resolve(found[+b.dataset.pick]); }));
   });
@@ -724,11 +725,11 @@ async function cloudRestore() {
     const who = local.get(pick.pid)?.name;
     salt = enc.salt;
     const fd = await formDialog({
-      title: who ? `Passwort für „${who}“` : 'Passwort eingeben',
-      body: '<p class="help">Das Passwort, das beim Einrichten der Online-Sicherung für dieses Profil gewählt wurde.</p><label class="field"><span>Passwort</span><input name="pw" type="password" autocomplete="current-password" required></label>',
+      title: who ? T('Passwort für „{n}“', { n: who }) : 'Passwort eingeben',
+      body: `<p class="help">${T('Das Passwort, das beim Einrichten der Online-Sicherung für dieses Profil gewählt wurde.')}</p><label class="field"><span>${T('Passwort')}</span><input name="pw" type="password" autocomplete="current-password" required></label>`,
       ok: 'Entschlüsseln',
       validate: async fd => {
-        $('.m-form .m-error').textContent = 'Wird entschlüsselt …';
+        $('.m-form .m-error').textContent = T('Wird entschlüsselt …');
         try {
           key = await deriveKey(fd.get('pw'), salt, enc.iter || 310000);
           doc = JSON.parse(new TextDecoder().decode(await decryptBytes(key, b64ToBytes(enc.data))));
@@ -741,10 +742,10 @@ async function cloudRestore() {
   const prof = doc.profile;
   const exists = local.get(pick.pid);
   const ok = await confirmDialog({
-    title: exists ? `„${exists.name}“ ersetzen?` : `„${prof.name}“ wiederherstellen?`,
+    title: exists ? T('„{n}“ ersetzen?', { n: exists.name }) : T('„{n}“ wiederherstellen?', { n: prof.name }),
     text: exists
-      ? `Alle Daten von „${exists.name}“ auf diesem Gerät werden durch die Online-Sicherung${doc.savedAt ? ` vom ${new Date(doc.savedAt).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })} Uhr` : ''} ersetzt. Direkt danach kannst du das noch rückgängig machen.`
-      : `Das Profil wird mit ${doc.notes.length} Notizen und ${doc.media.length} Fotos und Sprachmemos auf diesem Gerät angelegt.${prof.pin ? ' Es hat dieselbe PIN wie vorher.' : ''}`,
+      ? T('Alle Daten von „{n}“ auf diesem Gerät werden durch die Online-Sicherung{w} ersetzt. Direkt danach kannst du das noch rückgängig machen.', { n: exists.name, w: doc.savedAt ? T(' vom {d} Uhr', { d: new Date(doc.savedAt).toLocaleString(LOC(), { dateStyle: 'short', timeStyle: 'short' }) }) : '' })
+      : T('Das Profil wird mit {n} Notizen und {m} Fotos und Sprachmemos auf diesem Gerät angelegt.', { n: doc.notes.length, m: doc.media.length }) + (prof.pin ? ' ' + T('Es hat dieselbe PIN wie vorher.') : ''),
     ok: exists ? 'Daten ersetzen' : 'Wiederherstellen',
     danger: !!exists,
   });
@@ -756,7 +757,7 @@ async function cloudRestore() {
   let broken = 0;
   for (let i = 0; i < doc.media.length; i++) {
     const m = doc.media[i];
-    toast(`Fotos und Sprachmemos werden geladen: ${i + 1} von ${doc.media.length}`);
+    toast(T('Fotos und Sprachmemos werden geladen: {i} von {n}', { i: i + 1, n: doc.media.length }));
     let bytes;
     try { bytes = await gh('GET', mediaPath(pid, m, !!key), { raw: true }); } catch (err) { toast(err.message); return; }
     if (!bytes) { broken++; continue; }
@@ -769,7 +770,7 @@ async function cloudRestore() {
   const diary = (doc.diary || []).map(d => ({ ...d, profileId: pid, id: `${pid}|${d.date}`, mediaCount: counts.get(d.date) || 0 }));
   for (const [date, n] of counts) if (!diary.some(d => d.date === date)) diary.push({ id: `${pid}|${date}`, profileId: pid, date, text: '', mediaCount: n, updatedAt: Date.now() });
   // Die PIN gehört zum Gerät: ein vorhandenes Profil behält seine, ein neu angelegtes übernimmt die gesicherte
-  const profile = { ...(exists || {}), id: pid, name: prof.name, color: prof.color, metaAt: prof.metaAt || 0, pin: exists ? exists.pin || null : prof.pin || null, createdAt: prof.createdAt || Date.now(), lastBackupAt: Date.now() };
+  const profile = { ...(exists || {}), id: pid, name: prof.name, color: prof.color, lang: exists?.lang || (prof.lang === 'en' ? 'en' : 'de'), metaAt: prof.metaAt || 0, pin: exists ? exists.pin || null : prof.pin || null, createdAt: prof.createdAt || Date.now(), lastBackupAt: Date.now() };
   if (prof.travel) profile.travel = mergeTravel(exists?.travel, prof.travel);
   try {
     await rawPut('profiles', profile);
@@ -792,7 +793,7 @@ async function cloudRestore() {
   S.profile = null;
   await loadProfiles();
   await pickProfile(pid);
-  const msg = `„${profile.name}“ wiederhergestellt${broken ? `. ${broken === 1 ? 'Ein Foto oder Sprachmemo ließ' : `${broken} Fotos oder Sprachmemos ließen`} sich nicht laden.` : ''}`;
+  const msg = T('„{n}“ wiederhergestellt', { n: profile.name }) + (broken ? '. ' + (broken === 1 ? T('Ein Foto oder Sprachmemo ließ sich nicht laden.') : T('{n} Fotos oder Sprachmemos ließen sich nicht laden.', { n: broken })) : '');
   toast(msg, before && (async () => {
     // Alles wie vorher: Daten, Profil (Name, Farbe, PIN) und der Stand der Online-Sicherung
     await rawPut('profiles', exists);
