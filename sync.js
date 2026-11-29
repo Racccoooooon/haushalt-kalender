@@ -178,7 +178,7 @@ const stamp = o => o.updatedAt || o.createdAt || 0;
 
 // Felder mit eigenem Zeitstempel. Ändern zwei Geräte gleichzeitig verschiedene Felder (z. B. Text hier, Ort dort),
 // gewinnt pro Feld die neuere Änderung statt des ganzen Objekts.
-const FIELD_STAMPS = { diary: [['text', 'textAt'], ['loc', 'locAt']], entries: [['loc', 'locAt'], ['time', 'timeAt'], ['status', 'statusAt']] };
+const FIELD_STAMPS = { diary: [['text', 'textAt'], ['loc', 'locAt']], entries: [['loc', 'locAt'], ['time', 'timeAt'], ['status', 'statusAt'], ['details', 'detailsAt'], ['sdetails', 'sdetailsAt'], ['dShare', 'dShareAt']] };
 // Übersprungene Wiederholungstage: pro Tag gewinnt die neuere Wahl (skipAt), egal welche Fassung sonst gewinnt
 function mergeSkips(out, other) {
   const at = other.skipAt || {};

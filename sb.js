@@ -731,9 +731,10 @@ const setShareState = (pid, st) => store.set(shareKey(pid), st);
 const SH = { pid: null, owned: [], member: [] }; // letzte Antwort des Servers für das offene Profil
 const contactsKey = pid => `hk.contacts.${pid}`;
 
-const SHARED_FIELDS = { entry: ['title', 'date', 'end', 'time', 'loc'], series: ['title', 'recur', 'recurPast', 'pause'] };
+// details: nur wenn die einladende Person „Details teilen“ eingeschaltet hat, sonst null
+const SHARED_FIELDS = { entry: ['title', 'date', 'end', 'time', 'loc', 'details'], series: ['title', 'recur', 'recurPast', 'pause'] };
 // Mitändern dürfen bei einem einzelnen Termin Datum, Uhrzeit und Ort; den Namen ändert nur, wem die Notiz gehört
-const EDIT_FIELDS = { entry: ['date', 'end', 'time', 'loc'], series: ['title', 'recur', 'recurPast', 'pause'] };
+const EDIT_FIELDS = { entry: ['date', 'end', 'time', 'loc', 'details'], series: ['title', 'recur', 'recurPast', 'pause'] };
 // Übersprungene Tage einer Serie bleiben persönlich
 const noSkips = r => (r ? (({ skips, ...rest }) => rest)(r) : null);
 const eq = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
@@ -757,7 +758,9 @@ function shareData(kind, t) {
   if (!t?.note || (kind === 'entry' && !t.entry)) return null;
   if (kind === 'series') return { title: t.note.title, color: t.note.color, recur: noSkips(t.note.recur), recurPast: (t.note.recurPast || []).map(noSkips), pause: !!t.note.pause };
   const e = t.entry;
-  return { title: t.note.title, color: t.note.color, date: e.date, end: e.end || null, time: e.time || null, loc: e.loc || null };
+  // Eigener Termin: die Details nur, wenn geteilt. Kopie: die geteilten Details (die privaten bleiben auf dem Gerät).
+  const details = t.copy ? (typeof e.sdetails === 'string' ? e.sdetails : null) : e.dShare ? e.details || '' : null;
+  return { title: t.note.title, color: t.note.color, date: e.date, end: e.end || null, time: e.time || null, loc: e.loc || null, details };
 }
 
 // Drei-Wege-Zusammenführung: geändert hat, wer von der letzten gemeinsamen Fassung abweicht. Haben beide geändert, gewinnt dieses Gerät.
@@ -766,9 +769,43 @@ function merge3(kind, base, local, server, fields) {
   for (const f of SHARED_FIELDS[kind]) {
     const mine = fields.includes(f) && !eq(local?.[f], base?.[f]);
     out[f] = mine ? local[f] : server[f];
+    // Haken beide gleichzeitig in derselben Liste ab, zählt jede Zeile einzeln
+    if (f === 'details' && mine && !eq(server?.[f], base?.[f]) && [base?.[f], local?.[f], server?.[f]].every(x => typeof x === 'string')) out[f] = mergeLines(base[f], local[f], server[f]);
   }
   out.color = server.color;
   return out;
+}
+
+// Zeilenweise zusammenführen: eigene Änderungen (abgehakt, neu, gelöscht) auf den Stand vom Server übertragen
+function mergeLines(base, local, server) {
+  const key = l => (/^[☐☑] /.test(l) ? `c:${l.slice(2)}` : `t:${l}`);
+  const count = arr => arr.reduce((m, l) => m.set(key(l), (m.get(key(l)) || 0) + 1), new Map());
+  const B = base.split('\n'), L = local.split('\n');
+  const out = server.split('\n');
+  const bState = new Map(B.map(l => [key(l), l]));
+  const bCount = count(B), lCount = count(L);
+  // Gelöscht: was im Stand davor war und bei mir fehlt
+  for (const [k, n] of bCount) {
+    let drop = n - (lCount.get(k) || 0);
+    for (let i = out.length - 1; drop > 0 && i >= 0; i--) if (key(out[i]) === k) { out.splice(i, 1); drop--; }
+  }
+  // Abgehakt bzw. wieder geöffnet
+  for (const l of L) {
+    const k = key(l), b = bState.get(k);
+    if (b !== undefined && b !== l && k.startsWith('c:')) { const i = out.findIndex(x => key(x) === k); if (i >= 0) out[i] = l; }
+  }
+  // Neu: hinter der Zeile einfügen, die bei mir davor steht
+  const seen = new Map();
+  L.forEach((l, j) => {
+    const k = key(l), c = (seen.get(k) || 0) + 1;
+    seen.set(k, c);
+    if (c <= (bCount.get(k) || 0)) return;
+    const prev = j > 0 ? key(L[j - 1]) : null;
+    const at = prev ? out.findIndex(x => key(x) === prev) : -1;
+    out.splice(at + 1 || (prev ? out.length : 0), 0, l);
+  });
+  const merged = out.join('\n');
+  return typeof sortLists === 'function' ? sortLists(merged) : merged;
 }
 
 // Was von anderen kommt, wird vor dem Speichern geprüft: nur gültige Werte, so wie die App sie selbst anlegt
@@ -787,6 +824,7 @@ function cleanShare(kind, d) {
   out.end = out.date && isDay(d.end) && d.end > out.date ? d.end : null;
   out.time = out.end ? null : validTime(d.time);
   out.loc = validLoc(d.loc);
+  out.details = typeof d.details === 'string' ? d.details.slice(0, 4000) : null;
   return out;
 }
 
@@ -805,6 +843,13 @@ async function applyShare(pid, kind, t, data) {
   }
   if (kind === 'entry' && t.entry) {
     const e = t.entry;
+    // Geteilte Details: bei der einladenden Person in details (nur wenn sie teilt), bei Eingeladenen getrennt in sdetails
+    const df = t.copy ? 'sdetails' : e.dShare ? 'details' : null;
+    if (df && (data.details != null || t.copy) && !eq(e[df] ?? (t.copy ? null : ''), data.details ?? (t.copy ? null : ''))) {
+      if (data.details == null) delete e[df]; else e[df] = data.details;
+      e[`${df}At`] = Date.now();
+      eChanged = true;
+    }
     for (const f of ['date', 'end', 'time', 'loc']) {
       if (f === 'date' && !data.date) continue;
       if (eq(e[f], data[f])) continue;
@@ -831,6 +876,7 @@ async function makeCopy(pid, s) {
     if (d.end && d.end > d.date) e.end = d.end;
     if (d.time) { e.time = d.time; e.timeAt = Date.now(); }
     if (d.loc) { e.loc = d.loc; e.locAt = Date.now(); }
+    if (d.details != null) { e.sdetails = d.details; e.sdetailsAt = Date.now(); }
     await DB.put('entries', e);
   }
 }

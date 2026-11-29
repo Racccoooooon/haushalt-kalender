@@ -57,8 +57,8 @@ const rangeRunning = e => isRange(e) && e.date <= todayIso() && todayIso() <= e.
 // Urlaub und Ferien auch in Zusammensetzungen („Sommerferien“), Reise und Kur nur am Wortanfang (nicht „Preise“, „Kurs“)
 const PAUSE_WORDS = /urlaub|ferien|holiday|vacation|(^|[^a-zäöüß])(reise|verreist|kur\b|trip\b)/i;
 const isPaused = ds => S.entries.some(e => (isRange(e) ? covers(e, ds) : e.date === ds) && noteById(e.noteId)?.pause);
-const isOverdue = e => (e.virtual ? e.vstate === 'overdue' : !isRange(e) && e.status === 'planned' && e.date < todayIso());
-const isMissed = e => e.virtual && e.vstate === 'missed';
+const isOverdue = e => (e.virtual ? e.vstate === 'overdue' : !isRange(e) && e.status === 'planned' && e.date < todayIso() && !e.missed);
+const isMissed = e => (e.virtual ? e.vstate === 'missed' : !!e.missed && e.status === 'planned');
 const statusClass = e => (eStatus(e) === 'done' ? 'done' : isOverdue(e) ? 'overdue' : isMissed(e) ? 'missed' : 'planned');
 const statusLabel = e => T(eStatus(e) === 'done' ? 'Erledigt' : isOverdue(e) ? 'Überfällig' : isMissed(e) ? 'Verpasst' : isRange(e) && e.date <= todayIso() ? 'Läuft' : 'Geplant');
 const statusRank = e => (isOverdue(e) ? 0 : isMissed(e) ? 3 : eStatus(e) === 'planned' ? 1 : 2);
@@ -247,6 +247,8 @@ const ICON = {
   plus: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
   back: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H5m6-6.5L4.5 12l6.5 6.5"/></svg>',
   map: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4.5 3.5 6.5v13L9 17.5l6 2 5.5-2v-13L15 6.5z"/><path d="M9 4.5v13M15 6.5v13"/></svg>',
+  note: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 3.5h8l4 4v11.5a1.5 1.5 0 0 1-1.5 1.5h-10.5a1.5 1.5 0 0 1-1.5-1.5v-14a1.5 1.5 0 0 1 1.5-1.5z"/><path d="M14 3.5V8h4.5M8.5 12.5h7M8.5 16h5"/></svg>',
+  book: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4.5A1.5 1.5 0 0 1 6.5 3H19v15.5H6.5A1.5 1.5 0 0 0 5 20z"/><path d="M5 20a1.5 1.5 0 0 0 1.5 1.5H19M9 7.5h6"/></svg>',
   pin: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-6.5-6-6.5-11a6.5 6.5 0 0 1 13 0c0 5-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.3"/></svg>',
 };
 
@@ -418,7 +420,7 @@ function renderApp() {
   const p = S.profile;
   appEl.innerHTML = `
     <header class="topbar">
-      <span class="topbar-title">${T({ calendar: 'Kalender', notes: 'Notizen', map: 'Karte' }[S.view])}</span>
+      <span class="topbar-title">${T({ calendar: 'Kalender', diary: 'Tagebuch', notes: 'Notizen', map: 'Karte' }[S.view])}</span>
       ${typeof bellHTML === 'function' ? bellHTML() : ''}
       <button class="avatar-btn" data-action="profile-menu" aria-label="${T('Profil {n}: Einstellungen und Backup', { n: esc(p.name) })}${backupDue() ? T(', Backup empfohlen') : ''}">${avatar(p)}${backupDue() ? '<i class="due-dot" aria-hidden="true"></i>' : ''}</button>
     </header>
@@ -426,6 +428,7 @@ function renderApp() {
     <main id="view" class="view view-${S.view}"></main>
     <nav class="tabbar" aria-label="${T('Bereiche')}">
       <button class="tab" data-action="tab" data-tab="calendar" aria-current="${S.view === 'calendar' ? 'page' : 'false'}">${ICON.cal}<span>${T('Kalender')}</span></button>
+      <button class="tab" data-action="tab" data-tab="diary" aria-current="${S.view === 'diary' ? 'page' : 'false'}">${ICON.book}<span>${T('Tagebuch')}</span></button>
       <button class="tab" data-action="tab" data-tab="notes" aria-current="${S.view === 'notes' ? 'page' : 'false'}">${ICON.list}<span>${T('Notizen')}</span></button>
       <button class="tab" data-action="tab" data-tab="map" aria-current="${S.view === 'map' ? 'page' : 'false'}">${ICON.map}<span>${T('Karte')}</span></button>
     </nav>`;
@@ -462,6 +465,7 @@ function renderView() {
   const el = $('#view');
   if (!el) return;
   if (S.view === 'map') { renderMap(el); return; }
+  if (S.view === 'diary') { if (!sheetOpen) renderDiaryView(el); return; }
   const y = window.scrollY;
   el.innerHTML = S.view === 'calendar' ? calendarHTML() : notesHTML();
   window.scrollTo(0, y);
@@ -473,7 +477,7 @@ function renderView() {
 function chip(e, { time = false, count = 1 } = {}) {
   const n = noteById(e.noteId);
   const t = time && timeOf(e) ? `<span class="chip-tm">${timeOf(e).from}</span>` : '';
-  return `<span class="chip ${statusClass(e)}${e.virtual ? ' rep' : ''}" style="--c:${colorOf(n.color)}">${t}<span class="chip-t">${esc(n.title)}</span>${count > 1 ? `<span class="chip-n">×${count}</span>` : ''}</span>`;
+  return `<span class="chip ${statusClass(e)}${e.virtual ? ' rep' : ''}" style="--c:${colorOf(n.color)}">${t}<span class="chip-t">${esc(n.title)}</span>${time ? detailsBadge(e) : ''}${count > 1 ? `<span class="chip-n">×${count}</span>` : ''}</span>`;
 }
 
 function groupSame(list) {
@@ -750,7 +754,7 @@ function notesHTML() {
         return `<li class="orow ${od ? 'overdue' : ''}" style="--c:${colorOf(n.color)}">
           ${isRange(e) ? '<span class="check-ph" aria-hidden="true"></span>' : `<button class="check" data-action="toggle-entry" data-id="${e.id}" aria-label="${T('{n} am {d}{t} als erledigt markieren', { n: esc(n.title), d: fmtShort(e.date), t: timeOf(e) ? T(' um {t}', { t: timeOf(e).from }) : '' })}">${ICON.check}</button>`}
           <button class="o-main" data-action="goto-day" data-date="${e.date}">
-            <span class="o-title"><i class="sw"></i>${esc(n.title)}${e.virtual ? `<span class="rep-ic" title="${T('Wiederkehrend')}">${ICON_REPEAT}<span class="sr">${T('wiederkehrend')}</span></span>` : ''}</span>
+            <span class="o-title"><i class="sw"></i>${esc(n.title)}${detailsBadge(e)}${e.virtual ? `<span class="rep-ic" title="${T('Wiederkehrend')}">${ICON_REPEAT}<span class="sr">${T('wiederkehrend')}</span></span>` : ''}</span>
             <span class="o-date">${isRange(e) ? (e.date <= todayIso() ? T('Läuft noch bis {w} {d}, noch {a} von {b} Tagen', { w: fmt(e.end, { weekday: 'short' }), d: fmtShort(e.end), a: dayDiff(e.end, todayIso()) + 1, b: spanDays(e) }) : T('Geplant für {s}, {n} Tage', { s: fmtSpan(e), n: spanDays(e) })) : `${T(od ? 'Überfällig seit' : 'Geplant für')} ${fmt(e.date, { weekday: 'short' })} ${fmtShort(e.date)}${timeOf(e) ? `, ${fmtTime(timeOf(e))}` : ''}`}</span>
           </button>
         </li>`;
@@ -839,7 +843,7 @@ function noteCard(n, ro) {
         <ul class="dlist">${es.length ? es.map(e => `
           <li class="drow ${statusClass(e)}">
             ${checkBtn(e, '')}
-            <button class="d-date" data-action="${isRange(e) ? 'edit-range' : 'goto-day'}" data-${isRange(e) ? `id="${e.id}"` : `date="${e.date}"`}${isRange(e) ? ` aria-label="${T('Zeitraum {r} bearbeiten', { r: sayRange(e) })}"` : ''}>${isRange(e) ? `<span class="nw">${fmtSpan(e)}</span><small class="d-span">${T('{n} Tage', { n: spanDays(e) })}</small>` : `<span class="nw">${fmt(e.date, { weekday: 'short' })} ${fmtShort(e.date)}${timeOf(e) ? `, ${fmtTime(timeOf(e))}` : ''}</span>`}${locLine(e.loc)}</button>
+            <button class="d-date" data-action="${isRange(e) ? 'edit-range' : 'goto-day'}" data-${isRange(e) ? `id="${e.id}"` : `date="${e.date}"`}${isRange(e) ? ` aria-label="${T('Zeitraum {r} bearbeiten', { r: sayRange(e) })}"` : ''}>${isRange(e) ? `<span class="nw">${fmtSpan(e)}</span><small class="d-span">${T('{n} Tage', { n: spanDays(e) })}</small>` : `<span class="nw">${fmt(e.date, { weekday: 'short' })} ${fmtShort(e.date)}${timeOf(e) ? `, ${fmtTime(timeOf(e))}` : ''}</span>`}${detailsBadge(e)}${locLine(e.loc)}</button>
             <span class="tag">${statusLabel(e)}</span>
             ${locBtn(e, n.title)}
             <button class="icon-btn sm" data-action="delete-entry" data-id="${e.id}" aria-label="${isRange(e) ? T('Zeitraum {r} löschen', { r: sayRange(e) }) : T('Datum {d} löschen', { d: fmtShort(e.date) })}" title="${T('Löschen')}">${ICON.trash}</button>
@@ -868,6 +872,9 @@ function relLabel(ds) {
 
 async function openDay(ds, keepReturn = false, tab = 'plan') {
   if (S.rec) stopRec();
+  flushDetails();
+  dictStop();
+  if (S.view === 'diary' && !sheetOpen) { flushDiary(); $('#view').innerHTML = ''; }
   if (!keepReturn) S.returnView = null;
   S.selected = ds;
   S.addStatus = ds <= todayIso() ? 'done' : 'planned';
@@ -907,8 +914,9 @@ async function openDay(ds, keepReturn = false, tab = 'plan') {
         </section>
         <section class="ssec" id="pane-diary" role="tabpanel" aria-labelledby="tab-diary" hidden>
           <h3 class="sr">${T('Tagebuch')}</h3>
+          ${listBar('diary-text')}
           <label class="sr" for="diary-text">${T('Tagebucheintrag')}</label>
-          <textarea id="diary-text" rows="5" placeholder="${T('Was war heute los?')}">${esc(di?.text || '')}</textarea>
+          <textarea id="diary-text" class="lt-ta" rows="5" placeholder="${T('Was war heute los?')}">${esc(di?.text || '')}</textarea>
           <p class="saved" id="saved-ind" aria-live="polite"></p>
           <div id="diary-loc"></div>
           <div id="media-area"></div>
@@ -939,12 +947,20 @@ function renderDayTasks() {
   if (!el) return;
   // Schon getippter Name einer neuen Notiz bleibt beim Neuzeichnen erhalten (z. B. nach Ändern von „Bis“)
   const typed = $('#day-new-title')?.value || '';
-  const focusId = el.contains(document.activeElement) ? document.activeElement.id : '';
+  const act = el.contains(document.activeElement) ? document.activeElement : null;
+  const focusId = act?.id || '';
+  // Ein gerade bearbeitetes Textfeld behält beim Neuzeichnen (z. B. nach Abgleich) Text und Cursor
+  const keep = act && act.tagName === 'TEXTAREA' ? { v: act.value, a: act.selectionStart, b: act.selectionEnd } : null;
   // Halb ausgefüllte Wiederholung bleibt beim Neuzeichnen erhalten
   const rf = S.addRecur && $('#add-recur-form');
   if (rf) S.addRecurVal = readRecur(new FormData(rf)) || { freq: '', start: S.selected };
   renderDayTasksInner(el);
-  if (focusId) $(`#${focusId}`)?.focus({ preventScroll: true });
+  const f = focusId && document.getElementById(focusId);
+  if (f) {
+    if (keep && f.value !== keep.v) { f.value = keep.v; fireInput(f); }
+    if (keep) f.setSelectionRange(keep.a, keep.b);
+    f.focus({ preventScroll: true });
+  }
   if (typed && $('#day-new-title') && S.selected === S.typedFor) $('#day-new-title').value = typed;
   S.typedFor = S.selected;
 }
@@ -961,11 +977,11 @@ function renderDayTasksInner(el) {
       const t = timeOf(e), editing = S.editEntry === e.id;
       return `<li class="drow ${statusClass(e)}${editing ? ' editing' : ''}" style="--c:${colorOf(n.color)}" data-row="${e.id}">
         ${checkBtn(e, `${esc(n.title)}: `)}
-        <button class="d-title" data-action="entry-edit" data-id="${e.id}" aria-expanded="${editing}" aria-label="${T('{n} bearbeiten', { n: esc(n.title) + (t ? `, ${fmtTime(t)}` : '') })}"><i class="sw"></i><span class="d-name">${t ? `<span class="d-time">${fmtTime(t)}</span>` : ''}${esc(n.title)}${isRange(e) ? `<small class="d-span">${fmtSpan(e)}, ${T('Tag {a} von {b}', { a: dayDiff(ds, e.date) + 1, b: spanDays(e) })}${n.pause ? T(' · Wiederholungen pausiert') : ''}</small>` : ''}${locLine(e.loc)}</span>${e.virtual ? `<span class="rep-ic" title="${T('Wiederkehrend')}">${ICON_REPEAT}<span class="sr">${T('wiederkehrend')}</span></span>` : ''}</button>
+        <button class="d-title" data-action="entry-edit" data-id="${e.id}" aria-expanded="${editing}" aria-label="${T('{n} bearbeiten', { n: esc(n.title) + (t ? `, ${fmtTime(t)}` : '') })}"><i class="sw"></i><span class="d-name">${t ? `<span class="d-time">${fmtTime(t)}</span>` : ''}${esc(n.title)}${isRange(e) ? `<small class="d-span">${fmtSpan(e)}, ${T('Tag {a} von {b}', { a: dayDiff(ds, e.date) + 1, b: spanDays(e) })}${n.pause ? T(' · Wiederholungen pausiert') : ''}</small>` : ''}${locLine(e.loc)}</span>${detailsBadge(e)}${e.virtual ? `<span class="rep-ic" title="${T('Wiederkehrend')}">${ICON_REPEAT}<span class="sr">${T('wiederkehrend')}</span></span>` : ''}</button>
         <span class="tag">${statusLabel(e)}</span>
         ${e.virtual ? '' : locBtn(e, n.title)}
         <button class="icon-btn sm" data-action="delete-entry" data-id="${e.id}" aria-label="${T(e.virtual ? '{n}: diesen Termin überspringen' : isRange(e) ? '{n}: ganzen Zeitraum löschen' : '{n} von diesem Tag entfernen', { n: esc(n.title) })}" title="${T(e.virtual ? 'Überspringen' : isRange(e) ? 'Ganzen Zeitraum löschen' : 'Von diesem Tag entfernen')}" data-kind="${e.virtual ? 'skip' : 'del'}">${isRange(e) ? ICON.trash : ICON.x}</button>
-      </li>${editing ? entryEditor(e, n) : ''}`;
+      </li>${editing ? entryEditor(e, n) : detailsPreview(e) ? `<li class="d-prev" style="--c:${colorOf(n.color)}">${detailsPreview(e)}</li>` : ''}`;
     }).join('')}</ul>` : `<p class="empty">${T('Für diesen Tag ist noch kein Termin eingetragen.')}</p>`}
     <div class="add-box">
       ${S.addEnd !== null || S.addRecur ? '' : `<div class="add-row">
@@ -1013,7 +1029,7 @@ function renderDayTasksInner(el) {
 function entryEditor(e, n) {
   if (isRange(e)) {
     return `<li class="d-edit"><p class="help">${T('Zeiträume über mehrere Tage haben keine Uhrzeit.')}</p>
-      <div class="d-edit-act">${shareBtn(e.id)}<button type="button" class="btn ghost sm" data-action="edit-range" data-id="${e.id}">${T('Zeitraum ändern')}</button></div>${noteActions(n)}</li>`;
+      <div class="d-edit-act">${shareBtn(e.id)}<button type="button" class="btn ghost sm" data-action="edit-range" data-id="${e.id}">${T('Zeitraum ändern')}</button></div>${detailsEditor(e, n)}${noteActions(n)}</li>`;
   }
   const t = timeOf(e);
   return `<li class="d-edit"><form data-submit="entry-time" data-id="${e.id}" novalidate>
@@ -1028,7 +1044,7 @@ function entryEditor(e, n) {
       ${t ? `<button type="button" class="btn ghost sm" data-action="entry-time-clear" data-id="${e.id}">${T('Ohne Uhrzeit')}</button>` : ''}
       <button class="btn primary sm">${T('Uhrzeit speichern')}</button>
     </div>
-  </form>${noteActions(n)}</li>`;
+  </form>${detailsEditor(e, n)}${noteActions(n)}</li>`;
 }
 
 // Dieselben Möglichkeiten wie unter „Notizen“: Notiz bearbeiten (Name, Farbe, Wiederholung), dort öffnen, löschen
@@ -1112,7 +1128,7 @@ function renderDayPlan() {
   const now = new Date(), nowMin = now.getHours() * 60 + now.getMinutes();
   keepPlanTop();
   const pad = h => `${String(h).padStart(2, '0')}:00`;
-  const chip = e => `<button class="dp-chip ${statusClass(e)}" data-action="plan-open" data-id="${e.id}" style="--c:${colorOf(noteById(e.noteId).color)}"><i class="sw"></i>${esc(name(e))}${isRange(e) ? `<small>${fmtSpan(e)}</small>` : ''}</button>`;
+  const chip = e => `<button class="dp-chip ${statusClass(e)}" data-action="plan-open" data-id="${e.id}" style="--c:${colorOf(noteById(e.noteId).color)}"><i class="sw"></i>${esc(name(e))}${detailsBadge(e)}${isRange(e) ? `<small>${fmtSpan(e)}</small>` : ''}</button>`;
   el.innerHTML = `
     <div class="dp-untimed">
       <span class="dp-ul">${T('Ohne Uhrzeit')}</span>
@@ -1128,13 +1144,14 @@ function renderDayPlan() {
           const n = noteById(it.e.noteId);
           const h = Math.max(((it.b - it.a) / 60) * HOUR_PX - 2, 20);
           // Spät am Abend (z. B. 23:45) nicht unten aus dem Raster ragen
-          return `<button class="dp-ev ${statusClass(it.e)}${h < 30 ? ' short' : ''}" data-action="plan-open" data-id="${it.e.id}" data-from="${it.t.from}" style="--c:${colorOf(n.color)};top:${Math.min((it.a / 60) * HOUR_PX + 1, 24 * HOUR_PX - h - 1)}px;height:${h}px;left:calc(52px + (100% - 56px) * ${it.col} / ${it.n});width:calc((100% - 56px) / ${it.n} - 3px)" aria-label="${esc(n.title)}, ${fmtTime(it.t)}, ${statusLabel(it.e)}. ${T('Bearbeiten')}"><b>${esc(n.title)}</b><small>${fmtTime(it.t)}</small></button>`;
+          return `<button class="dp-ev ${statusClass(it.e)}${h < 30 ? ' short' : ''}" data-action="plan-open" data-id="${it.e.id}" data-from="${it.t.from}" style="--c:${colorOf(n.color)};top:${Math.min((it.a / 60) * HOUR_PX + 1, 24 * HOUR_PX - h - 1)}px;height:${h}px;left:calc(52px + (100% - 56px) * ${it.col} / ${it.n});width:calc((100% - 56px) / ${it.n} - 3px)" aria-label="${esc(n.title)}, ${fmtTime(it.t)}, ${statusLabel(it.e)}. ${T('Bearbeiten')}"><b>${esc(n.title)}${detailsBadge(it.e)}</b><small>${fmtTime(it.t)}</small></button>`;
         }).join('')}
       </div>
     </div>
     <button class="dp-more down" data-action="plan-more" data-dir="down" hidden></button>
     </div>
-    <button class="btn soft sm dp-add" data-action="plan-add">${ICON.plus}${T('Termin hinzufügen')}</button>`;
+    <button class="btn soft sm dp-add" data-action="plan-add">${ICON.plus}${T('Termin hinzufügen')}</button>
+    ${planListsHTML(list)}`;
   // Beim Öffnen zum ersten Termin bzw. 7 Uhr scrollen (heute: kurz vor jetzt), danach den Scrollstand behalten
   const sc = $('#dp-scroll');
   if (!sc?.clientHeight) return;
@@ -1237,6 +1254,8 @@ function closeSheet() {
   sheetOpen = false;
   if (history.state?.hk === 'sheet') history.back();
   flushDiary();
+  flushDetails();
+  dictStop();
   if (S.rec) stopRec();
   sheetLayer.classList.remove('in');
   document.body.classList.remove('sheet-open');
@@ -1260,6 +1279,7 @@ function closeSheet() {
     renderApp();
     return;
   }
+  if (S.view === 'diary') $('#view').innerHTML = '';
   renderView();
   const target = ds && document.querySelector(`[data-date="${ds}"]`);
   if (target) target.focus({ preventScroll: true });
@@ -2340,7 +2360,7 @@ async function importBackup(file) {
   const noteMap = new Map();
   const notes = data.notes.map(n => { const id = uid(); noteMap.set(n.id, id); return { id, profileId: p.id, title: String(n.title || 'Ohne Namen').slice(0, 60), color: COLORS.some(c => c[0] === n.color) ? n.color : nextColor(), recur: validRecur(n.recur), recurPast: (Array.isArray(n.recurPast) ? n.recurPast.map(validRecur).filter(Boolean) : []), ...(n.pause === true ? { pause: true } : {}), createdAt: n.createdAt || Date.now() }; });
   const isDate = s => /^\d{4}-\d{2}-\d{2}$/.test(s);
-  const entries = data.entries.filter(e => noteMap.has(e.noteId) && isDate(e.date)).map(e => ({ id: uid(), profileId: p.id, noteId: noteMap.get(e.noteId), date: e.date, ...(isDate(e.end) && e.end > e.date ? { end: e.end } : {}), ...(validLoc(e.loc) ? { loc: validLoc(e.loc) } : {}), ...(!(isDate(e.end) && e.end > e.date) && validTime(e.time) ? { time: validTime(e.time), timeAt: e.timeAt || Date.now() } : {}), status: e.status === 'planned' ? 'planned' : 'done', ...(e.occ === true ? { occ: true } : {}), createdAt: e.createdAt || Date.now() }));
+  const entries = data.entries.filter(e => noteMap.has(e.noteId) && isDate(e.date)).map(e => ({ id: uid(), profileId: p.id, noteId: noteMap.get(e.noteId), date: e.date, ...(isDate(e.end) && e.end > e.date ? { end: e.end } : {}), ...(validLoc(e.loc) ? { loc: validLoc(e.loc) } : {}), ...(!(isDate(e.end) && e.end > e.date) && validTime(e.time) ? { time: validTime(e.time), timeAt: e.timeAt || Date.now() } : {}), status: e.status === 'planned' ? 'planned' : 'done', ...(e.occ === true ? { occ: true } : {}), ...(typeof e.details === 'string' && e.details.trim() ? { details: e.details.slice(0, DETAILS_MAX), detailsAt: e.detailsAt || Date.now() } : {}), createdAt: e.createdAt || Date.now() }));
   const diary = (data.diary || []).filter(d => isDate(d.date)).map(d => ({ id: `${p.id}|${d.date}`, profileId: p.id, date: d.date, text: String(d.text || ''), ...(validLoc(d.loc) ? { loc: validLoc(d.loc) } : {}), mediaCount: 0, updatedAt: d.updatedAt || Date.now() }));
   const diaryMap = new Map(diary.map(d => [d.date, d]));
   const media = [];
@@ -2711,7 +2731,7 @@ function mapHits(q) {
   const out = [];
   if (f !== 'diary') for (const e of S.entries) {
     const n = noteById(e.noteId), l = validLoc(e.loc);
-    if (n && hit(e.date, n.title, l?.name)) out.push({ kind: 'note', id: e.id, date: e.date, l, e, n });
+    if (n && hit(e.date, n.title, l?.name, e.details, e.sdetails)) out.push({ kind: 'note', id: e.id, date: e.date, l, e, n });
   }
   if (f !== 'notes') for (const d of S.diary.values()) {
     const l = validLoc(d.loc);
@@ -3504,6 +3524,455 @@ function shiftCal(dir) {
   renderView();
 }
 
+/* ---------- Listen im Text: abhakbare Punkte und Stichpunkte ---------- */
+// Gespeichert als normaler Text: „☐ “ offen, „☑ “ abgehakt, „• “ Stichpunkt. So bleibt alles lesbar, auch im Backup.
+const LT = { c0: '☐ ', c1: '☑ ', b: '• ' };
+const lineKind = l => (l.startsWith(LT.c0) ? 'c0' : l.startsWith(LT.c1) ? 'c1' : l.startsWith(LT.b) ? 'b' : 't');
+const isChk = k => k === 'c0' || k === 'c1';
+
+function listProgress(text) {
+  let done = 0, total = 0;
+  for (const l of (text || '').split('\n')) { const k = lineKind(l); if (isChk(k)) { total++; if (k === 'c1') done++; } }
+  return { done, total };
+}
+
+// Abhaken einer Zeile: Abgehakte rutschen innerhalb ihrer Liste nach unten, offene wieder nach oben
+function toggleLineText(text, i) {
+  const lines = text.split('\n');
+  const k = lineKind(lines[i] || '');
+  if (!isChk(k)) return text;
+  lines[i] = (k === 'c0' ? LT.c1 : LT.c0) + lines[i].slice(2);
+  return sortLists(lines.join('\n'));
+}
+
+// In jeder zusammenhängenden Liste: offene Punkte oben, abgehakte unten (Reihenfolge sonst unverändert)
+function sortLists(text) {
+  const lines = text.split('\n');
+  for (let a = 0; a < lines.length; a++) {
+    if (!isChk(lineKind(lines[a]))) continue;
+    let b = a;
+    while (b < lines.length - 1 && isChk(lineKind(lines[b + 1]))) b++;
+    const block = lines.slice(a, b + 1);
+    lines.splice(a, block.length, ...block.filter(l => lineKind(l) === 'c0'), ...block.filter(l => lineKind(l) === 'c1'));
+    a = b;
+  }
+  return lines.join('\n');
+}
+
+// Anzeige ohne Bearbeiten: Kästchen lassen sich direkt antippen
+function listHTML(text, src, id, { ro = false } = {}) {
+  const lines = (text || '').split('\n');
+  while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
+  return `<div class="lt-view">${lines.map((l, i) => {
+    const k = lineKind(l);
+    if (isChk(k)) return `<div class="lt-row lt-c${k === 'c1' ? ' on' : ''}">${ro ? `<span class="lt-box" role="img" aria-label="${T(k === 'c1' ? 'erledigt' : 'offen')}">${k === 'c1' ? ICON.check : ''}</span>` : `<button type="button" class="lt-box" data-action="list-check" data-src="${src}" data-id="${esc(id)}" data-line="${i}" aria-pressed="${k === 'c1'}" aria-label="${esc(l.slice(2) || T('Leerer Punkt'))}">${k === 'c1' ? ICON.check : ''}</button>`}<span class="lt-t">${esc(l.slice(2))}</span></div>`;
+    if (k === 'b') return `<div class="lt-row lt-b"><span class="lt-dot" aria-hidden="true">•</span><span class="lt-t">${esc(l.slice(2))}</span></div>`;
+    return l.trim() ? `<p class="lt-row lt-p">${esc(l)}</p>` : '<div class="lt-gap"></div>';
+  }).join('')}</div>`;
+}
+
+// Leiste über einem Textfeld: Liste, Stichpunkt, Diktieren
+const listBar = forId => `<div class="lt-bar" role="toolbar" aria-label="${T('Format')}">
+  <button type="button" class="btn soft sm" data-action="list-ins" data-k="c" data-for="${forId}"><span class="lt-ic" aria-hidden="true">☐</span>${T('Liste')}</button>
+  <button type="button" class="btn soft sm" data-action="list-ins" data-k="b" data-for="${forId}"><span class="lt-ic" aria-hidden="true">•</span>${T('Stichpunkt')}</button>
+  <button type="button" class="btn soft sm dict-btn" data-action="dictate" data-for="${forId}" aria-pressed="false">${ICON.mic}<span>${T('Diktieren')}</span></button>
+</div>`;
+
+const lineStartOf = (v, pos) => v.lastIndexOf('\n', pos - 1) + 1;
+const lineEndOf = (v, pos) => { const e = v.indexOf('\n', pos); return e < 0 ? v.length : e; };
+const fireInput = ta => ta.dispatchEvent(new Event('input', { bubbles: true }));
+
+// Zeilen der Auswahl zu Liste bzw. Stichpunkten machen, oder (wenn schon so) wieder zu Text
+function listInsert(ta, k) {
+  const v = ta.value, s = ta.selectionStart ?? v.length, e = ta.selectionEnd ?? s;
+  const a = lineStartOf(v, s), b = lineEndOf(v, e);
+  const lines = v.slice(a, b).split('\n');
+  const want = k === 'c' ? ['c0', 'c1'] : ['b'];
+  const all = lines.every(l => want.includes(lineKind(l)));
+  const out = lines.map(l => {
+    const body = lineKind(l) === 't' ? l : l.slice(2);
+    return all ? body : (k === 'c' ? (lineKind(l) === 'c1' ? LT.c1 : LT.c0) : LT.b) + body;
+  }).join('\n');
+  ta.focus({ preventScroll: true });
+  ta.setRangeText(out, a, b, 'end');
+  fireInput(ta);
+}
+
+// Beim Tippen: „- “ wird ein Stichpunkt, „[ ] “ ein Kästchen. Enter setzt die Liste fort, Enter in einer leeren Listenzeile beendet sie.
+document.addEventListener('input', ev => {
+  const ta = ev.target;
+  if (!ta.classList?.contains('lt-ta') || ev.isTrusted === false) return;
+  const v = ta.value, c = ta.selectionStart;
+  if (c !== ta.selectionEnd || !String(ev.inputType || '').startsWith('insert')) return;
+  // Zeilenumbruch: Liste fortsetzen bzw. beenden (Tastaturen melden ihn unterschiedlich, daher am Text erkennen)
+  if (v[c - 1] === '\n' && /^(insertLineBreak|insertParagraph|insertText)$/.test(ev.inputType) && (ev.data == null || ev.data === '\n')) {
+    const ps = lineStartOf(v, c - 1), prev = v.slice(ps, c - 1), k = lineKind(prev);
+    if (k === 't') return;
+    if (!prev.slice(2).trim()) ta.setRangeText('', ps, c, 'end'); // leere Listenzeile: Liste beenden
+    else ta.setRangeText(k === 'b' ? LT.b : LT.c0, c, c, 'end');
+    return;
+  }
+  // Abkürzung am Zeilenanfang, auch wenn die Tastatur mehrere Zeichen auf einmal einfügt
+  const ls = lineStartOf(v, c);
+  const m = v.slice(ls, c).match(/^(- |\* |\[ ?\] |\[[xX]\] )/);
+  if (!m) return;
+  const rep = m[1].startsWith('[') ? (/[xX]/.test(m[1]) ? LT.c1 : LT.c0) : LT.b;
+  ta.setRangeText(rep, ls, ls + m[1].length);
+  ta.setSelectionRange(c - m[1].length + rep.length, c - m[1].length + rep.length);
+}, true);
+
+// Im Textfeld selbst: Antippen des Kästchens am Zeilenanfang hakt ab
+document.addEventListener('click', ev => {
+  const ta = ev.target;
+  if (!ta.classList?.contains('lt-ta')) return;
+  const v = ta.value, c = ta.selectionStart;
+  if (c !== ta.selectionEnd) return;
+  const ls = lineStartOf(v, c);
+  if (c - ls > 1 || !isChk(lineKind(v.slice(ls, ls + 2)))) return;
+  const i = v.slice(0, ls).split('\n').length - 1;
+  ta.value = toggleLineText(v, i);
+  ta.setSelectionRange(c, c);
+  fireInput(ta);
+});
+// Beim Verlassen des Felds: neu geschriebene offene Punkte über die abgehakten sortieren
+document.addEventListener('focusout', ev => {
+  const ta = ev.target;
+  if (!ta.classList?.contains('lt-ta')) return;
+  const v = sortLists(ta.value);
+  if (v !== ta.value) { ta.value = v; fireInput(ta); }
+});
+// Textfelder wachsen mit dem Text mit (wo der Browser das nicht selbst per CSS kann)
+const FIELD_SIZING = window.CSS?.supports?.('field-sizing', 'content');
+function growTa(ta) {
+  if (FIELD_SIZING || !ta) return;
+  ta.style.height = 'auto';
+  ta.style.height = `${Math.min(ta.scrollHeight + 2, innerHeight * 0.7)}px`;
+}
+document.addEventListener('input', ev => { if (ev.target.classList?.contains('lt-ta')) growTa(ev.target); });
+document.addEventListener('focusin', ev => { if (ev.target.classList?.contains('lt-ta')) growTa(ev.target); });
+// Leisten-Knöpfe nehmen dem Textfeld nicht den Fokus (sonst wäre die Cursorposition weg)
+document.addEventListener('mousedown', ev => { if (ev.target.closest?.('.lt-bar button')) ev.preventDefault(); });
+
+/* ---------- Diktieren ---------- */
+// Spracherkennung des Browsers (Safari: Apple, Chrome: Google). Ohne sie hilft das Mikrofon der Tastatur.
+const DICT = { rec: null, ta: null, btn: null };
+const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+// Als App auf dem iPhone-Home-Bildschirm gibt es die Spracherkennung zwar, sie funktioniert dort aber nicht (WebKit-Bug 225298)
+const IOS_PWA = navigator.standalone === true;
+
+function dictStop() {
+  const d = DICT;
+  if (!d.rec) return;
+  try { d.rec.stop(); } catch {}
+  d.rec = null;
+  d.btn?.setAttribute('aria-pressed', 'false');
+  d.btn?.classList.remove('on');
+  const lbl = d.btn?.querySelector('span');
+  if (lbl) lbl.textContent = T('Diktieren');
+  $('.dict-live')?.remove();
+}
+
+async function dictate(btn) {
+  const ta = document.getElementById(btn.dataset.for);
+  if (!ta) return;
+  if (DICT.rec) { const same = DICT.ta === ta; dictStop(); if (same) return; }
+  if (IOS_PWA) { toast('In der App auf dem Home-Bildschirm geht Diktieren hier nicht. Tippe ins Textfeld und nutze das Mikrofon auf der Tastatur.'); ta.focus(); return; }
+  if (!SpeechRec) { toast('Diktieren geht in diesem Browser nicht. Tippe ins Textfeld und nutze das Mikrofon auf der Tastatur.'); ta.focus(); return; }
+  let pos = ta.selectionStart ?? ta.value.length;
+  // Beim ersten Mal vorher fragen: Die Sprache geht zur Umwandlung an den Browser-Anbieter
+  if (!store.get('hk.dictHint', false)) {
+    const ok = await confirmDialog({ title: 'Diktieren', text: 'Zum Diktieren schickt dein Browser die Sprache an seinen Anbieter (meist Apple oder Google), um sie in Text umzuwandeln. Die App selbst speichert keine Aufnahme.', ok: 'Verstanden, diktieren', danger: false });
+    if (!ok || !ta.isConnected) return;
+    store.set('hk.dictHint', true);
+  }
+  const rec = new SpeechRec();
+  rec.lang = lang() === 'en' ? 'en-US' : 'de-DE';
+  rec.continuous = true;
+  rec.interimResults = true;
+  // Eingefügt wird an der Cursorposition; jede fertige Passage hängt sich dahinter an
+  const live = document.createElement('p');
+  live.className = 'dict-live';
+  live.setAttribute('aria-live', 'polite');
+  live.textContent = T('Sprich jetzt …');
+  btn.closest('.lt-bar')?.after(live);
+  rec.onresult = ev => {
+    let interim = '';
+    for (let i = ev.resultIndex; i < ev.results.length; i++) {
+      const r = ev.results[i], t = r[0].transcript;
+      if (!r.isFinal) { interim += t; continue; }
+      const v = ta.value, before = v.slice(0, pos);
+      const sep = !before || /[\s]$/.test(before) ? '' : ' ';
+      const ins = sep + t.trim();
+      ta.setRangeText(ins, pos, pos, 'end');
+      pos += ins.length;
+      fireInput(ta);
+    }
+    live.textContent = interim || T('Sprich weiter oder tippe auf „Stopp“.');
+  };
+  rec.onerror = ev => {
+    if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') toast('Diktieren ist hier nicht erlaubt. Tippe ins Textfeld und nutze das Mikrofon auf der Tastatur.');
+    else if (ev.error === 'network') toast('Zum Diktieren braucht der Browser Internet.');
+    else if (ev.error !== 'no-speech' && ev.error !== 'aborted') toast('Das Diktieren wurde unterbrochen.');
+  };
+  rec.onend = () => { if (DICT.rec === rec) dictStop(); };
+  // Startet die Erkennung gar nicht, bleibt der Knopf nicht auf „Stopp“ hängen
+  let started = false;
+  rec.onstart = () => { started = true; };
+  setTimeout(() => { if (!started && DICT.rec === rec) { dictStop(); toast('Das Diktieren ließ sich nicht starten. Nutze das Mikrofon auf der Tastatur.'); } }, 5000);
+  try { rec.start(); } catch { toast('Das Diktieren ließ sich nicht starten.'); live.remove(); return; }
+  Object.assign(DICT, { rec, ta, btn });
+  btn.setAttribute('aria-pressed', 'true');
+  btn.classList.add('on');
+  btn.querySelector('span').textContent = T('Stopp');
+}
+
+/* ---------- Tagebuch-Reiter ---------- */
+// Für den Streak zählt ein Tag mit Text, Foto oder Sprachmemo (nur ein Standort zählt nicht)
+const hasText = t => !!(t || '').replace(/^(☐|☑|•) /gm, '').trim();
+const diaryCounts = ds => { const d = S.diary.get(ds); return !!d && (hasText(d.text) || d.mediaCount > 0); };
+
+function diaryStreak() {
+  const today = todayIso();
+  const todayDone = diaryCounts(today);
+  let cur = 0;
+  for (let d = todayDone ? new Date() : addDays(new Date(), -1); diaryCounts(iso(d)); d = addDays(d, -1)) cur++;
+  // Rekord: längste Folge aufeinanderfolgender Tage
+  const days = [...S.diary.keys()].filter(diaryCounts).sort();
+  let best = 0, run = 0, prev = null;
+  for (const ds of days) { run = prev && dayDiff(ds, prev) === 1 ? run + 1 : 1; best = Math.max(best, run); prev = ds; }
+  return { cur, best: Math.max(best, cur), todayDone };
+}
+
+function diaryStreakHTML() {
+  const { cur, best, todayDone } = diaryStreak();
+  const today = todayIso();
+  const dots = Array.from({ length: 14 }, (_, i) => iso(addDays(new Date(), i - 13)));
+  const status = todayDone ? T('Heute geschafft') : cur ? T('Heute noch offen') : best ? T('Schreib heute und starte neu') : T('Schreib heute den ersten Tag');
+  return `
+    <div class="streak${todayDone ? ' done' : ''}">
+      <div class="streak-top">
+        <span class="streak-fire" aria-hidden="true">🔥</span>
+        <p class="streak-num"><b>${cur}</b><span>${T(cur === 1 ? 'Tag am Stück' : 'Tage am Stück')}</span></p>
+        <p class="streak-side"><span class="streak-st">${status}</span><span class="streak-best">${T('Rekord: {n}', { n: best })}</span></p>
+      </div>
+      <div class="streak-dots" role="group" aria-label="${T('Die letzten 14 Tage')}">
+        ${dots.map(ds => `<button type="button" class="sdot${diaryCounts(ds) ? ' on' : ''}${ds === today ? ' today' : ''}${ds === S.diaryDay ? ' sel' : ''}" data-action="diary-day" data-date="${ds}" aria-label="${esc(fmtLong(ds))}: ${T(diaryCounts(ds) ? 'geschrieben' : 'nichts geschrieben')}"${ds === S.diaryDay ? ' aria-current="date"' : ''}><small aria-hidden="true">${esc(fmt(ds, { weekday: 'narrow' }))}</small><i><span>${parse(ds).getDate()}</span></i></button>`).join('')}
+      </div>
+    </div>`;
+}
+
+async function renderDiaryView(el) {
+  const ds = S.diaryDay || (S.diaryDay = S.diaryOpenedFor = todayIso());
+  // Schon offen für diesen Tag: nur den Streak auffrischen, das Textfeld nicht neu bauen (sonst springt der Cursor)
+  if ($('#diary-text', el)?.dataset.day === ds) {
+    const st = $('#diary-streak', el);
+    if (st) st.innerHTML = diaryStreakHTML();
+    return;
+  }
+  dictStop();
+  S.selected = ds;
+  S.dayMedia = await DB.mediaFor(S.profile.id, ds);
+  if (S.view !== 'diary' || S.diaryDay !== ds) return;
+  const di = S.diary.get(ds);
+  if (di && (di.mediaCount || 0) !== S.dayMedia.length) { di.mediaCount = S.dayMedia.length; await DB.put('diary', di); }
+  const today = todayIso();
+  el.innerHTML = `
+    <div id="diary-streak">${diaryStreakHTML()}</div>
+    <div class="diary-nav">
+      <button type="button" class="icon-btn" data-action="diary-shift" data-d="-1" aria-label="${T('Vorheriger Tag')}">${ICON.left}</button>
+      <label class="diary-date"><span class="diary-rel">${relLabel(ds)}</span><b>${esc(fmtLong(ds))}</b><input id="diary-pick" type="date" value="${ds}" max="${today}" aria-label="${T('Tag wählen')}"></label>
+      <button type="button" class="icon-btn" data-action="diary-shift" data-d="1" aria-label="${T('Nächster Tag')}"${ds >= today ? ' disabled' : ''}>${ICON.right}</button>
+    </div>
+    ${ds !== today ? `<button type="button" class="btn ghost sm diary-today" data-action="diary-day" data-date="${today}">${T('Zurück zu heute')}</button>` : ''}
+    <section class="diary-card" id="diary-card">
+      ${listBar('diary-text')}
+      <label class="sr" for="diary-text">${T('Tagebucheintrag')}</label>
+      <textarea id="diary-text" class="lt-ta" data-day="${ds}" rows="8" placeholder="${T(ds === today ? 'Was war heute los?' : 'Was war an dem Tag los?')}">${esc(di?.text || '')}</textarea>
+      <p class="saved" id="saved-ind" aria-live="polite"></p>
+      <div id="diary-loc"></div>
+      <div id="media-area"></div>
+    </section>`;
+  renderDiaryLoc();
+  renderMedia();
+  $('#diary-pick', el)?.addEventListener('change', ev => { if (ev.target.value) diaryGo(ev.target.value > today ? today : ev.target.value); });
+}
+
+async function diaryGo(ds, dir = 0) {
+  if (ds > todayIso()) return;
+  flushDiary();
+  if (S.rec) await stopRec();
+  S.diaryDay = ds;
+  const el = $('#view');
+  if (el && S.view === 'diary') await renderDiaryView(el);
+  if (dir) slideIn($('#diary-card'), dir);
+}
+
+// Den Tagebuch-Reiter verlassen: speichern und den Tag freigeben
+function leaveDiaryView() {
+  flushDiary();
+  dictStop();
+  if (S.rec) stopRec();
+  if (sheetLayer.hidden) S.selected = null;
+}
+
+/* ---------- Details zu einem Termin ---------- */
+// Pro einzelnem Termin. Ein wiederkehrender Termin wird dafür an diesem Tag zu einem echten Eintrag.
+const DETAILS_MAX = 4000;
+const detailsOf = e => (e && !e.virtual ? e.details || '' : '');
+// Geteilte Details eines Termins, zu dem man eingeladen ist (die eigenen privaten stehen getrennt in details)
+const sharedDetailsOf = e => (e && typeof e.sdetails === 'string' ? e.sdetails : null);
+
+function detailsBadge(e) {
+  const own = detailsOf(e), sh = sharedDetailsOf(e);
+  const text = [sh, own].filter(Boolean).join('\n');
+  if (!text.trim()) return `<span class="dt-badge" data-dt="${esc(e.id)}" hidden></span>`;
+  const { done, total } = listProgress(text);
+  return `<span class="dt-badge${total && done === total ? ' all' : ''}" data-dt="${esc(e.id)}" title="${T('Details')}">${ICON.note}${total ? `<span>${done}/${total}</span>` : ''}<span class="sr">${T('mit Details')}</span></span>`;
+}
+
+// Einen wiederkehrenden Termin an seinem Tag festhalten, damit er eigene Details bekommen kann
+async function materialize(id) {
+  if (!id.startsWith('v|')) return S.entries.find(x => x.id === id) || null;
+  const [, noteId, date] = id.split('|');
+  const n = noteById(noteId);
+  if (!n) return null;
+  // Schon festgehalten (z. B. ein zweites Speichern kurz hintereinander): denselben Eintrag nehmen
+  const had = S.entries.find(x => x.occ && x.noteId === noteId && x.date === date);
+  if (had) return had;
+  const v = virtualFor(n, date);
+  const e = { id: uid(), profileId: S.profile.id, noteId, date, status: 'planned', occ: true, createdAt: Date.now(), ...(v?.vstate === 'missed' ? { missed: true } : {}), ...(v?.time ? { time: v.time, timeAt: Date.now() } : {}) };
+  await DB.put('entries', e);
+  S.entries.push(e);
+  return e;
+}
+
+// Ausstehende Speicherungen je Termin und Feld (schneller Wechsel zwischen Feldern verliert nichts)
+const detailsPending = new Map();
+async function saveDetails(id, text, field = 'details') {
+  let e = await materialize(id);
+  if (!e) return null;
+  text = text.slice(0, DETAILS_MAX);
+  const at = field === 'sdetails' ? 'sdetailsAt' : 'detailsAt';
+  if ((e[field] || '') === text) return e;
+  if (text.trim() || field === 'sdetails') e[field] = text; else delete e[field];
+  e[at] = Date.now();
+  await DB.put('entries', e);
+  return e;
+}
+
+// Nacheinander speichern, damit ein wiederkehrender Termin nur einmal festgehalten wird
+let detailsChain = Promise.resolve();
+const queueDetails = fn => (detailsChain = detailsChain.then(fn, fn));
+
+function flushDetails() {
+  for (const [k, p] of detailsPending) {
+    clearTimeout(p.timer);
+    detailsPending.delete(k);
+    queueDetails(() => saveDetails(p.id, p.text, p.field));
+  }
+}
+
+document.addEventListener('input', ev => {
+  const ta = ev.target;
+  if (!ta.classList?.contains('dt-ta')) return;
+  const field = ta.dataset.field || 'details';
+  const key = `${ta.dataset.id}|${field}`;
+  clearTimeout(detailsPending.get(key)?.timer);
+  const p = { id: ta.dataset.id, text: ta.value, field };
+  const ind = ta.nextElementSibling?.classList.contains('dt-saved') ? ta.nextElementSibling : null;
+  if (ind) ind.textContent = T('Wird gespeichert …');
+  p.timer = setTimeout(() => queueDetails(async () => {
+    if (detailsPending.get(key) !== p) return;
+    detailsPending.delete(key);
+    const e = await saveDetails(p.id, p.text, p.field);
+    if (!e) return;
+    // Aus einem wiederkehrenden Termin wurde ein echter: Feld und Bearbeiten zeigen ab jetzt auf ihn
+    if (p.id !== e.id) {
+      document.querySelectorAll(`[data-id="${CSS.escape(p.id)}"]`).forEach(x => { x.dataset.id = e.id; });
+      if (S.editEntry === p.id) S.editEntry = e.id;
+    }
+    if (ind) ind.innerHTML = `${ICON.check}${T('Gespeichert')}`;
+    // Zähler wie „2/3“ gleich mitziehen, auch im offenen Tagesfenster
+    document.querySelectorAll(`.dt-badge[data-dt="${CSS.escape(p.id)}"], .dt-badge[data-dt="${CSS.escape(e.id)}"]`).forEach(b => { b.outerHTML = detailsBadge(e); });
+    renderView();
+    if (p.field === 'sdetails' || e.dShare) sharePush();
+  }), 500);
+  detailsPending.set(key, p);
+});
+
+const sharePush = () => { if (typeof cloudSoon === 'function') cloudSoon(1500); };
+
+// Bearbeiten der Details unter einem Termin (im aufgeklappten Termin)
+function detailsEditor(e, n) {
+  const id = e.id;
+  const sh = sharedDetailsOf(e);
+  const copy = !!n.shared && !!e.shared;
+  const owner = !copy && !!e.share;
+  const canEditShared = copy && !!n.shared.edit;
+  return `<div class="dt-edit">
+    ${copy && sh !== null ? `
+      <p class="dt-h">${T('Geteilte Details von {n}', { n: esc(n.shared.owner || '') })}</p>
+      ${canEditShared ? `${listBar(`dts-${id}`)}<textarea id="dts-${id}" class="lt-ta dt-ta" data-id="${id}" data-field="sdetails" rows="4" maxlength="${DETAILS_MAX}">${esc(sh)}</textarea><p class="saved dt-saved" aria-live="polite"></p>`
+        : `${listHTML(sh, 'sdetails', id, { ro: true })}<p class="help">${T('Ändern und Abhaken darf nur, wem „Darf ändern“ erlaubt wurde.')}</p>`}
+      <p class="dt-h">${T('Deine privaten Details')}</p>` : `<p class="dt-h">${T('Details')}</p>`}
+    ${listBar(`dt-${id}`)}
+    <label class="sr" for="dt-${id}">${T('Details zu {n}', { n: esc(n.title) })}</label>
+    <textarea id="dt-${id}" class="lt-ta dt-ta" data-id="${id}" data-field="details" rows="4" maxlength="${DETAILS_MAX}" placeholder="${T('z. B. Tagesordnung, Fragen oder eine Einkaufsliste')}">${esc(detailsOf(e))}</textarea>
+    <p class="saved dt-saved" aria-live="polite"></p>
+    ${owner ? `<label class="share-edit dt-share"><input type="checkbox" data-action="details-share" data-id="${id}" ${e.dShare ? 'checked' : ''}><span>${T('Details mit Eingeladenen teilen')}</span></label>
+      <p class="help">${T(e.dShare ? 'Alle Eingeladenen sehen diese Details. Wer „Darf ändern“ hat, kann sie auch bearbeiten und abhaken.' : 'Aus: Nur du siehst diese Details.')}</p>` : ''}
+  </div>`;
+}
+
+// Vorschau in der Terminzeile: Kästchen direkt abhakbar
+function detailsPreview(e) {
+  if (e.virtual) return '';
+  const sh = sharedDetailsOf(e), own = detailsOf(e);
+  const n = noteById(e.noteId);
+  const shOk = sh && sh.trim();
+  if (!shOk && !own.trim()) return '';
+  const canSh = !!n?.shared?.edit;
+  return `<div class="dt-prev">${shOk ? listHTML(sh, 'sdetails', e.id, { ro: !canSh }) : ''}${own.trim() ? listHTML(own, 'details', e.id) : ''}</div>`;
+}
+
+async function listCheck(el) {
+  const { src, id } = el.dataset, i = Number(el.dataset.line);
+  if (src === 'diary') {
+    const ta = $('#diary-text');
+    if (!ta) return;
+    ta.value = toggleLineText(ta.value, i);
+    fireInput(ta);
+    return;
+  }
+  const e = S.entries.find(x => x.id === id);
+  if (!e) return;
+  const field = src === 'sdetails' ? 'sdetails' : 'details';
+  await saveDetails(id, toggleLineText(e[field] || '', i), field);
+  if (field === 'sdetails' || e.dShare) sharePush();
+  refreshAll();
+}
+
+async function setDetailsShare(id, on) {
+  const e = S.entries.find(x => x.id === id);
+  if (!e) return;
+  if (on) e.dShare = true; else delete e.dShare;
+  e.dShareAt = Date.now();
+  await DB.put('entries', e);
+  sharePush();
+  refreshAll();
+  toast(T(on ? 'Details werden jetzt mit den Eingeladenen geteilt' : 'Details sind jetzt wieder privat'));
+}
+
+// Listen eines Tages im Tagesplan: abhaken, ohne den Termin zu öffnen
+function planListsHTML(list) {
+  const withLists = list.filter(e => !e.virtual && listProgress([sharedDetailsOf(e), detailsOf(e)].filter(Boolean).join('\n')).total);
+  if (!withLists.length) return '';
+  return `<div class="dp-lists">${withLists.map(e => {
+    const n = noteById(e.noteId);
+    return `<div class="dp-list" style="--c:${colorOf(n.color)}"><p class="dp-list-h"><i class="sw"></i>${esc(n.title)}${detailsBadge(e)}</p>${detailsPreview(e)}</div>`;
+  }).join('')}</div>`;
+}
+
 /* ---------- Ereignisse ---------- */
 
 const actions = {
@@ -3523,7 +3992,21 @@ const actions = {
   'pin-key': el => pinKey(el.dataset.k),
   'pin-del': () => { S.pinInput = S.pinInput.slice(0, -1); updatePinDots(); },
   'to-profiles': async () => { S.lockTarget = null; S.pinInput = ''; await loadProfiles(); S.screen = 'profiles'; render(); },
-  tab: el => { S.view = el.dataset.tab; store.set('hk.view', S.view); renderApp(); window.scrollTo(0, 0); },
+  tab: el => {
+    if (S.view === 'diary') leaveDiaryView();
+    // Der Tagebuch-Reiter öffnet immer mit heute
+    if (el.dataset.tab === 'diary') S.diaryDay = S.diaryOpenedFor = todayIso();
+    S.view = el.dataset.tab;
+    store.set('hk.view', S.view);
+    renderApp();
+    window.scrollTo(0, 0);
+  },
+  'list-ins': el => { const ta = document.getElementById(el.dataset.for); if (ta) listInsert(ta, el.dataset.k); },
+  'list-check': el => listCheck(el),
+  dictate: el => dictate(el),
+  'diary-day': el => diaryGo(el.dataset.date, el.dataset.date < S.diaryDay ? -1 : el.dataset.date > S.diaryDay ? 1 : 0),
+  'diary-shift': el => diaryGo(iso(addDays(parse(S.diaryDay), Number(el.dataset.d))), Number(el.dataset.d)),
+  'details-share': el => setDetailsShare(el.dataset.id, el.checked),
   'cal-mode': el => {
     S.calMode = el.dataset.mode;
     store.set('hk.calMode', S.calMode);
@@ -3685,6 +4168,7 @@ const actions = {
     f?.focus({ preventScroll: true });
   },
   'entry-edit': el => {
+    flushDetails();
     S.editEntry = S.editEntry === el.dataset.id ? null : el.dataset.id;
     renderDayTasks();
     // Der Fokus bleibt auf dem Termin: nicht gleich ins Uhrzeitfeld springen (öffnet auf dem Handy sonst die Zeitauswahl)
@@ -4019,6 +4503,8 @@ document.addEventListener('touchstart', e => {
   } else if (S.view === 'calendar') {
     if (t.closest('#cal-picker')) { kind = 'picker'; el = $('#cal-picker'); }
     else if (t.closest('#cal-body')) { kind = 'cal'; el = $('#cal-body'); }
+  } else if (S.view === 'diary') {
+    if (t.closest('.diary-card, .diary-nav') && !t.closest('.lt-bar, audio, .photos')) { kind = 'diary'; el = $('#diary-card'); }
   } else if (S.view === 'notes') {
     const row = t.closest('.note .dlist .drow');
     if (row) { kind = 'row'; el = row; }
@@ -4049,7 +4535,7 @@ document.addEventListener('touchmove', e => {
     if (g.kind !== 'picker') g.el.style.transition = 'none';
   }
   g.dx = dx; g.dy = dy;
-  if (g.kind === 'cal' || g.kind === 'day') {
+  if (g.kind === 'cal' || g.kind === 'day' || g.kind === 'diary') {
     g.el.style.transform = `translateX(${dx}px)`;
   } else if (g.kind === 'head' && g.lock === 'h') {
     $('.sheet-body', sheetLayer).style.transform = `translateX(${dx}px)`;
@@ -4086,6 +4572,13 @@ function endGesture(cancelled) {
     g.el.style.transition = 'transform .16s ease-in';
     g.el.style.transform = `translateX(${-dir * w}px)`;
     setTimeout(() => { shiftCal(dir); animateCal(dir); }, 150);
+  } else if (g.kind === 'diary') {
+    // Nach links = nächster Tag (nicht über heute hinaus), nach rechts = Tag davor
+    const next = iso(addDays(parse(S.diaryDay), dir));
+    if (!far || next > todayIso()) return snap(g.el);
+    g.el.style.transition = 'none';
+    g.el.style.transform = '';
+    diaryGo(next, dir);
   } else if (g.kind === 'picker') {
     if (Math.abs(g.dx) > 40 && !cancelled) actions['pick-shift']({ dataset: { d: String(dir) } });
   } else if (g.kind === 'day' || (g.kind === 'head' && g.lock === 'h')) {
@@ -4165,17 +4658,23 @@ document.addEventListener('keydown', e => {
 }, true);
 
 // Automatisch sperren nach 2 Minuten im Hintergrund
-window.addEventListener('pagehide', flushDiary);
+window.addEventListener('pagehide', () => { flushDiary(); flushDetails(); });
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     S.hiddenAt = Date.now();
     flushDiary();
+    flushDetails();
+    dictStop();
     if (S.profile?.pin) document.body.classList.add('privacy');
     return;
   }
   document.body.classList.remove('privacy');
   if (S.screen === 'app' && S.profile?.pin && S.hiddenAt && Date.now() - S.hiddenAt > AUTO_LOCK_MS) lockNow();
-  else if (S.screen === 'app') renderView(); // „heute“ kann sich geändert haben
+  else if (S.screen === 'app') {
+    // Tagebuch über Mitternacht offen gelassen: wieder auf heute springen (nicht, wenn gerade getippt wird)
+    if (S.view === 'diary' && S.diaryDay === S.diaryOpenedFor && S.diaryOpenedFor !== todayIso() && document.activeElement?.id !== 'diary-text') S.diaryDay = S.diaryOpenedFor = todayIso();
+    renderView(); // „heute“ kann sich geändert haben
+  }
 });
 
 /* ---------- Start ---------- */
