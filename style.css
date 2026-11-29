@@ -1481,3 +1481,7 @@ body:has(#fab-slot .fab) .view { padding-bottom: calc(var(--tabbar-h) + var(--sa
 /* Uhrzeit- und Datumsfelder: weißer Grund mit hellgrauem Rand, damit sie sich vom grün getönten Bearbeiten-Bereich abheben */
 input[type=time], input[type=date] { background-color: var(--surface); border-color: var(--line-strong); }
 input[type=time]:focus, input[type=date]:focus { border-color: var(--accent-fill); }
+
+/* PIN: „Angemeldet bleiben“ unter den Punkten */
+.lock .stay-row { align-items: center; margin: -12px 0 22px; font-size: 15px; color: var(--ink-2); text-align: left; }
+.lock .stay-row input { margin-top: 0; }

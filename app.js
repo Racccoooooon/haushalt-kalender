@@ -413,6 +413,7 @@ function renderLock() {
       <h1 class="lock-name">${esc(p.name)}</h1>
       <p class="lock-hint" id="lock-hint">${blocked ? T('Zu viele Versuche. Warte kurz und versuch es dann nochmal.') : T('Gib deine {n}-stellige PIN ein.', { n: pinLen(p) })}</p>
       <div class="pin-dots" id="pin-dots" aria-hidden="true">${Array.from({ length: pinLen(p) }, (_, i) => i).map(i => `<span class="${i < S.pinInput.length ? 'on' : ''}"></span>`).join('')}</div>
+      <label class="check-row stay-row"><input type="checkbox" id="stay-in" ${S.stayIn ? 'checked' : ''}><span>${T('Auf diesem Gerät angemeldet bleiben')}</span></label>
       <div class="pinpad" role="group" aria-label="${T('Ziffernblock')}">
         ${keys.map(k => k === '' ? '<span></span>' : k === 'del'
           ? `<button class="pkey fn" data-action="pin-del" aria-label="${T('Letzte Ziffer löschen')}">${ICON.back}</button>`
@@ -2133,7 +2134,7 @@ async function newProfileDialog() {
 async function pickProfile(id) {
   const p = S.profiles.find(x => x.id === id);
   if (!p) return;
-  if (p.pin) { S.lockTarget = p; S.pinInput = ''; S.screen = 'lock'; render(); return; }
+  if (p.pin && !stays(p.id)) { S.lockTarget = p; S.pinInput = ''; S.stayIn = false; S.screen = 'lock'; render(); return; }
   await enterProfile(p);
 }
 
@@ -2166,7 +2167,12 @@ async function pinKey(k) {
     $('#lock-hint').textContent = T('Die PIN kann hier nicht geprüft werden. Öffne die App über ihre sichere Adresse (HTTPS) oder diesen Computer.');
     return;
   }
-  if (ok) { setPinState(pid, { fails: 0, until: 0 }); await enterProfile(S.lockTarget); return; }
+  if (ok) {
+    setPinState(pid, { fails: 0, until: 0 });
+    setStay(pid, !!$('#stay-in')?.checked);
+    await enterProfile(S.lockTarget);
+    return;
+  }
   const st = pinState(pid);
   st.fails++;
   S.pinInput = '';
@@ -2176,6 +2182,7 @@ async function pinKey(k) {
   dots.classList.add('shake');
   updatePinDots();
   if (st.fails >= 5) {
+    S.stayIn = !!$('#stay-in')?.checked;
     setPinState(pid, { fails: 0, until: Date.now() + 30000 });
     renderLock();
     setTimeout(() => { if (S.screen === 'lock') renderLock(); }, 30000);
@@ -2184,6 +2191,10 @@ async function pinKey(k) {
     $('#lock-hint').textContent = T('Falsche PIN. Versuch es nochmal.');
   }
 }
+
+// „Angemeldet bleiben“: gilt nur für dieses Gerät, die PIN wird dann beim Öffnen nicht mehr abgefragt
+const stays = pid => store.get(`hk.stay.${pid}`, false) === true;
+function setStay(pid, on) { if (on) store.set(`hk.stay.${pid}`, true); else store.del(`hk.stay.${pid}`); }
 
 function pinState(pid) { return store.get(`hk.pin.${pid}`, { fails: 0, until: 0 }); }
 function setPinState(pid, st) { store.set(`hk.pin.${pid}`, st); }
@@ -2195,6 +2206,8 @@ function updatePinDots() {
 
 async function lockNow() {
   if (!S.profile?.pin) return;
+  setStay(S.profile.id, false);
+  S.stayIn = false;
   if (typeof cloudFlush === 'function') cloudFlush();
   await stopRec();
   closeSheet();
@@ -2218,7 +2231,7 @@ function profileMenu() {
       <div class="menu-head">${avatar(p, 'lg')}<div><p class="menu-name">${esc(p.name)}</p><p class="menu-sub">${p.pin ? T('Mit PIN geschützt') : T('Ohne PIN')}</p></div></div>
       <div class="menu-group">
         <button class="mitem" data-action="switch-profile">${T('Profil wechseln')}</button>
-        ${p.pin ? `<button class="mitem" data-action="lock-now">${T('Jetzt sperren')}</button>` : ''}
+        ${p.pin ? `<button class="mitem" data-action="lock-now">${T(stays(p.id) ? 'Abmelden (PIN wieder abfragen)' : 'Jetzt sperren')}</button>` : ''}
       </div>
       <div class="menu-group">
         <div class="mitem lang-row"><span>Sprache / Language</span><div class="seg sm">${['de', 'en'].map(l => `<button type="button" data-action="set-lang" data-lang="${l}" aria-pressed="${lang() === l}">${l === 'de' ? 'Deutsch' : 'English'}</button>`).join('')}</div></div>
@@ -2324,6 +2337,7 @@ async function removeProfile(p, { undo }) {
   await DB.replaceProfileData(p.id);
   store.del('hk.lastProfile');
   store.del(`hk.pin.${p.id}`);
+  setStay(p.id, false);
   S.profile = null;
   S.lockTarget = null;
   await loadProfiles();
@@ -4803,7 +4817,7 @@ document.addEventListener('visibilitychange', () => {
     return;
   }
   document.body.classList.remove('privacy');
-  if (S.screen === 'app' && S.profile?.pin && S.hiddenAt && Date.now() - S.hiddenAt > AUTO_LOCK_MS) lockNow();
+  if (S.screen === 'app' && S.profile?.pin && !stays(S.profile.id) && S.hiddenAt && Date.now() - S.hiddenAt > AUTO_LOCK_MS) lockNow();
   else if (S.screen === 'app') {
     // Tagebuch über Mitternacht offen gelassen: wieder auf heute springen (nicht, wenn gerade getippt wird)
     if (S.view === 'diary' && S.diaryDay === S.diaryOpenedFor && S.diaryOpenedFor !== todayIso() && document.activeElement?.id !== 'diary-text') S.diaryDay = S.diaryOpenedFor = todayIso();
@@ -4824,7 +4838,7 @@ async function init() {
   await loadProfiles();
   // Mehrere Profile auf dem Gerät: erst auswählen lassen. Nur bei einem einzigen geht es direkt weiter.
   const last = S.profiles.length === 1 ? S.profiles.find(p => p.id === store.get('hk.lastProfile', null)) : null;
-  if (last && !last.pin) await enterProfile(last);
+  if (last && (!last.pin || stays(last.id))) await enterProfile(last);
   else if (last && last.pin) {
     S.lockTarget = last;
     S.screen = 'lock';

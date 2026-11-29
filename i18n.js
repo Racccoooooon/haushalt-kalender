@@ -238,6 +238,8 @@ const EN = {
  "Jetzt nur noch am {d}": "Now only on {d}",
  "Jetzt sichern": "Back up now",
  "Jetzt sperren": "Lock now",
+ "Auf diesem Gerät angemeldet bleiben": "Stay signed in on this device",
+ "Abmelden (PIN wieder abfragen)": "Sign out (ask for PIN again)",
  "Jetzt:": "Now:",
  "KW": "Wk",
  "KW {n}": "Week {n}",
