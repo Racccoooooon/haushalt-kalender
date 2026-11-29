@@ -1124,3 +1124,11 @@ button.lt-box::after { content: ""; position: absolute; inset: -10px; }
 
 /* Textfelder mit Listen wachsen mit dem Text mit */
 textarea.lt-ta { field-sizing: content; max-height: 70vh; }
+
+/* Lange Listen: Pfeil in der Mitte zum Aufklappen */
+.more-toggle { display: flex; align-items: center; justify-content: center; gap: 6px; margin: 10px auto 0; min-height: 44px; padding: 0 16px; border-radius: 999px; background: none; color: var(--muted); font-size: 14px; font-weight: 600; }
+.more-toggle:hover { color: var(--ink); }
+.more-n { min-width: 22px; height: 22px; padding: 0 6px; display: inline-grid; place-items: center; border-radius: 999px; background: var(--surface-2); color: var(--ink-2); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.more-toggle .chev { transition: transform .2s; }
+.more-toggle.open .chev { transform: rotate(180deg); }
+@media (prefers-reduced-motion: reduce) { .more-toggle .chev { transition: none; } }

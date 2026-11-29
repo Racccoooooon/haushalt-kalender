@@ -745,10 +745,21 @@ function calendarHTML() {
 
 /* ---------- Notizen ---------- */
 
+// Pfeil in der Mitte zum Auf- und Zuklappen einer langen Liste
+const moreToggle = (key, open, n) => `<button type="button" class="more-toggle${open ? ' open' : ''}" data-action="more-toggle" data-k="${key}" aria-expanded="${open}">
+  ${open ? `<span>${T('Weniger anzeigen')}</span>` : `<span class="more-n">${n}</span><span>${T('weitere anzeigen')}</span>`}<span class="chev" aria-hidden="true">${ICON.down}</span></button>`;
+const OPEN_MAX = 6, NOTES_MAX = 5;
+
 function notesHTML() {
-  const open = [...S.entries.filter(e => eStatus(e) === 'planned' && noteById(e.noteId)), ...recurringOpen()].sort((a, b) => statusRank(a) - statusRank(b) || a.date.localeCompare(b.date) || byTime(a, b));
+  const all = [...S.entries.filter(e => eStatus(e) === 'planned' && noteById(e.noteId)), ...recurringOpen()];
+  // Überfälliges immer ganz oben, danach höchstens 6, die gerade laufen oder als Nächstes kommen
+  const byDate = (a, b) => a.date.localeCompare(b.date) || byTime(a, b);
+  const overdueL = all.filter(isOverdue).sort(byDate);
+  const upcoming = all.filter(e => !isOverdue(e)).sort(byDate);
+  const open = [...overdueL, ...upcoming];
+  const openShown = [...overdueL, ...(S.moreOpen ? upcoming : upcoming.slice(0, OPEN_MAX))];
   const openList = open.length
-    ? `<ul class="olist">${open.map(e => {
+    ? `<ul class="olist">${openShown.map(e => {
         const n = noteById(e.noteId);
         const od = isOverdue(e);
         return `<li class="orow ${od ? 'overdue' : ''}" style="--c:${colorOf(n.color)}">
@@ -758,23 +769,27 @@ function notesHTML() {
             <span class="o-date">${isRange(e) ? (e.date <= todayIso() ? T('Läuft noch bis {w} {d}, noch {a} von {b} Tagen', { w: fmt(e.end, { weekday: 'short' }), d: fmtShort(e.end), a: dayDiff(e.end, todayIso()) + 1, b: spanDays(e) }) : T('Geplant für {s}, {n} Tage', { s: fmtSpan(e), n: spanDays(e) })) : `${T(od ? 'Überfällig seit' : 'Geplant für')} ${fmt(e.date, { weekday: 'short' })} ${fmtShort(e.date)}${timeOf(e) ? `, ${fmtTime(timeOf(e))}` : ''}`}</span>
           </button>
         </li>`;
-      }).join('')}</ul>`
+      }).join('')}</ul>${upcoming.length > OPEN_MAX ? moreToggle('open', !!S.moreOpen, upcoming.length - OPEN_MAX) : ''}`
     : `<p class="empty">${T('Nichts offen. Wenn du eine Notiz als „geplant“ einträgst, erscheint sie hier, bis du sie abhakst.')}</p>`;
 
   const list = S.notes.length
-    ? `<div class="nlist">${(ro => S.notes.map(n => noteCard(n, ro)).join(''))(recurringOpen())}</div>`
+    ? `<div class="nlist">${(ro => notesShown().map(n => noteCard(n, ro)).join(''))(recurringOpen())}</div>${S.notes.length > NOTES_MAX ? moreToggle('notes', notesAllShown(), S.notes.length - NOTES_MAX) : ''}`
     : `<div class="empty-card"><p class="empty-title">${T('Noch keine Notizen')}</p><p>${T('Leg eine Notiz an, zum Beispiel „Bettwäsche gewechselt“. Danach trägst du die Tage ein, an denen du es gemacht hast. Jeder Tag erscheint im Kalender.')}</p><button class="btn primary" data-action="new-note">${ICON.plus}${T('Erste Notiz anlegen')}</button></div>`;
 
   return `
     <section class="sec">
-      <div class="sec-head"><h2>${T('Offen')}</h2>${open.length ? `<span class="count">${open.length}</span>` : ''}</div>
+      <div class="sec-head"><h2>${T('Offen')}</h2>${open.length ? `<span class="count">${open.length}</span>` : ''}${S.notes.length ? `<button class="btn primary sm" data-action="new-note">${ICON.plus}${T('Neue Notiz')}</button>` : ''}</div>
       ${openList}
     </section>
     <section class="sec">
-      <div class="sec-head"><h2>${T('Deine Notizen')}</h2>${S.notes.length ? `<button class="btn primary sm" data-action="new-note">${ICON.plus}${T('Neue Notiz')}</button>` : ''}</div>
+      <div class="sec-head"><h2>${T('Deine Notizen')}</h2>${S.notes.length ? `<span class="count">${S.notes.length}</span>` : ''}</div>
       ${list}
     </section>`;
 }
+
+// Eine aufgeklappte Notiz hinter dem Pfeil bleibt sichtbar
+const notesAllShown = () => !!S.notesMore || S.notes.findIndex(n => n.id === S.openNote) >= NOTES_MAX;
+const notesShown = () => (notesAllShown() ? S.notes : S.notes.slice(0, NOTES_MAX));
 
 // Abhak-Knopf. Ein vergangener Zeitraum ist automatisch erledigt und lässt sich nicht umschalten.
 function checkBtn(e, who) {
@@ -3989,6 +4004,13 @@ const actions = {
     store.set('hk.view', S.view);
     renderApp();
     window.scrollTo(0, 0);
+  },
+  'more-toggle': el => {
+    if (el.dataset.k === 'open') S.moreOpen = !S.moreOpen;
+    else { S.notesMore = !notesAllShown(); if (!S.notesMore && S.notes.findIndex(n => n.id === S.openNote) >= NOTES_MAX) S.openNote = null; }
+    renderView();
+    const b = document.querySelector(`.more-toggle[data-k="${el.dataset.k}"]`);
+    b?.focus({ preventScroll: true });
   },
   'list-ins': el => { const ta = document.getElementById(el.dataset.for); if (ta) listInsert(ta, el.dataset.k); },
   'list-check': el => listCheck(el),

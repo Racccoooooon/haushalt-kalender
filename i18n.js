@@ -848,6 +848,8 @@ const EN = {
  "Alle Punkte sind abgehakt. Termin „{n}“ auch abhaken?": "All items are checked. Mark “{n}” as done too?",
  "Termin abhaken": "Mark as done",
  "Noch nicht": "Not yet",
+ "Weniger anzeigen": "Show less",
+ "weitere anzeigen": "more",
  "In der App auf dem Home-Bildschirm geht Diktieren hier nicht. Tippe ins Textfeld und nutze das Mikrofon auf der Tastatur.": "Dictation doesn’t work in the Home Screen app. Tap the text field and use the microphone on your keyboard.",
  "Das Diktieren ließ sich nicht starten. Nutze das Mikrofon auf der Tastatur.": "Dictation couldn’t start. Use the microphone on your keyboard.",
  "Schreib heute und starte neu": "Write today and start again",
