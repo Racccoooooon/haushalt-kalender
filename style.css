@@ -1596,3 +1596,26 @@ input[type=time]:focus, input[type=date]:focus { border-color: var(--accent-fill
 :root { --map-label: #121A16; --map-halo: #FFFFFF; }
 @media (prefers-color-scheme: dark) { :root { --map-label: #EEF3EF; --map-halo: #0D1210; } }
 .t-cap { color: var(--map-label); text-shadow: 0 0 3px var(--map-halo), 0 0 2px var(--map-halo), 0 0 1px var(--map-halo); }
+
+/* Tag: nur die Termine, unten rechts „Neuer Termin“ (öffnet die Notiz-Seite mit diesem Datum) */
+
+.sheet-body:has(#pane-tasks:not([hidden]) .day-fab) { padding-bottom: calc(var(--safe-b) + 96px); }
+.sheet .day-bar {
+  position: absolute; left: 0; right: 0; bottom: 0; z-index: 3; display: flex; align-items: center; gap: 10px;
+  padding: 14px 16px calc(var(--safe-b) + 16px); pointer-events: none;
+  background: linear-gradient(to top, var(--bg) 55%, color-mix(in srgb, var(--bg) 0%, transparent));
+}
+.sheet .day-bar > * { pointer-events: auto; }
+.sheet .day-bar .day-fab { position: static; flex: none; margin-left: auto; }
+.day-quick {
+  flex: 1; min-width: 0; display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; padding: 4px 0;
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent);
+}
+.day-quick::-webkit-scrollbar { display: none; }
+.day-quick .qchip { flex: none; white-space: nowrap; min-height: 44px; }
+/* Handy: die Schnell-Knöpfe stehen in einer eigenen Zeile über „Neuer Termin“ */
+@media (max-width: 599px) {
+  .sheet .day-bar { flex-wrap: wrap; row-gap: 10px; padding-top: 24px; }
+  .day-quick { flex-basis: 100%; }
+  .sheet-body:has(#pane-tasks:not([hidden]) .day-quick) { padding-bottom: calc(var(--safe-b) + 150px); }
+}

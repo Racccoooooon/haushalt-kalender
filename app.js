@@ -1006,8 +1006,10 @@ function renderDayTasksInner(el) {
   const ds = S.selected;
   // Erst Termine ohne Uhrzeit, dann nach Uhrzeit, sonst nach Name
   const list = entriesForDay(ds).sort((a, b) => (timeOf(a)?.from || '').localeCompare(timeOf(b)?.from || '') || noteById(a.noteId).title.localeCompare(noteById(b.noteId).title, 'de'));
-  // Bei „Zeitraum“ alle Notizen anbieten, der Start kann ja ein anderer Tag sein
-  const quick = S.addEnd !== null || S.addRecur ? S.notes : S.notes.filter(n => !list.some(e => e.noteId === n.id && !timeOf(e)));
+  // Schnell eintragen: Notizen, die an diesem Tag noch nicht stehen, zuletzt benutzte zuerst (ohne Zeiträume wie Urlaub und ohne fremde, nur lesbare)
+  const lastUse = n => S.entries.reduce((m, e) => (e.noteId === n.id && e.date > m ? e.date : m), '');
+  const quick = S.notes.filter(n => !n.pause && !(n.shared && !n.shared.edit) && !list.some(e => e.noteId === n.id) && !S.entries.some(e => e.noteId === n.id && isRange(e)))
+    .sort((a, b) => lastUse(b).localeCompare(lastUse(a)) || a.title.localeCompare(b.title, LOC()));
   el.innerHTML = `
     ${list.length ? `<ul class="dlist">${list.map(e => {
       const n = noteById(e.noteId);
@@ -1020,44 +1022,9 @@ function renderDayTasksInner(el) {
         <button class="icon-btn sm" data-action="delete-entry" data-id="${e.id}" aria-label="${T(e.virtual ? '{n}: diesen Termin überspringen' : isRange(e) ? '{n}: ganzen Zeitraum löschen' : '{n} von diesem Tag entfernen', { n: esc(n.title) })}" title="${T(e.virtual ? 'Überspringen' : isRange(e) ? 'Ganzen Zeitraum löschen' : 'Von diesem Tag entfernen')}" data-kind="${e.virtual ? 'skip' : 'del'}">${isRange(e) ? ICON.trash : ICON.x}</button>
       </li>${detailsPreview(e) ? `<li class="d-prev" style="--c:${colorOf(n.color)}">${detailsPreview(e)}</li>` : ''}`;
     }).join('')}</ul>` : `<p class="empty-line">${ART.day}<span>${T('Für diesen Tag ist noch nichts geplant.')}</span></p>`}
-    <div class="add-box">
-      ${S.addEnd !== null || S.addRecur ? '' : `<div class="add-row">
-        <span class="add-label">${T('Eintragen als')}</span>
-        <div class="seg sm" role="group" aria-label="${T('Status für neue Einträge')}">
-          <button data-action="add-status" data-s="done" aria-pressed="${S.addStatus === 'done'}">${T('Erledigt')}</button>
-          <button data-action="add-status" data-s="planned" aria-pressed="${S.addStatus === 'planned'}">${T('Geplant')}</button>
-        </div>
-      </div>`}
-      <div class="add-row">
-        <span class="add-label">${T('Für')}</span>
-        <div class="seg sm" role="group" aria-label="${T('Einzelner Tag, Zeitraum oder Wiederholung')}">
-          <button data-action="add-range" data-r="0" aria-pressed="${S.addEnd === null && !S.addRecur}">${T('Einzelner Tag')}</button>
-          <button data-action="add-range" data-r="1" aria-pressed="${S.addEnd !== null}">${T('Zeitraum')}</button>
-          <button data-action="add-range" data-r="2" aria-pressed="${!!S.addRecur}">${T('Wiederholen')}</button>
-        </div>
-      </div>
-      ${S.addEnd !== null ? `<div class="row dates add-end">
-        <label class="field"><span>${T('Von')}</span><input type="date" id="add-start" value="${dayStart()}"></label>
-        <label class="field"><span>${T('Bis')}</span><input type="date" id="add-end" value="${S.addEnd}" min="${iso(addDays(parse(dayStart()), 1))}"></label>
-      </div>
-      <p class="add-hint${S.addEnd && S.addEnd < dayStart() ? ' err" role="alert' : ''}">${S.addEnd && S.addEnd < dayStart() ? T('Das Ende liegt vor dem Start.') : S.addEnd ? T('{s}, {n} Tage. Tippe jetzt auf eine Notiz oder gib eine neue ein.', { s: fmtSpan({ date: dayStart(), end: S.addEnd }), n: dayDiff(S.addEnd, dayStart()) + 1 }) : T('Wähle zuerst das Ende, dann tippe auf eine Notiz.')}</p>` : S.addRecur ? `
-      <form id="add-recur-form" class="add-recur" novalidate onsubmit="return false">${recurFields(S.addRecurVal || { freq: 'weekly', start: ds, days: [wdIdx(parse(ds))] }, true)}</form>
-      <p class="add-hint">${T('Tippe jetzt auf eine Notiz oder gib eine neue ein. Sie wiederholt sich dann so wie oben eingestellt.')}</p>` : `
-      <fieldset class="field add-time">
-        <legend>${T('Uhrzeit (optional)')}</legend>
-        <div class="row times">
-          <label class="field"><span>${T('Von')}</span><input type="time" id="add-from" value="${S.addTime?.from || ''}"></label>
-          <label class="field"><span>${T('Bis')}</span><input type="time" id="add-to" value="${S.addTime?.to || ''}"></label>
-        </div>
-        <p class="add-hint">${T('Gilt für die Notiz, die du unten antippst.')}</p>
-      </fieldset>`}
-      <p class="add-msg" id="add-msg" role="alert" hidden></p>
-      ${quick.length ? `<div class="quick">${quick.map(n => `<button class="qchip" data-action="quick-add" data-id="${n.id}" style="--c:${colorOf(n.color)}">${ICON.plus}${esc(n.title)}</button>`).join('')}</div>` : ''}
-      <form class="inline-new" data-submit="day-new-note" novalidate>
-        <label class="sr" for="day-new-title">${T('Neuer Termin')}</label>
-        <input id="day-new-title" name="title" maxlength="60" autocomplete="off" placeholder="${T(S.notes.length ? 'Oder neuer Termin …' : 'z. B. Wäsche gemacht')}">
-        <button class="btn primary">${T('Eintragen')}</button>
-      </form>
+    <div class="day-bar">
+      ${quick.length ? `<div class="day-quick" role="group" aria-label="${T('Schnell eintragen')}">${quick.map(n => `<button class="qchip" data-action="day-quick" data-id="${n.id}" style="--c:${colorOf(n.color)}" aria-label="${T(ds > todayIso() ? '„{n}“ für diesen Tag planen' : '„{n}“ an diesem Tag als erledigt eintragen', { n: esc(n.title) })}">${ICON.plus}${esc(n.title)}</button>`).join('')}</div>` : ''}
+      <button class="fab day-fab" data-action="new-note">${ICON.plus}${T('Neuer Termin')}</button>
     </div>`;
   renderDayPlan();
 }
@@ -4471,12 +4438,7 @@ const actions = {
     t.scrollIntoView({ block: 'center' });
   },
   'fab-add': async () => {
-    await openDay(calSel());
-    S.dayTab = 'tasks';
-    showDayTab();
-    const f = $('#day-new-title');
-    f?.focus({ preventScroll: true });
-    f?.scrollIntoView({ block: 'nearest' });
+    openNotePage({ date: calSel() });
   },
   'cal-filter-open': () => { S.calFilterOpen = !S.calFilterOpen; renderView(); $(S.calFilterOpen ? '#cf-menu button' : '.cf-btn')?.focus(); },
   'cal-filter-note': el => {
@@ -4611,6 +4573,19 @@ const actions = {
   },
   'entry-edit': el => openNotePage({ entryId: el.dataset.id }),
   'entry-time-clear': el => setEntryTime(el.dataset.id, null),
+  // Tag: vorhandene Notiz mit einem Tipp eintragen (heute/früher erledigt, in der Zukunft geplant), ohne Uhrzeit
+  'day-quick': el => onceAdding(async () => {
+    const ds = S.selected, n = noteById(el.dataset.id);
+    if (!n) return;
+    const e = await addEntry(n.id, ds, ds > todayIso() ? 'planned' : 'done');
+    if (!e) return;
+    refreshAll();
+    toast(T(e.status === 'done' ? '„{n}“ als erledigt eingetragen' : '„{n}“ geplant', { n: n.title }), async () => {
+      await DB.del('entries', e.id);
+      S.entries = S.entries.filter(x => x.id !== e.id);
+      refreshAll();
+    });
+  }),
   'quick-add': el => onceAdding(async () => {
     if (S.addRecur) { const n = noteById(el.dataset.id); if (n) await applyDayRecur(n); return; }
     const end = dayEnd();
