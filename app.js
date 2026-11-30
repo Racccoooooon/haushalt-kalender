@@ -2124,7 +2124,7 @@ function npEntryHTML(e, n) {
         </div>
         ${e.virtual ? `<p class="help">${T('Die Uhrzeit gilt nur für diesen vergangenen Termin.')}</p>` : ''}
       </fieldset>`}
-      <div class="np-row">${npLocBtn(e, n)}${n.recur || n.recurPast?.length ? '' : shareBtn(e.id)}</div>
+      <div class="np-row">${npLocBtn(e, n)}${shareBtn(n.recur || n.recurPast?.length || n.shared ? `n|${n.id}` : e.id)}</div>
       ${detailsEditor(e, n)}
       <p class="help np-auto">${T('Haken, Ort und Details speichern sofort. Uhrzeit und alles unter „Notiz“ speicherst du mit dem Knopf unten.')}</p>
       <div class="np-row end">
@@ -2207,7 +2207,7 @@ function renderNotePage({ fresh = false, newEntry = false } = {}) {
         </div>
       </section>
       <section class="np-sec np-foot">
-        ${n.recur || n.recurPast?.length || n.shared ? `<div class="np-row">${shareBtn(`n|${n.id}`)}</div>` : ''}
+        ${!e && (n.recur || n.recurPast?.length || n.shared) ? `<div class="np-row">${shareBtn(`n|${n.id}`)}</div>` : ''}
         <button type="button" class="btn danger sm" data-action="delete-note" data-id="${n.id}">${delNoteLabel(n)}</button>
       </section>` : ''}
     </div>
