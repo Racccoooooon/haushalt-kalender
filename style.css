@@ -1619,3 +1619,11 @@ input[type=time]:focus, input[type=date]:focus { border-color: var(--accent-fill
   .day-quick { flex-basis: 100%; }
   .sheet-body:has(#pane-tasks:not([hidden]) .day-quick) { padding-bottom: calc(var(--safe-b) + 150px); }
 }
+
+/* Kalender übernehmen: Anleitung */
+.ics-guide { display: grid; gap: 14px; padding-bottom: calc(var(--safe-b) + 20px); }
+.ics-guide .ssec { padding: 16px 18px; }
+.ics-guide h3 { margin: 0 0 8px; font-size: 17px; }
+.ics-guide ol { margin: 0; padding-left: 22px; display: grid; gap: 6px; }
+.ics-guide a { color: var(--accent); font-weight: 600; }
+.ics-guide .help { margin: 0; }

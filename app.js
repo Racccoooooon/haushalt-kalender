@@ -2513,6 +2513,7 @@ function profileMenu() {
       <div class="menu-group">
         <button class="mitem" data-action="export">${T('Backup als Datei speichern')}</button>
         <button class="mitem" data-action="import">${T('Backup-Datei wiederherstellen')}</button>
+        <button class="mitem" data-action="ics-guide"><span>${T('Aus Google- oder Apple-Kalender übernehmen')}<small class="msub">${T('Termine aus einer Kalender-Datei (.ics) holen')}</small></span></button>
         <p class="help">${hasAcct() ? T('Deine Daten liegen schon in deinem Konto. Zusätzlich kannst du eine Datei speichern, zum Beispiel in iCloud Drive.') : cloudState().on ? T('Zusätzlich zur Online-Sicherung kannst du eine Datei speichern, zum Beispiel in iCloud Drive.') : `${p.lastBackupAt ? T('Letztes Backup am {d}.', { d: new Date(p.lastBackupAt).toLocaleDateString(LOC()) }) : T('Noch kein Backup gespeichert.')} ${T('Ohne Online-Sicherung liegen deine Daten nur auf diesem Gerät. Speichere dann etwa einmal im Monat ein Backup.')}`}</p>
       </div>
       <div class="menu-group">
@@ -2794,6 +2795,287 @@ async function importBackup(file) {
     await loadProfileData();
     render();
   });
+}
+
+/* ---------- Kalender übernehmen (.ics von Google, Apple, Outlook) ---------- */
+// Die Datei wird nur hier auf dem Gerät gelesen. Es gibt keine Verbindung zu Google oder Apple.
+
+const ICS_PAST_DAYS = 365;   // Serien: vergangene Termine höchstens ein Jahr zurück
+const ICS_AHEAD_DAYS = 366;  // Serien, die die App nicht kennt (z. B. jährlich): einzelne Termine ein Jahr voraus
+const ICS_WD = { MO: 0, TU: 1, WE: 2, TH: 3, FR: 4, SA: 5, SU: 6 };
+const GOOGLE_EXPORT_URL = 'https://calendar.google.com/calendar/u/0/r/settings/export';
+
+function icsGuide() {
+  openModal(`
+    <header class="page-head">
+      <button class="page-back" data-action="close-modal">${ICON.left}<span>${T('Zurück')}</span></button>
+      <h2 id="page-title">${T('Kalender übernehmen')}</h2>
+    </header>
+    <div class="menu ics-guide">
+      <p class="help">${T('Du lädst deinen bisherigen Kalender als Datei herunter und wählst sie hier aus. Die Datei wird nur auf diesem Gerät gelesen: Google und Apple bekommen dabei nichts aus dieser App.')}</p>
+      <section class="ssec">
+        <h3>Google Kalender</h3>
+        <ol>
+          <li>${T('Am Computer die Export-Seite von Google öffnen:')} <a href="${GOOGLE_EXPORT_URL}" target="_blank" rel="noopener noreferrer">${T('Export-Seite öffnen')}</a></li>
+          <li>${T('Auf „Exportieren“ klicken. Google speichert eine ZIP-Datei.')}</li>
+          <li>${T('Diese ZIP-Datei unten auswählen. Auspacken musst du sie nicht.')}</li>
+        </ol>
+      </section>
+      <section class="ssec">
+        <h3>Apple Kalender</h3>
+        <ol>
+          <li>${T('Am Mac die App „Kalender“ öffnen und links den Kalender anklicken.')}</li>
+          <li>${T('Oben im Menü „Ablage“ → „Exportieren“ → „Exportieren …“ wählen.')}</li>
+          <li>${T('Die .ics-Datei unten auswählen, auf dem iPhone zum Beispiel über iCloud Drive oder AirDrop.')}</li>
+        </ol>
+      </section>
+      <p class="help">${T('Andere Kalender wie Outlook gehen auch, wenn sie eine .ics-Datei exportieren.')}</p>
+      <p class="help">${T('Vergangene Termine kommen als erledigt, kommende als geplant. Wiederholungen (täglich, wöchentlich, monatlich) bleiben Wiederholungen. Andere, etwa jährliche, kommen als einzelne Termine für das nächste Jahr. Ein Ort steht danach in den Details. Was schon da ist, wird nicht doppelt eingetragen.')}</p>
+      <button class="btn primary block" data-action="ics-pick">${T('Datei auswählen')}</button>
+    </div>`, { page: true });
+}
+
+// Google liefert eine ZIP-Datei mit einer .ics je Kalender
+async function icsUnzip(buf) {
+  const v = new DataView(buf), u8 = new Uint8Array(buf), out = [];
+  let eocd = -1;
+  for (let i = u8.length - 22; i >= Math.max(0, u8.length - 66000); i--) if (v.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+  if (eocd < 0) return out;
+  let p = v.getUint32(eocd + 16, true);
+  const count = v.getUint16(eocd + 10, true);
+  for (let k = 0; k < count && p + 46 <= u8.length && v.getUint32(p, true) === 0x02014b50; k++) {
+    const method = v.getUint16(p + 10, true), size = v.getUint32(p + 20, true);
+    const nlen = v.getUint16(p + 28, true), xlen = v.getUint16(p + 30, true), clen = v.getUint16(p + 32, true);
+    const off = v.getUint32(p + 42, true);
+    const name = new TextDecoder().decode(u8.subarray(p + 46, p + 46 + nlen));
+    p += 46 + nlen + xlen + clen;
+    if (!/\.ics$/i.test(name) || off + 30 > u8.length) continue;
+    const start = off + 30 + v.getUint16(off + 26, true) + v.getUint16(off + 28, true);
+    const data = u8.subarray(start, start + size);
+    try {
+      const text = method === 0 ? new TextDecoder().decode(data)
+        : method === 8 ? await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text() : null;
+      if (text) out.push({ name: name.split('/').pop().replace(/\.ics$/i, ''), text });
+    } catch { /* beschädigter Eintrag: überspringen */ }
+  }
+  return out;
+}
+
+const icsText = s => s.replace(/\\([nN,;\\])/g, (_, c) => (c === 'n' || c === 'N' ? '\n' : c)).trim();
+
+// Abstand einer Zeitzone zu UTC in ms; null, wenn der Browser sie nicht kennt (z. B. Windows-Namen aus Outlook)
+function icsTzOffset(ms, tz) {
+  try {
+    const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric' })
+      .formatToParts(new Date(ms)).map(x => [x.type, x.value]));
+    return Date.UTC(+p.year, p.month - 1, +p.day, +p.hour % 24, +p.minute) - ms;
+  } catch { return null; }
+}
+
+// → { date: 'JJJJ-MM-TT', time: 'HH:MM' oder null } in der Zeit dieses Geräts
+function icsDate(val, params = {}) {
+  const m = /^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})\d{0,2}(Z)?)?$/.exec(String(val).trim());
+  if (!m) return null;
+  const [, y, mo, d, h, mi, z] = m;
+  if (h === undefined || params.VALUE === 'DATE') return { date: `${y}-${mo}-${d}`, time: null };
+  let ms = Date.UTC(+y, mo - 1, +d, +h, +mi);
+  if (!z) {
+    const off = params.TZID ? icsTzOffset(ms, params.TZID) : null;
+    // Ohne (bekannte) Zeitzone: Uhrzeit so übernehmen, wie sie dasteht
+    if (off === null) return { date: `${y}-${mo}-${d}`, time: `${h}:${mi}` };
+    ms -= off;
+  }
+  const t = new Date(ms);
+  return { date: iso(t), time: `${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}` };
+}
+
+function parseIcs(text, fallbackName) {
+  const cal = { name: '', events: [] };
+  let ev = null, depth = 0;
+  for (const line of text.replace(/\r\n?/g, '\n').replace(/\n[ \t]/g, '').split('\n')) {
+    const m = /^([A-Za-z0-9-]+)((?:;[^:]*)?):(.*)$/.exec(line);
+    if (!m) continue;
+    const key = m[1].toUpperCase(), val = m[3], params = {};
+    m[2].split(';').slice(1).forEach(x => { const i = x.indexOf('='); if (i > 0) params[x.slice(0, i).toUpperCase()] = x.slice(i + 1).replace(/^"|"$/g, ''); });
+    if (key === 'BEGIN') { if (!ev && val.toUpperCase() === 'VEVENT') { ev = { exdates: [] }; depth = 0; } else if (ev) depth++; continue; }
+    if (key === 'END') { if (ev) { if (depth) depth--; else if (val.toUpperCase() === 'VEVENT') { cal.events.push(ev); ev = null; } } continue; }
+    if (!ev) { if (key === 'X-WR-CALNAME') cal.name = icsText(val); continue; }
+    if (depth) continue;   // Erinnerungen (VALARM) im Termin
+    if (key === 'SUMMARY') ev.title = icsText(val);
+    else if (key === 'DESCRIPTION') ev.desc = icsText(val);
+    else if (key === 'LOCATION') ev.loc = icsText(val);
+    else if (key === 'UID') ev.uid = val.trim();
+    else if (key === 'STATUS') ev.status = val.trim().toUpperCase();
+    else if (key === 'RRULE') ev.rrule = val.trim();
+    else if (key === 'DTSTART') ev.start = icsDate(val, params);
+    else if (key === 'DTEND') ev.end = icsDate(val, params);
+    else if (key === 'RECURRENCE-ID') ev.recId = icsDate(val, params);
+    else if (key === 'EXDATE') val.split(',').forEach(x => { const d = icsDate(x, params); if (d) ev.exdates.push(d.date); });
+  }
+  cal.name = cal.name || fallbackName || T('Kalender');
+  return cal;
+}
+
+const icsRuleParts = rrule => Object.fromEntries(rrule.split(';').map(x => x.split('=')).filter(x => x[0]).map(([k, v]) => [k.toUpperCase(), (v || '').toUpperCase()]));
+
+// RRULE → Wiederholung der App, oder null, wenn die App sie so nicht kennt
+function icsRule(rrule, start) {
+  const r = icsRuleParts(rrule);
+  const freq = { DAILY: 'daily', WEEKLY: 'weekly', MONTHLY: 'monthly' }[r.FREQ];
+  const interval = Number(r.INTERVAL || 1);
+  if (!freq || !(interval >= 1 && interval <= 4) || r.BYSETPOS || r.BYMONTH || r.BYYEARDAY || r.BYWEEKNO) return null;
+  let days = [];
+  if (r.BYDAY) {
+    const codes = r.BYDAY.split(',');
+    if (freq !== 'weekly' || codes.some(c => !(c in ICS_WD))) return null;
+    days = codes.map(c => ICS_WD[c]);
+  } else if (freq === 'weekly') days = [wdIdx(parse(start))];
+  if (r.BYMONTHDAY && (freq !== 'monthly' || Number(r.BYMONTHDAY) !== Number(start.slice(8)))) return null;
+  const rule = { freq, interval, days, start, anchor: start, until: r.UNTIL ? icsDate(r.UNTIL)?.date || null : null, skips: [] };
+  if (r.COUNT) icsCountUntil(rule, d => occursRaw(rule, d), Number(r.COUNT));
+  return rule;
+}
+
+function icsCountUntil(rule, hit, count) {
+  let d = parse(rule.start);
+  for (let i = 0; i < 40000 && count > 0; i++, d = addDays(d, 1)) if (hit(iso(d)) && --count === 0) rule.until = iso(d);
+}
+
+// Serien, die die App nicht kennt: jährlich und „jeden 2. Dienstag im Monat“ als einzelne Tage, sonst null
+function icsExpand(rrule, start, from, to) {
+  const r = icsRuleParts(rrule), st = parse(start), interval = Number(r.INTERVAL || 1) || 1;
+  let hit = null;
+  if (r.FREQ === 'YEARLY' && !r.BYDAY && !r.BYSETPOS) hit = ds => { const d = parse(ds); return d.getMonth() === st.getMonth() && d.getDate() === st.getDate() && (d.getFullYear() - st.getFullYear()) % interval === 0; };
+  const nth = r.FREQ === 'MONTHLY' && /^(-?[1-5])(MO|TU|WE|TH|FR|SA|SU)$/.exec(r.BYDAY || '');
+  if (nth && !r.BYSETPOS) {
+    const n = Number(nth[1]), wd = ICS_WD[nth[2]];
+    hit = ds => {
+      const d = parse(ds), months = (d.getFullYear() - st.getFullYear()) * 12 + d.getMonth() - st.getMonth();
+      if (months % interval || wdIdx(d) !== wd) return false;
+      const last = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+      return n > 0 ? Math.ceil(d.getDate() / 7) === n : d.getDate() + 7 > last;
+    };
+  }
+  if (!hit) return null;
+  const rule = { start, until: r.UNTIL ? icsDate(r.UNTIL)?.date || null : null };
+  if (r.COUNT) icsCountUntil(rule, hit, Number(r.COUNT));
+  const out = [];
+  for (let d = parse(start > from ? start : from); iso(d) <= to && (!rule.until || iso(d) <= rule.until); d = addDays(d, 1)) if (hit(iso(d))) out.push(iso(d));
+  return out;
+}
+
+// Termine eines Kalenders → Liste zum Eintragen (noch nichts gespeichert)
+function icsItems(cal) {
+  const today = todayIso();
+  const from = iso(addDays(parse(today), -ICS_PAST_DAYS)), to = iso(addDays(parse(today), ICS_AHEAD_DAYS));
+  // Einzeln geänderte Termine einer Serie ersetzen den Serientermin an ihrem ursprünglichen Tag
+  const moved = new Map();
+  for (const ev of cal.events) if (ev.recId && ev.uid) moved.set(ev.uid, [...(moved.get(ev.uid) || []), ev.recId.date]);
+  const items = [];
+  for (const ev of cal.events) {
+    if (!ev.start || ev.status === 'CANCELLED') continue;
+    const title = (ev.title || T('Ohne Titel')).slice(0, 60);
+    const details = [ev.desc, ev.loc && T('Ort: {o}', { o: ev.loc })].filter(Boolean).join('\n\n').slice(0, DETAILS_MAX);
+    const time = ev.start.time ? validTime({ from: ev.start.time, to: ev.end?.date === ev.start.date ? ev.end.time : null }) : null;
+    // Ganztägig: DTEND ist der Tag nach dem letzten Tag
+    let end = null;
+    if (!ev.start.time && ev.end && !ev.end.time) { const last = iso(addDays(parse(ev.end.date), -1)); if (last > ev.start.date) end = last; }
+    const base = { title, time, details };
+    const skips = new Set([...ev.exdates, ...(moved.get(ev.uid) || [])]);
+    if (ev.rrule && !ev.recId) {
+      const rule = !end && icsRule(ev.rrule, ev.start.date);
+      if (rule) { items.push({ ...base, rule, skips }); continue; }
+      const dates = icsExpand(ev.rrule, ev.start.date, from, to);
+      if (dates) { dates.filter(d => !skips.has(d)).forEach(date => items.push({ ...base, date })); continue; }
+    }
+    items.push({ ...base, date: ev.start.date, end });
+  }
+  return items;
+}
+
+// „24 Termine · davon 1 Wiederholung“ (eine Wiederholung zählt als ein Eintrag der Liste)
+function icsCount(items) {
+  const c = items.length, r = items.filter(x => x.rule).length;
+  return [c === 1 ? T('1 Termin') : T('{c} Termine', { c }), r ? (r === 1 ? T('davon 1 Wiederholung') : T('davon {r} Wiederholungen', { r })) : ''].filter(Boolean).join(' · ');
+}
+
+async function importIcsFile(file) {
+  let cals = [];
+  try {
+    const buf = await file.arrayBuffer();
+    const head = new Uint8Array(buf.slice(0, 2));
+    const parts = head[0] === 0x50 && head[1] === 0x4b ? await icsUnzip(buf) : [{ name: file.name.replace(/\.ics$/i, ''), text: new TextDecoder().decode(buf) }];
+    cals = parts.map(x => parseIcs(x.text, x.name)).filter(c => c.events.length);
+  } catch { cals = []; }
+  if (!cals.length) { toast(T('In dieser Datei stehen keine Termine. Wähle die .ics- oder ZIP-Datei aus dem Export.')); return; }
+  const sets = cals.map(c => ({ name: c.name, items: icsItems(c) })).filter(s => s.items.length);
+  if (!sets.length) { toast(T('In dieser Datei stehen keine Termine. Wähle die .ics- oder ZIP-Datei aus dem Export.')); return; }
+  const fd = await formDialog({
+    title: 'Kalender übernehmen',
+    body: `<p class="m-text">${T('Welche Kalender sollen in „{n}“ übernommen werden?', { n: esc(S.profile.name) })}</p>
+      ${sets.map((s, i) => `<label class="check-row"><input type="checkbox" name="cal" value="${i}" checked><span><b>${esc(s.name)}</b><small>${icsCount(s.items)}</small></span></label>`).join('')}
+      <p class="help">${T('Vergangene Termine kommen als erledigt, kommende als geplant. Danach kannst du alles rückgängig machen.')}</p>`,
+    ok: 'Übernehmen',
+    validate: f => (f.getAll('cal').length ? '' : 'Wähle mindestens einen Kalender.'),
+  });
+  if (!fd) return;
+  const items = fd.getAll('cal').flatMap(i => sets[i].items);
+  const made = await applyIcs(items);
+  refreshAll();
+  const msg = [
+    made.entries.length === 1 ? T('1 Termin übernommen') : T('{e} Termine übernommen', { e: made.entries.length }),
+    made.series ? (made.series === 1 ? T('1 Wiederholung') : T('{s} Wiederholungen', { s: made.series })) : '',
+    made.dup ? T('{d} schon vorhanden', { d: made.dup }) : '',
+  ].filter(Boolean).join(' · ');
+  toast(msg, async () => {
+    for (const e of made.entries) await DB.del('entries', e.id);
+    for (const n of made.notes) await DB.del('notes', n.id);
+    const gone = new Set([...made.entries, ...made.notes].map(x => x.id));
+    S.entries = S.entries.filter(e => !gone.has(e.id));
+    S.notes = S.notes.filter(n => !gone.has(n.id));
+    refreshAll();
+  });
+}
+
+async function applyIcs(items) {
+  const today = todayIso(), past = iso(addDays(parse(today), -ICS_PAST_DAYS)), ahead = iso(addDays(parse(today), ICS_AHEAD_DAYS));
+  const made = { notes: [], entries: [], series: 0, dup: 0 };
+  // Gleicher Titel = dieselbe Notiz, auch eine schon vorhandene
+  const byTitle = new Map(S.notes.map(n => [n.title.toLowerCase(), n]));
+  const noteFor = async title => {
+    let n = byTitle.get(title.toLowerCase());
+    if (!n) { n = await createNote(title, nextColor()); byTitle.set(title.toLowerCase(), n); made.notes.push(n); }
+    return n;
+  };
+  const addOne = async (n, date, end, time, details) => {
+    if (clashOf(n.id, date, end, time) || (!end && virtualFor(n, date))) { made.dup++; return; }
+    const e = { id: uid(), profileId: S.profile.id, noteId: n.id, date, status: !end && date < today ? 'done' : 'planned', createdAt: Date.now() };
+    if (end) e.end = end;
+    else if (time) { e.time = time; e.timeAt = Date.now(); }
+    if (details) { e.details = details; e.detailsAt = Date.now(); }
+    await DB.put('entries', e);
+    S.entries.push(e);
+    made.entries.push(e);
+  };
+  for (const it of items) {
+    const n = await noteFor(it.title);
+    if (!it.rule) { await addOne(n, it.date, it.end, it.time, it.details); continue; }
+    const r = it.rule;
+    const each = async (a, b, fn) => { for (let d = parse(a); iso(d) <= b && (!r.until || iso(d) <= r.until); d = addDays(d, 1)) if (occursRaw(r, iso(d)) && !it.skips.has(iso(d))) await fn(iso(d)); };
+    // Vergangenes als erledigte Termine (höchstens ein Jahr zurück)
+    await each(r.start > past ? r.start : past, iso(addDays(parse(today), -1)), d => addOne(n, d, null, it.time, it.details));
+    if (r.until && r.until < today) continue;
+    if (made.notes.includes(n) && !n.recur) {
+      // Neue Notiz: Ab heute läuft die Serie als Wiederholung der App weiter, im gleichen Takt
+      n.recur = { ...r, start: r.start > today ? r.start : today, skips: [...it.skips].filter(d => d >= today).sort(), ...(it.time ? { time: it.time } : {}) };
+      await DB.put('notes', n);
+      made.series++;
+    } else {
+      // Die Notiz hat schon eine eigene Wiederholung: kommende Termine einzeln (ein Jahr voraus)
+      await each(today, ahead, d => addOne(n, d, null, it.time, it.details));
+    }
+  }
+  return made;
 }
 
 /* ---------- Standorte ---------- */
@@ -4662,6 +4944,8 @@ const actions = {
   'pin-remove': () => fromSettings(removePin),
   export: async () => { closeModal(); if (await unlockDiary()) exportDialog(); },
   import: () => { closeModal(); $('#import-input').click(); },
+  'ics-guide': () => icsGuide(),
+  'ics-pick': () => { closeModal(); $('#ics-input').click(); },
   'delete-profile': () => { closeModal(); deleteProfile(); },
 };
 
@@ -4841,6 +5125,7 @@ document.addEventListener('change', e => {
 
 $('#photo-input').addEventListener('change', e => { handlePhotos([...e.target.files]); e.target.value = ''; });
 $('#import-input').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) importBackup(f); });
+$('#ics-input').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) importIcsFile(f); });
 
 // Die App stellt die Scrollposition selbst wieder her (Tag schließen, In Notizen öffnen)
 if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
