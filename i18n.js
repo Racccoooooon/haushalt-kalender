@@ -906,4 +906,11 @@ const EN = {
  "Noch keine Daten. Trag unten ein, wann du das gemacht hast oder machen willst.": "No dates yet. Add below when you did it or plan to do it.",
  "Uhrzeit {t}.": "Time {t}.",
  "Die Uhrzeit aller kommenden Termine stellst du unten bei „Wiederholen“ ein.": "You set the time of all upcoming dates below under “Repeat”.",
+ "Mit Freunden teilen": "Share with friends",
+ "Wird nach dem Anlegen geteilt": "Will be shared after creating",
+ "Standort für die neue Notiz": "Place for the new note",
+ "Der Ort gehört zu einem Termin: Trag unter „Erstes Datum“ ein Datum ein.": "A place belongs to a date: add one under “First date”.",
+ "Zum Teilen braucht die Notiz ein Datum oder eine Wiederholung.": "To share it, the note needs a date or a repeat.",
+ "Der Ort gehört zu einem Termin. Trag zuerst unter „Alle Termine“ ein Datum ein.": "A place belongs to a date. Add a date under “All dates” first.",
+ "Haken, Ort und Details speichern sofort. Uhrzeit und alles andere unter „Notiz“ speicherst du mit dem Knopf unten.": "Check marks, place and details save instantly. Save the time and everything else under “Note” with the button below.",
 };

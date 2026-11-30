@@ -440,10 +440,10 @@ function renderApp() {
     <main id="view" class="view view-${S.view}"></main>
     <div id="fab-slot"></div>
     <nav class="tabbar" aria-label="${T('Bereiche')}">
-      <button class="tab" data-action="tab" data-tab="calendar" aria-current="${S.view === 'calendar' ? 'page' : 'false'}">${ICON.cal}<span>${T('Kalender')}</span></button>
-      <button class="tab" data-action="tab" data-tab="diary" aria-current="${S.view === 'diary' ? 'page' : 'false'}">${ICON.book}<span>${T('Tagebuch')}</span></button>
-      <button class="tab" data-action="tab" data-tab="notes" aria-current="${S.view === 'notes' ? 'page' : 'false'}">${ICON.list}<span>${T('Notizen')}</span></button>
-      <button class="tab" data-action="tab" data-tab="map" aria-current="${S.view === 'map' ? 'page' : 'false'}">${ICON.map}<span>${T('Karte')}</span></button>
+      <button class="tab" data-action="tab" data-tab="calendar" aria-label="${T('Kalender')}" aria-current="${S.view === 'calendar' ? 'page' : 'false'}">${ICON.cal}<span>${T('Kalender')}</span></button>
+      <button class="tab" data-action="tab" data-tab="diary" aria-label="${T('Tagebuch')}" aria-current="${S.view === 'diary' ? 'page' : 'false'}">${ICON.book}<span>${T('Tagebuch')}</span></button>
+      <button class="tab" data-action="tab" data-tab="notes" aria-label="${T('Notizen')}" aria-current="${S.view === 'notes' ? 'page' : 'false'}">${ICON.list}<span>${T('Notizen')}</span></button>
+      <button class="tab" data-action="tab" data-tab="map" aria-label="${T('Karte')}" aria-current="${S.view === 'map' ? 'page' : 'false'}">${ICON.map}<span>${T('Karte')}</span></button>
     </nav>`;
   renderView();
 }
@@ -649,13 +649,15 @@ function calendarHTML() {
     const s = startOfWeek(c);
     days = [...Array(7)].map((_, i) => addDays(s, i));
     const e = days[6];
-    title = T('KW {n}', { n: isoWeek(s) });
-    sub = T('{a} bis {b}', { a: s.toLocaleDateString(LOC(), { day: 'numeric', month: 'short' }), b: e.toLocaleDateString(LOC(), { day: 'numeric', month: 'short', year: 'numeric' }) });
+    // Nur der Zeitraum, ohne Kalenderwoche: „30. Nov. – 6. Dez.“
+    const dm = d => d.toLocaleDateString(LOC(), { day: 'numeric', month: 'short' });
+    title = `${dm(s)} – ${dm(e)}`;
+    sub = s.getFullYear() === e.getFullYear() ? String(e.getFullYear()) : `${s.getFullYear()}/${e.getFullYear()}`;
   }
   const byDate = entriesByDate(days);
   const span = S.calMode === 'month'
     ? [iso(new Date(c.getFullYear(), c.getMonth(), 1)), iso(new Date(c.getFullYear(), c.getMonth() + 1, 0)), T('im {m}', { m: c.toLocaleDateString(LOC(), { month: 'long' }) })]
-    : [iso(days[0]), iso(days[6]), T('in KW {n}', { n: isoWeek(days[0]) })];
+    : [iso(days[0]), iso(days[6]), T('vom {a} bis {b}', { a: days[0].toLocaleDateString(LOC(), { day: 'numeric', month: 'short' }), b: days[6].toLocaleDateString(LOC(), { day: 'numeric', month: 'short' }) })];
   const rowLanes = [];
   for (let i = 0; i < days.length; i += 7) rowLanes.push(rangeLanes(days.slice(i, i + 7)));
   const head = `
@@ -1800,10 +1802,12 @@ async function deleteEntry(id) {
 }
 
 // pause: das Häkchen „Pausieren“ zeigen (nur sinnvoll bei Notizen mit Zeitraum)
-function noteForm(n, { pause = true } = {}) {
+// below: HTML direkt unter dem Namen (Notiz-Seite: Ort und Teilen)
+function noteForm(n, { pause = true, below = '' } = {}) {
   const sel = n?.color || nextColor();
   return `
     <label class="field"><span>${T('Name')}</span><input name="title" maxlength="60" required autocomplete="off" value="${esc(n?.title || '')}" placeholder="${T('z. B. Bettwäsche gewechselt')}"></label>
+    ${below}
     ${n ? '' : `<p class="help">${T('Eine Notiz ist alles, was du festhalten willst: etwas Einmaliges wie „Friseur“ oder etwas, das immer wieder vorkommt, wie „Bettwäsche wechseln“. Jedes Datum dazu ist ein Termin.')}</p>`}
     <fieldset class="field"><legend>${T('Farbe')}</legend>${swatches(sel)}</fieldset>
     ${recurFields(n?.recur)}
@@ -2013,7 +2017,8 @@ function npDirty(keys = null) {
 
 function openNotePage({ noteId = null, entryId = null, date = null } = {}) {
   flushDetails();
-  const e = entryId ? entryById(entryId, noteId) : null;
+  let e = entryId ? entryById(entryId, noteId) : null;
+  if (!e && noteId && noteById(noteId)) e = npDefaultEntry(noteById(noteId));
   const ret = document.activeElement;
   NP = { noteId: noteId || e?.noteId || null, entryId: e?.id || null, entryDate: e?.date || null, date, ret, retSel: retSelector(ret) };
   renderNotePage({ fresh: true });
@@ -2069,6 +2074,32 @@ function npRow(e, n) {
 // Ort mit Beschriftung; bei einem wiederkehrenden Termin wird er dafür festgehalten
 const npLocBtn = (e, n) => `<button type="button" class="btn ghost sm np-loc${e.loc ? ' on' : ''}" data-action="np-loc" data-id="${e.id}" aria-label="${esc(n.title)}: ${e.loc ? T('Standort {n} ändern', { n: esc(e.loc.name) }) : T('Standort hinzufügen')}">${ICON.pin}<span>${e.loc ? esc(e.loc.name) : T('Ort hinzufügen')}</span></button>`;
 
+// Unter dem Namen: Ort (gehört zum gezeigten Termin) und Teilen. Bei einer neuen Notiz wird beides beim Anlegen übernommen.
+function npMetaRow(n, e) {
+  const series = n && (n.recur || n.recurPast?.length || n.shared);
+  if (!n) {
+    const l = NP.pendingLoc;
+    return `<div class="np-row np-meta">
+      <button type="button" class="btn ghost sm np-loc${l ? ' on' : ''}" data-action="np-new-loc">${ICON.pin}<span>${l ? esc(l.name) : T('Ort hinzufügen')}</span></button>
+      ${typeof sbOn === 'function' && sbOn() ? `<button type="button" class="btn ghost sm" data-action="np-new-share" aria-pressed="${!!NP.pendingShare}">${T(NP.pendingShare ? 'Wird nach dem Anlegen geteilt' : 'Mit Freunden teilen')}</button>` : ''}
+    </div>`;
+  }
+  return `<div class="np-row np-meta">
+    ${e ? npLocBtn(e, n) : `<button type="button" class="btn ghost sm np-loc" data-action="np-loc-none">${ICON.pin}<span>${T('Ort hinzufügen')}</span></button>`}
+    ${series ? shareBtn(`n|${n.id}`) : e ? shareBtn(e.id) : ''}
+  </div>`;
+}
+
+// Notiz ohne bestimmten Termin geöffnet: den nächsten offenen, sonst den letzten zeigen
+function npDefaultEntry(n) {
+  const today = todayIso();
+  const open = recurringOpen().filter(v => v.noteId === n.id);
+  const real = S.entries.filter(e => e.noteId === n.id);
+  const next = [...real.filter(e => (e.end || e.date) >= today), ...open.filter(v => v.date >= today)].sort((a, b) => a.date.localeCompare(b.date))[0];
+  const over = open.find(v => v.date < today);
+  return over || next || real.sort((a, b) => b.date.localeCompare(a.date))[0] || null;
+}
+
 // „Dieser Termin“: Datum, Status, Uhrzeit, Ort, Details, Einladen, Löschen
 function npEntryHTML(e, n) {
   const t = timeOf(e);
@@ -2091,9 +2122,8 @@ function npEntryHTML(e, n) {
         </div>
         ${e.virtual ? `<p class="help">${T('Die Uhrzeit gilt nur für diesen vergangenen Termin.')}</p>` : ''}
       </fieldset>`}
-      <div class="np-row">${npLocBtn(e, n)}${shareBtn(n.recur || n.recurPast?.length || n.shared ? `n|${n.id}` : e.id)}</div>
       ${detailsEditor(e, n)}
-      <p class="help np-auto">${T('Haken, Ort und Details speichern sofort. Uhrzeit und alles unter „Notiz“ speicherst du mit dem Knopf unten.')}</p>
+      <p class="help np-auto">${T('Haken, Ort und Details speichern sofort. Uhrzeit und alles andere unter „Notiz“ speicherst du mit dem Knopf unten.')}</p>
       <div class="np-row end">
         <button type="button" class="btn danger sm" data-action="delete-entry" data-id="${e.id}">${T(e.virtual ? 'Diesen Termin überspringen' : isRange(e) ? 'Ganzen Zeitraum löschen' : 'Diesen Termin löschen')}</button>
       </div>
@@ -2146,7 +2176,7 @@ function renderNotePage({ fresh = false, newEntry = false } = {}) {
       <section class="np-sec" aria-labelledby="np-n-h">
         <h3 id="np-n-h" class="np-h${n ? '' : ' sr'}">${T(n ? 'Notiz' : 'Neue Notiz')}</h3>
         <form id="np-form" class="np-card np-form" data-submit="np-save" novalidate data-id="${n?.id || ''}">
-          <fieldset class="np-fs"${ro ? ' disabled' : ''}>${noteForm(n, { pause: !n || n.pause || es.some(isRange) })}</fieldset>
+          <fieldset class="np-fs"${ro ? ' disabled' : ''}>${noteForm(n, { pause: !n || n.pause || es.some(isRange), below: npMetaRow(n, e) })}</fieldset>
           ${ro ? `<p class="help">${T('Diese Notiz kann nur {n} ändern.', { n: esc(n.shared.owner || '') })}</p>` : ''}
         </form>
       </section>
@@ -2243,16 +2273,21 @@ async function saveNotePageNow(f) {
   const from = hasTime ? fd.get('efrom') || '' : '', to = hasTime ? fd.get('eto') || '' : '';
   if (hasTime) { const te = timeError(from, to); if (te) return fail(te, from ? '[name=eto]' : '[name=efrom]'); }
   if (!n) {
+    if (NP.pendingLoc && !fd.get('date')) return fail('Der Ort gehört zu einem Termin: Trag unter „Erstes Datum“ ein Datum ein.', '[name=date]');
+    if (NP.pendingShare && !fd.get('date') && !readRecur(fd)) return fail('Zum Teilen braucht die Notiz ein Datum oder eine Wiederholung.', '[name=date]');
+    const { pendingLoc, pendingShare } = NP;
     n = await createNote(title, fd.get('color'), readRecur(fd), fd.get('pause') === 'on');
     let first = null;
     if (fd.get('date')) {
       const sp = readSpan(fd);
       first = await addEntry(n.id, sp.date, fd.get('status') || 'planned', sp.end, firstDay ? validTime({ from, to }) : null);
     }
+    if (first && pendingLoc) { first.loc = pendingLoc; first.locAt = Date.now(); await DB.put('entries', first); }
     // Die neue Notiz bleibt offen, mit ihrem ersten Termin oben
-    Object.assign(NP, { noteId: n.id, entryId: first?.id || null, entryDate: first?.date || null, date: null });
+    Object.assign(NP, { noteId: n.id, entryId: first?.id || null, entryDate: first?.date || null, date: null, pendingLoc: null, pendingShare: false });
     renderNotePage({ fresh: true });
     toast(T('Notiz „{n}“ angelegt', { n: n.title }));
+    if (pendingShare && typeof shareDialog === 'function') shareDialog(n.recur ? `n|${n.id}` : first?.id || `n|${n.id}`);
     return;
   }
   const snap = JSON.parse(NP.snap || '[]');
@@ -4484,6 +4519,14 @@ const actions = {
   },
   'delete-entry': el => deleteEntry(el.dataset.id),
   'entry-loc': el => entryLoc(el.dataset.id),
+  'np-new-loc': async () => {
+    const l = await pickLocation({ title: T('Standort für die neue Notiz'), current: NP?.pendingLoc || null });
+    if (l === null || !NP) return;
+    NP.pendingLoc = l === 'remove' ? null : l;
+    renderNotePage();
+  },
+  'np-new-share': () => { if (!NP) return; NP.pendingShare = !NP.pendingShare; renderNotePage(); },
+  'np-loc-none': () => toast(T('Der Ort gehört zu einem Termin. Trag zuerst unter „Alle Termine“ ein Datum ein.')),
   'np-loc': async el => {
     if (sharedEntryLocked(el.dataset.id)) return;
     const e = await materialize(el.dataset.id);
