@@ -732,7 +732,8 @@ const SH = { pid: null, owned: [], member: [] }; // letzte Antwort des Servers f
 const contactsKey = pid => `hk.contacts.${pid}`;
 
 // details: nur wenn die einladende Person „Details teilen“ eingeschaltet hat, sonst null
-const SHARED_FIELDS = { entry: ['title', 'date', 'end', 'time', 'loc', 'details'], series: ['title', 'recur', 'recurPast', 'pause'] };
+// Art und Geburtsjahr bestimmt nur, wem die Notiz gehört (deshalb nicht in EDIT_FIELDS)
+const SHARED_FIELDS = { entry: ['title', 'date', 'end', 'time', 'loc', 'details', 'type', 'born'], series: ['title', 'recur', 'recurPast', 'pause', 'type', 'born'] };
 // Mitändern dürfen bei einem einzelnen Termin Datum, Uhrzeit und Ort; den Namen ändert nur, wem die Notiz gehört
 const EDIT_FIELDS = { entry: ['date', 'end', 'time', 'loc', 'details'], series: ['title', 'recur', 'recurPast', 'pause'] };
 // Übersprungene Tage einer Serie bleiben persönlich
@@ -756,11 +757,13 @@ function shareTarget(pid, sid, kind, notes, entries) {
 
 function shareData(kind, t) {
   if (!t?.note || (kind === 'entry' && !t.entry)) return null;
-  if (kind === 'series') return { title: t.note.title, color: t.note.color, recur: noSkips(t.note.recur), recurPast: (t.note.recurPast || []).map(noSkips), pause: !!t.note.pause };
+  // Art und Geburtsjahr reisen mit, damit ein geteilter Geburtstag auch bei den anderen ein besonderer Tag ist
+  const meta = { type: typeOf(t.note), ...(t.note.born ? { born: t.note.born } : {}) };
+  if (kind === 'series') return { title: t.note.title, color: t.note.color, recur: noSkips(t.note.recur), recurPast: (t.note.recurPast || []).map(noSkips), pause: !!t.note.pause, ...meta };
   const e = t.entry;
   // Eigener Termin: die Details nur, wenn geteilt. Kopie: die geteilten Details (die privaten bleiben auf dem Gerät).
   const details = t.copy ? (typeof e.sdetails === 'string' ? e.sdetails : null) : e.dShare ? e.details || '' : null;
-  return { title: t.note.title, color: t.note.color, date: e.date, end: e.end || null, time: e.time || null, loc: e.loc || null, details };
+  return { title: t.note.title, color: t.note.color, date: e.date, end: e.end || null, time: e.time || null, loc: e.loc || null, details, ...meta };
 }
 
 // Drei-Wege-Zusammenführung: geändert hat, wer von der letzten gemeinsamen Fassung abweicht. Haben beide geändert, gewinnt dieses Gerät.
@@ -771,6 +774,12 @@ function merge3(kind, base, local, server, fields) {
     out[f] = mine ? local[f] : server[f];
     // Haken beide gleichzeitig in derselben Liste ab, zählt jede Zeile einzeln
     if (f === 'details' && mine && !eq(server?.[f], base?.[f]) && [base?.[f], local?.[f], server?.[f]].every(x => typeof x === 'string')) out[f] = mergeLines(base[f], local[f], server[f]);
+  }
+  // Ältere App-Versionen kennen „jedes Jahr“ nicht und schicken die Regel als leer zurück. Das ist keine echte Änderung:
+  // Hatte der gemeinsame Stand eine jährliche Regel und der Server keine mehr, bleibt die eigene Regel.
+  if (kind === 'series') {
+    const yearly = d => [d?.recur, ...(d?.recurPast || [])].some(r => r?.freq === 'yearly');
+    if (yearly(base) && !yearly(server) && yearly(local)) { out.recur = local.recur; out.recurPast = local.recurPast; }
   }
   out.color = server.color;
   return out;
@@ -814,6 +823,8 @@ const cleanRecur = r => noSkips(validRecur(r));
 function cleanShare(kind, d) {
   d = d && typeof d === 'object' ? d : {};
   const out = { title: String(d.title || '').slice(0, 60), color: d.color };
+  if (TYPES.includes(d.type)) out.type = d.type;
+  if (Number.isInteger(d.born) && d.born >= 1900 && d.born <= new Date().getFullYear()) out.born = d.born;
   if (kind === 'series') {
     out.recur = cleanRecur(d.recur);
     out.recurPast = Array.isArray(d.recurPast) ? d.recurPast.map(cleanRecur).filter(Boolean).slice(0, 50) : [];
@@ -833,6 +844,9 @@ async function applyShare(pid, kind, t, data) {
   const n = t.note;
   let nChanged = false, eChanged = false;
   if (n && data.title && n.title !== data.title) { n.title = data.title; nChanged = true; }
+  // Art und Geburtsjahr gelten nur bei Kopien; die eigene Notiz behält ihre
+  if (n && t.copy && data.type && n.type !== data.type) { n.type = data.type; nChanged = true; }
+  if (n && t.copy && (n.born || null) !== (data.born || null)) { if (data.born) n.born = data.born; else delete n.born; nChanged = true; }
   if (kind === 'series' && n) {
     const keepSkips = (r, all) => (r ? { ...r, skips: (all.find(x => x?.start === r.start)?.skips || []) } : r);
     const old = [n.recur, ...(n.recurPast || [])].filter(Boolean);
@@ -869,6 +883,8 @@ async function makeCopy(pid, s) {
   if (s.kind === 'entry' && !d.date) return;
   const color = COLORS.some(c => c[0] === d.color) ? d.color : COLORS[0][0];
   const note = { id: copyNoteId(s.id, pid), profileId: pid, title: String(d.title || '').slice(0, 60) || T('Termin'), color, createdAt: Date.now(), shared: { id: s.id, kind: s.kind, owner: s.owner_name || s.owner_handle, edit: !!s.can_edit } };
+  if (d.type) note.type = d.type;
+  if (d.born) note.born = d.born;
   if (s.kind === 'series') { note.recur = d.recur || null; if (d.recurPast?.length) note.recurPast = d.recurPast; if (d.pause) note.pause = true; }
   await DB.put('notes', note);
   if (s.kind === 'entry') {
@@ -1029,7 +1045,7 @@ function shareBtnHTML(id) {
   if (copy) return `<button type="button" class="btn ghost sm" data-action="share" data-id="${esc(id)}">${T('Geteilt von {n}', { n: esc(copy.owner || '') })}</button>`;
   const sid = sub.kind === 'series' ? sub.note.share?.id : sub.entry.share?.id;
   const n = sid ? (SH.owned.find(s => s.id === sid)?.members || []).filter(m => m.status === 'pending' || m.status === 'accepted').length : 0;
-  return `<button type="button" class="btn ghost sm" data-action="share" data-id="${esc(id)}">${n ? T('Geteilt mit {n}', { n }) : T(sub.kind === 'series' ? 'Serie teilen' : 'Personen einladen')}</button>`;
+  return `<button type="button" class="btn ghost sm" data-action="share" data-id="${esc(id)}">${n ? T('Geteilt mit {n}', { n }) : T('Teilen')}</button>`;
 }
 
 async function shareDialog(id) {

@@ -1627,3 +1627,152 @@ input[type=time]:focus, input[type=date]:focus { border-color: var(--accent-fill
 .ics-guide ol { margin: 0; padding-left: 22px; display: grid; gap: 6px; }
 .ics-guide a { color: var(--accent); font-weight: 600; }
 .ics-guide .help { margin: 0; }
+
+/* ---------- Arten: Aufgabe, Termin, Besonderer Tag, Notiz ---------- */
+/* Felder je nach gewählter Art im Formular */
+form .only-task, form .only-event, form .only-special, form .only-note { display: none; }
+form:has([name=ntype][value=task]:checked) .only-task,
+form:has([name=ntype][value=event]:checked) .only-event,
+form:has([name=ntype][value=special]:checked) .only-special,
+form:has([name=ntype][value=note]:checked) .only-note { display: revert; }
+form label.field.only-special { display: none; }
+form:has([name=ntype][value=special]:checked) label.field.only-special { display: flex; }
+form:has([name=ntype][value=task]:checked) .no-task,
+form:has([name=ntype][value=special]:checked) .no-special { display: none !important; }
+.type-seg .seg { display: flex; flex-wrap: wrap; border-radius: 14px; }
+.type-seg .seg > label { flex: 1 1 auto; justify-content: center; }
+.type-help { margin-top: -4px; }
+.recur-box { border-radius: var(--r); }
+.recur-box > summary {
+  display: flex; align-items: center; gap: 8px; min-height: 44px; cursor: pointer; font-weight: 650; list-style: none;
+}
+.recur-box > summary::-webkit-details-marker { display: none; }
+.recur-box > summary svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.recur-box > summary small { color: var(--muted); font-weight: 500; margin-left: auto; text-align: right; }
+.recur-box > summary::after { content: ""; width: 8px; height: 8px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(45deg); margin: -4px 4px 0 8px; transition: transform .15s; }
+.recur-box[open] > summary::after { transform: rotate(-135deg); margin-top: 4px; }
+.recur-box > summary:has(small)::after { margin-left: 8px; }
+.recur-box > .recur > legend { display: none; }
+
+/* Plus-Menü */
+.plus-list { display: grid; gap: 6px; margin: 6px 0 4px; }
+.plus-item {
+  display: flex; align-items: center; gap: 14px; min-height: 60px; padding: 8px 12px; border-radius: var(--r);
+  text-align: left; background: var(--surface-2); color: var(--ink);
+}
+.plus-item:hover { background: color-mix(in srgb, var(--accent) 10%, var(--surface-2)); }
+.plus-item:focus-visible { outline: 2.5px solid var(--accent); outline-offset: 2px; }
+.pi-ic { width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; flex: none; background: var(--surface); color: var(--accent); }
+.pi-ic svg, .nt-ic svg, .n-type svg, .sp-ic svg, .chip-ic svg {
+  fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
+}
+.pi-ic svg { width: 22px; height: 22px; }
+.pi-tx { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.pi-tx b { font-size: 16px; }
+.pi-tx small { color: var(--muted); font-size: 13.5px; }
+.plus-date { margin-top: -6px; color: var(--muted); }
+
+/* Reiter im Notizen-Tab: wischbar */
+.ntabs {
+  display: flex; gap: 6px; overflow-x: auto; scroll-snap-type: x proximity; scrollbar-width: none;
+  margin: 0 -16px 14px; padding: 2px 16px 4px;
+}
+.ntabs::-webkit-scrollbar { display: none; }
+.ntabs > button {
+  flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 38px; padding: 0 14px; border-radius: 999px;
+  background: var(--surface-2); color: var(--ink); font-weight: 600; font-size: 14.5px; scroll-snap-align: start; white-space: nowrap;
+}
+.ntabs > button[aria-selected="true"] { background: var(--accent); color: var(--accent-ink); }
+.ntabs > button:focus-visible { outline: 2.5px solid var(--accent); outline-offset: 2px; }
+.nt-ic svg { width: 16px; height: 16px; display: block; }
+.n-type { display: inline-flex; vertical-align: -2px; margin-right: 5px; color: var(--muted); }
+.n-type svg { width: 15px; height: 15px; }
+
+/* Besondere Tage: Liste mit Countdown */
+.sp-list { list-style: none; margin: 0; padding: 0; background: var(--surface); border-radius: var(--r); box-shadow: var(--shadow); overflow: hidden; }
+.sp-row { border-bottom: 1px solid var(--line); }
+.sp-row:last-child { border-bottom: 0; }
+.sp-main { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 56px; padding: 8px 14px; text-align: left; color: var(--ink); }
+.sp-ic { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; flex: none; color: var(--c); box-shadow: inset 0 0 0 1.5px var(--c); }
+.sp-ic svg { width: 19px; height: 19px; }
+.sp-tx { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.sp-title { font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sp-when { font-size: 13.5px; color: var(--muted); }
+.sp-cd { flex: none; font-size: 13.5px; font-weight: 650; color: var(--muted); }
+.sp-row.soon .sp-cd { color: var(--accent); }
+
+/* Besonderer Tag im Kalender: nur Rand, mit Symbol, oben im Tag */
+.chip.special, .chip.special.planned, .chip.special.done { background: transparent; color: var(--ink); box-shadow: inset 0 0 0 1.5px var(--c); }
+.chip-ic { display: inline-flex; flex: none; margin-right: 3px; color: var(--c); }
+.chip-ic svg { width: 11px; height: 11px; }
+.check-ph.sp-ic { width: 44px; height: 44px; box-shadow: none; border-radius: 0; color: var(--c); }
+.check-ph.sp-ic svg { width: 22px; height: 22px; }
+.type-seg .seg { display: grid; grid-template-columns: repeat(2, 1fr); width: 100%; }
+@media (min-width: 560px) { .type-seg .seg { grid-template-columns: repeat(4, auto); width: auto; } }
+/* Termin/Besonderer Tag: die Legende ist nur für Screenreader da, also kein Leerraum darüber */
+form:has([name=ntype][value=special]:checked) .first-date > legend,
+form:has([name=ntype][value=event]:checked) .first-date > legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); margin: 0; }
+.ntabs { scroll-padding-inline: 16px; padding-top: 5px; padding-bottom: 5px; }
+.nt-field { display: flex; flex-direction: column; gap: 6px; }
+.nt-field > label { font-weight: 600; font-size: 14px; }
+.nt-field textarea { min-height: 120px; }
+/* Woche am Desktop: Einträge bleiben in ihrer Spalte */
+@media (min-width: 700px) {
+  .wrow { align-items: stretch; min-width: 0; overflow: hidden; }
+  .wrow .wcontent { width: 100%; }
+  .chips.wide .chip { max-width: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; justify-content: flex-start; }
+  .wdiary { min-width: 0; overflow: hidden; }
+}
+/* Fehlermeldung über dem Speichern-Knopf: gut lesbar, nichts scheint durch */
+.np-bar .np-err:not(:empty) { background: var(--surface); border: 1px solid color-mix(in srgb, var(--danger) 45%, transparent); border-radius: 12px; padding: 8px 12px; width: 100%; }
+
+/* Der Plus-Knopf verdeckt nichts: Platz am Ende von Blatt und Listen */
+body:has(#fab-slot .fab) .sheet-body { padding-bottom: calc(var(--safe-b) + 96px); }
+/* Reiter: weicher Rand zeigt, dass man weiterwischen kann */
+.ntabs { -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 14px, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(90deg, transparent 0, #000 14px, #000 calc(100% - 28px), transparent); }
+.warn-help { color: var(--warn, var(--ink)); }
+/* Neuer Eintrag: „Ab“ folgt dem Datum und bleibt verborgen */
+#np-form[data-id=""] .r-start { display: none; }
+form:has([name=ntype][value=event]:checked) .no-event { display: none; }
+/* Notiz ohne Datum: schlank, ohne Wiederholung */
+.np-form.slim:has([name=ntype][value=note]:checked) .recur-box,
+.np-form.slim:has([name=ntype][value=note]:checked) .pause-row { display: none; }
+.np-slim .np-card { background: none; border: 0; box-shadow: none; padding: 0; }
+/* Liste unter dem Kalender: Tag öffnen */
+.ag-acts { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+/* Schnell-Chips mit Überschrift */
+.dq-label { flex: none; align-self: center; font-size: 13px; font-weight: 700; color: var(--muted); padding-right: 2px; }
+/* Meldung im Tag unten über der Leiste statt über den Reitern */
+body.sheet-open #toast { top: auto; bottom: calc(var(--safe-b) + 92px); transform: translate(-50%, 20px); }
+body.sheet-open:has(.sheet .day-quick) #toast { bottom: calc(var(--safe-b) + 150px); }
+.ag-head { flex-wrap: wrap; align-items: flex-start; }
+.ag-head > div:first-child { flex-basis: 100%; }
+.ag-acts { justify-content: flex-start; }
+/* Neuer Termin: die Uhrzeit oben gilt auch für die Wiederholung */
+#np-form[data-id=""]:has([name=ntype][value=event]:checked) .recur-box .times { display: none; }
+/* Notiz ohne Datum: „Datum hinzufügen“ verschwindet, sobald das Formular offen ist */
+.np-slim .np-add[open] > summary { display: none; }
+/* „Vorbei“ ist ruhiger als „Erledigt“ */
+.past .tag { background: var(--surface-2); color: var(--muted); }
+/* Neue Notiz: Datum erst nach „+ Datum hinzufügen“ */
+form:has([name=ntype][value=note]:checked):not(.fd-open) .first-date { display: none; }
+form.fd-open .fd-add { display: none !important; }
+.fd-add { justify-self: start; align-self: flex-start; }
+.agenda { scroll-margin-top: 12px; }
+#np-form[data-id=""]:has([name=ntype][value=note]:checked):not(.fd-open) .recur-box { display: none; }
+/* Runde 5: Status nur, wo man ihn braucht */
+#np-form .st-row { display: none; }
+#np-form:has([name=ntype][value=note]:checked) .st-row,
+#np-form.past-date:has([name=ntype][value=task]:checked) .st-row { display: flex; }
+.tag:empty { display: none; }
+/* Art nach dem Plus-Menü nur als kleiner Knopf */
+#np-form[data-id=""]:not(.type-open) .type-seg { display: none; }
+#np-form.type-open .type-line { display: none; }
+.type-line { margin: 0; display: flex; justify-content: flex-end; }
+/* Überspringen im Tag als Wort statt × */
+.icon-btn.sm:has(.skip-t) { width: auto; padding: 0 10px; border-radius: 999px; }
+.skip-t { font-size: 13px; font-weight: 600; }
+/* Meldung nicht über einem offenen Dialog (z. B. „Abbrechen“ im Plus-Menü) */
+body:has(#modal-layer:not([hidden])) #toast { bottom: auto; top: calc(var(--safe-t) + 16px); }
+/* Vorbei gegangene Termine treten zurück (wie bei Apple und Google), auch in der Legende */
+.chip.done.past { opacity: .55; }
