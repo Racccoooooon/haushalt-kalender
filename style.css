@@ -1776,3 +1776,50 @@ form.fd-open .fd-add { display: none !important; }
 body:has(#modal-layer:not([hidden])) #toast { bottom: auto; top: calc(var(--safe-t) + 16px); }
 /* Vorbei gegangene Termine treten zurück (wie bei Apple und Google), auch in der Legende */
 .chip.done.past { opacity: .55; }
+
+/* ---------- Feiertage, Arten im Kalender, Punkte im Monat ---------- */
+.d-top { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.day.hol-day:not(.today) .num, .wrow.hol-day:not(.today) .wn { color: var(--danger); }
+.hol-n, .dots { display: none; }
+.hol-n svg, .hol-ic svg, .cf-type svg, .chip.hol .chip-ic svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+/* Handy: Punkte statt Namen, Feiertag als Punkt unter der Zahl */
+@media (max-width: 699px) {
+  .mgrid .chips > .chip:not(.bar):not(.gap), .mgrid .chips > .more { display: none; }
+  .dots { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; padding: 3px 0 0 5px; }
+  .dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--c); }
+  .dots i.od { background: var(--danger); }
+  .dots b { font-size: 10px; font-weight: 600; color: var(--muted); line-height: 1; }
+  .hol-n { display: block; position: absolute; top: 32px; left: 15px; width: 4px; height: 4px; border-radius: 50%; background: var(--muted); }
+  .hol-n.legal { background: var(--danger); }
+  .hol-n > * { display: none; }
+}
+/* Groß: Name in einer eigenen Spur oben im Tag, nur umrandet. Auf dem Handy reicht der Punkt. */
+@media (max-width: 699px) { .mgrid .chip.hol-lane { display: none; } }
+.chip.hol { background: transparent; color: var(--muted); box-shadow: inset 0 0 0 1px var(--line); gap: 4px; }
+.chip.hol.legal { color: var(--danger); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--danger) 45%, transparent); }
+.chip.hol .chip-ic svg { width: 11px; height: 11px; }
+.ag-row.hol-row, .drow.hol-row { gap: 8px; min-height: 46px; padding-block: 6px; color: var(--ink-2); }
+.hol-ic { width: 44px; flex: none; display: grid; place-items: center; color: var(--muted); }
+.hol-ic svg { width: 18px; height: 18px; }
+.hol-row.legal .hol-ic { color: var(--danger); }
+.hol-t { display: flex; flex-direction: column; gap: 2px; font-weight: 600; min-width: 0; }
+.hol-t small { font-weight: 500; color: var(--muted); font-size: 12.5px; }
+.ag-hol + .ag-list { border-top: 1px solid var(--line); }
+/* Arten im Kalender ein- und ausblenden */
+.cf-types { display: flex; gap: 6px; overflow-x: auto; margin: -6px -2px 10px; padding: 2px; scrollbar-width: none; }
+.cf-types::-webkit-scrollbar { display: none; }
+.cf-types + .cal-filter { margin-top: 0; }
+.cf-type { flex: none; display: inline-flex; align-items: center; gap: 5px; min-height: 34px; padding: 0 13px; border-radius: 999px; font-size: 13px; font-weight: 600; background: var(--surface); box-shadow: inset 0 0 0 1.5px var(--line); color: var(--muted); }
+.cf-type[aria-pressed="true"] { background: var(--accent-soft); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 60%, transparent); color: var(--ink); }
+.cf-type[aria-pressed="false"] { text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--muted) 60%, transparent); }
+.cf-type svg { width: 13px; height: 13px; }
+.hol-sel { min-height: 36px; max-width: 62%; padding: 0 10px; border: 0; border-radius: 10px; background: var(--surface-2); color: var(--ink); font: inherit; font-size: 14px; }
+.hol-help:empty { display: none; }
+.hol-opts[hidden] { display: none; }
+.hol-opts { border: 0; margin: 0; padding: 0; min-width: 0; }
+.hol-opts:disabled { opacity: .45; }
+.hol-sel { appearance: none; padding-right: 30px; background: var(--surface-2) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5l3 3 3-3' fill='none' stroke='%23888' stroke-width='1.6'/%3E%3C/svg%3E") no-repeat right 10px center / 12px; }
+.rep-ic { flex: none; }
+.day.sel.hol-day:not(.today) .num { color: var(--danger); }
+/* Handy: Arten-Leiste läuft rechts weich aus, damit man sieht, dass man wischen kann */
+@media (max-width: 699px) { .cf-types { mask-image: linear-gradient(to right, #000 82%, transparent); padding-right: 28px; } }
