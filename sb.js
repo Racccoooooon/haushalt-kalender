@@ -358,10 +358,18 @@ async function acctSetupDialog() {
 
 // Beim Öffnen eines Profils ohne Konto einmal am Tag den Umstieg anbieten
 async function acctOffer(p) {
-  if (!sbOn() || acct(p.id) || S.profile?.id !== p.id) return;
+  if (!sbOn() || S.profile?.id !== p.id) return;
+  const a = acct(p.id);
+  if (a && (a.login || a.needLogin)) return;
   const k = `hk.acct.offer.${p.id}`;
   if (Date.now() - store.get(k, 0) < 86400000) return;
   store.set(k, Date.now());
+  // Angemeldet wird nur noch mit der Anmelde-E-Mail: ältere Konten ohne sie bitten wir, eine festzulegen
+  if (a) {
+    const go = await confirmDialog({ title: 'Bitte leg eine Anmelde-E-Mail fest', text: 'Angemeldet wird nur noch mit E-Mail und PIN, nicht mehr mit der öffentlichen ID. Ohne Anmelde-E-Mail kommst du auf einem neuen Gerät nicht mehr in dein Konto.', ok: 'Jetzt festlegen', cancel: 'Später', danger: false });
+    if (go) acctEmailDialog();
+    return;
+  }
   const ok = await confirmDialog({
     title: 'Konto einrichten?',
     text: T('Mit einem Konto meldet sich „{n}“ mit E-Mail und 6-stelliger PIN auch auf anderen Geräten an und kann andere zu Terminen einladen. Deine Daten bleiben erhalten.', { n: p.name }),
@@ -490,7 +498,8 @@ async function acctRelogin() {
     ok: 'Anmelden',
     validate: async f => {
       if (!navigator.onLine) return 'Zum Anmelden brauchst du Internet.';
-      try { res = await sbAccount({ action: 'login', login: a.login || a.handle, pin: f.get('pin') || '' }); } catch (err) { return err.message; }
+      if (!a.login) return 'Für dieses Konto ist keine Anmelde-E-Mail hinterlegt. Melde dich auf einem Gerät, auf dem du noch angemeldet bist, an und leg dort eine fest.';
+      try { res = await sbAccount({ action: 'login', login: a.login, pin: f.get('pin') || '' }); } catch (err) { return err.message; }
       if (res.error) return LOGIN_ERR(res).replace(T('E-Mail oder PIN stimmt nicht.'), T('Die PIN stimmt nicht.'));
       if (res.uid !== a.uid) return 'Diese E-Mail gehört inzwischen zu einem anderen Konto.';
       return '';
@@ -512,10 +521,10 @@ async function acctRelogin() {
 // Ergebnis true/false; null heißt „Server fragt nicht mit“ (kein Konto, nichts geändert oder offline): dann gilt die PIN auf dem Gerät.
 async function acctNewPin(profile, pin) {
   const a = acct(profile.id);
-  if (!a?.pinStale || !navigator.onLine) return null;
+  if (!a?.pinStale || !a.login || !navigator.onLine) return null;
   if (!/^\d{6}$/.test(pin)) return false;
   try {
-    const res = await sbAccount({ action: 'login', login: a.login || a.handle, pin });
+    const res = await sbAccount({ action: 'login', login: a.login, pin });
     if (res.error === 'server') return null;
     if (res.error || res.uid !== a.uid || !res.session) return false;
     patchAcct(profile.id, { ...sessionOf(res.session), handle: res.handle, login: res.login || null, pinAt: res.pin_at || null, needLogin: false, pinStale: false, lastError: null });
@@ -529,6 +538,13 @@ async function acctNewPin(profile, pin) {
 
 /* ---------- Konto im Profilmenü ---------- */
 
+const friendsSub = () => { const n = friendList().length; return n ? T(n === 1 ? '1 Person, zum Einladen per Häkchen' : '{n} Personen, zum Einladen per Häkchen', { n }) : T('Personen mit ihrer ID speichern und in Kategorien ordnen'); };
+// Ganz oben im Profilmenü, damit man es findet; ohne Konto erklärt die Seite, was fehlt
+function friendsMenuHTML() {
+  if (!sbOn()) return '';
+  return `<button class="mitem" data-action="friends"><span>${T('Freunde')}<small class="msub">${esc(acct(S.profile.id) ? friendsSub() : T('Braucht ein Konto'))}</small></span></button>`;
+}
+
 function acctMenuHTML() {
   const p = S.profile;
   if (!sbOn()) return '';
@@ -537,7 +553,8 @@ function acctMenuHTML() {
   return `<div class="menu-group">
     <div class="mitem acct-row"><span>${T('Öffentliche ID (zum Teilen)')}<small class="msub acct-handle">${esc(a.handle)}</small></span><button class="btn soft sm" data-action="acct-copy">${T('Kopieren')}</button></div>
     <button class="mitem" data-action="acct-handle">${T('Öffentliche ID ändern')}</button>
-    <button class="mitem" data-action="acct-email"><span>${T('Anmelde-E-Mail (privat)')}<small class="msub ${a.login ? '' : 'err'}">${a.login ? esc(a.login) : T('Noch nicht festgelegt. Bis dahin meldest du dich mit der öffentlichen ID an.')}</small></span>${a.login ? '' : `<span class="due">${T('Empfohlen')}</span>`}</button>
+    <button class="mitem" data-action="acct-email"><span>${T('Anmelde-E-Mail (privat)')}<small class="msub ${a.login ? '' : 'err'}">${a.login ? esc(a.login) : T('Noch nicht festgelegt. Ohne sie kommst du auf einem neuen Gerät nicht in dein Konto.')}</small></span>${a.login ? '' : `<span class="due">${T('Nötig')}</span>`}</button>
+    <button class="mitem" data-action="blocked">${T('Gesperrte Personen')}</button>
     <button class="mitem" ${a.needLogin ? 'data-action="acct-relogin"' : 'data-action="acct-now"'}><span>${T('Abgleich')}<small class="msub ${a.lastError || a.needLogin ? 'err' : ''}" id="acct-status">${esc(acctStatusText())}</small></span></button>
   </div>`;
 }
@@ -688,7 +705,8 @@ async function acctDeleteDialog() {
       pin = f.get('pin') || '';
       if (!navigator.onLine) return 'Zum Löschen brauchst du Internet.';
       let res;
-      try { res = await sbAccount({ action: 'login', login: a.login || a.handle, pin }); } catch (err) { return err.message; }
+      if (!a.login) return 'Leg zuerst eine Anmelde-E-Mail fest.';
+      try { res = await sbAccount({ action: 'login', login: a.login, pin }); } catch (err) { return err.message; }
       if (res.error) return LOGIN_ERR(res).replace(T('E-Mail oder PIN stimmt nicht.'), T('Die PIN stimmt nicht.'));
       if (res.uid !== a.uid) return 'Das hat nicht geklappt.';
       patchAcct(pid, { ...sessionOf(res.session), needLogin: false });
@@ -945,7 +963,7 @@ async function sharesSync(pid) {
     // Antworten der Eingeladenen für die Glocke
     for (const m of s.members || []) {
       if (!m.responded_at || !['accepted', 'declined', 'left'].includes(m.status)) continue;
-      notices.push({ key: `${s.id}|${m.uid}|${m.status}|${m.responded_at}`, at: Date.parse(m.responded_at), kind: m.status, who: m.name || m.handle, title: s.data?.title || '' });
+      notices.push({ key: `${s.id}|${m.uid}|${m.status}|${m.responded_at}`, at: Date.parse(m.responded_at), kind: m.status, who: mname(m), title: s.data?.title || '' });
     }
     if (changed) await reload();
   }
@@ -1044,6 +1062,11 @@ function subjectText(sub) {
   return T('„{t}“, {w}', { t: sub.note.title, w: isRange(e) ? fmtSpan(e) : `${fmt(e.date, { weekday: 'short' })} ${fmtShort(e.date)}${timeOf(e) ? `, ${fmtTime(timeOf(e))}` : ''}` });
 }
 
+// Eingeladene heißen so wie in der eigenen Freundesliste
+const mname = m => { const f = typeof friendById === 'function' && friendById(m.uid); return f ? fname(f) : m.name || m.handle; };
+// Öffentliche IDs vergleichen wie der Server: ohne Groß-/Kleinschreibung, Bindestriche und Leerzeichen
+const hnorm = h => String(h || '').toLowerCase().replace(/[\s-]/g, '');
+
 const STATUS_TXT = { pending: 'Eingeladen, noch keine Antwort', accepted: 'Hat angenommen', declined: 'Hat abgelehnt', left: 'Ist ausgetreten' };
 
 function shareBtnHTML(id) {
@@ -1057,11 +1080,12 @@ function shareBtnHTML(id) {
   return `<button type="button" class="btn ghost sm" data-action="share" data-id="${esc(id)}">${n ? T('Geteilt mit {n}', { n }) : T('Teilen')}</button>`;
 }
 
-async function shareDialog(id) {
+async function shareDialog(id, opt = {}) {
   const pid = S.profile.id;
   const sub = shareSubject(id);
   if (!sub) return;
   if (sub.note.shared) return sharedInfo(sub);
+  if (acct(pid)) await friendsSync(pid);
   if (!acct(pid)) {
     const go = await confirmDialog({ title: 'Zum Teilen brauchst du ein Konto', text: 'Mit einem Konto gleichen sich deine Daten zwischen deinen Geräten ab, und du kannst andere einladen. Deine Daten von diesem Gerät kommen mit.', ok: 'Konto einrichten', cancel: 'Später', danger: false });
     if (go) acctSetupDialog();
@@ -1071,31 +1095,87 @@ async function shareDialog(id) {
   const s = sid && SH.owned.find(x => x.id === sid);
   // Notiz: der Text reist mit (neu geteilt oder schon mit Text geteilt)
   const textShare = sub.kind === 'series' && typeOf(sub.note) === 'note' && (!sid || !!sub.note.share?.text);
-  const members = (s?.members || []).filter(m => m.status !== 'left' || true);
-  const contacts = store.get(contactsKey(pid), []).filter(c => !members.some(m => m.handle.toLowerCase() === c.handle.toLowerCase() && m.status !== 'declined' && m.status !== 'left'));
+  const members = s?.members || [];
+  // Freunde nach Kategorien, ohne die, die schon eingeladen sind
+  const busy = new Set(members.filter(m => m.status !== 'declined' && m.status !== 'left').map(m => m.uid));
+  const fr = friendList().filter(f => !busy.has(f.id) && !FR_GONE.has(f.id));
+  const groups = [...fcatList().map(c => ({ c, list: fr.filter(f => f.cats.includes(c.id)) })), { c: null, list: fr.filter(f => !f.cats.some(c => fcatById(c))) }].filter(g => g.list.length);
   openModal(`
     <form class="m-form share-form" novalidate>
-      <h2 class="m-title">${T(textShare ? 'Notiz teilen' : sub.kind === 'series' ? 'Serie teilen' : 'Personen einladen')}</h2>
+      <h2 class="m-title" id="sh-title" tabindex="-1">${T(textShare ? 'Notiz teilen' : sub.kind === 'series' ? 'Serie teilen' : 'Personen einladen')}</h2>
       <p class="m-text">${esc(subjectText(sub))}</p>
       ${members.length ? `<ul class="share-list">${members.map(m => `
         <li class="share-m">
-          <span class="share-who"><b>${esc(m.name || m.handle)}</b><small>${esc(m.handle)}</small><small>${T(STATUS_TXT[m.status])}</small></span>
-          <button type="button" class="icon-btn sm" data-remove="${m.uid}" aria-label="${T('{n} ausladen', { n: esc(m.name || m.handle) })}" title="${T('Ausladen')}">${ICON.x}</button>
+          <span class="share-who"><b>${esc(mname(m))}</b><small>${esc(m.handle)}</small><small>${T(STATUS_TXT[m.status])}</small></span>
+          <button type="button" class="icon-btn sm" data-remove="${m.uid}" aria-label="${T('{n} ausladen', { n: esc(mname(m)) })}" title="${T('Ausladen')}">${ICON.x}</button>
           <label class="share-edit"><input type="checkbox" data-member="${m.uid}" ${m.can_edit ? 'checked' : ''}><span>${T('Darf ändern')}</span></label>
         </li>`).join('')}</ul>` : ''}
-      ${contacts.length ? `<div class="quick share-contacts">${contacts.map(c => `<button type="button" class="qchip" data-contact="${esc(c.handle)}">${ICON.plus}${esc(c.name || c.handle)}</button>`).join('')}</div>` : ''}
-      <label class="field"><span>${T('Öffentliche ID der Person')}</span><input name="handle" maxlength="32" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${T('z. B. K7MQ-49TX')}"></label>
-      <label class="check-row"><input type="checkbox" name="edit"><span><b>${T('Darf ändern')}</b><small>${T(textShare ? 'Darf Name und Text mit dir ändern. Löschen und weitere Personen einladen kannst nur du.' : sub.kind === 'series' ? 'Darf Name und Wiederholung mit dir ändern. Löschen und weitere Personen einladen kannst nur du.' : 'Darf Datum, Uhrzeit und Ort mit dir ändern. Löschen und weitere Personen einladen kannst nur du.')}</small></span></label>
+      ${groups.length ? `<div class="fpick" role="group" aria-label="${T('Freunde einladen')}">${groups.map((g, gi) => `
+        <div class="fp-group">
+          <div class="fp-head">
+            <label class="fp-cat"><input type="checkbox" data-cat="${gi}"><i style="--c:${g.c ? colorOf(g.c.color) : 'var(--muted)'}"></i><span><b>${g.c ? esc(fcatName(g.c)) : T('Ohne Kategorie')}</b><small>${esc(g.list.map(fname).join(', '))}</small></span></label>
+            <button type="button" class="icon-btn sm fp-tog" aria-expanded="false" aria-controls="fp-${gi}" aria-label="${T('Personen in „{n}“ zeigen', { n: g.c ? fcatName(g.c) : T('Ohne Kategorie') })}">${ICON.down}</button>
+          </div>
+          <div class="fp-people" id="fp-${gi}" hidden>${g.list.map(f => `
+            <label class="fp-p"><input type="checkbox" data-fid="${f.id}" data-g="${gi}"><span>${esc(fname(f))}</span>${f.edit ? `<small>${T('darf ändern')}</small>` : ''}</label>`).join('')}
+          </div>
+        </div>`).join('')}</div>` : ''}
+      <button type="button" class="link-btn fp-manage" data-action="friends">${T('Freunde verwalten')}</button>
+      <label class="field"><span>${T(groups.length ? 'Jemand anderes? Öffentliche ID' : 'Öffentliche ID der Person')}</span><input name="handle" maxlength="32" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${T('z. B. K7MQ-49TX')}"></label>
+      <label class="check-row fp-add" hidden><input type="checkbox" name="addfriend" checked><span><b>${T('Auch zu meinen Freunden hinzufügen')}</b></span></label>
+      <label class="check-row fp-edit"${groups.length ? ' hidden' : ''}><input type="checkbox" name="edit"><span><b>${T('Darf ändern')}</b><small>${T(textShare ? 'Darf Name und Text mit dir ändern. Löschen und weitere Personen einladen kannst nur du.' : sub.kind === 'series' ? 'Darf Name und Wiederholung mit dir ändern. Löschen und weitere Personen einladen kannst nur du.' : 'Darf Datum, Uhrzeit und Ort mit dir ändern. Löschen und weitere Personen einladen kannst nur du.')}</small></span></label>
       <p class="help">${T(textShare ? 'Geteilt werden Name, Text und Wiederholung. Fotos und Sprachmemos bleiben privat. Die Person muss die Einladung erst annehmen.' : 'Geteilt werden Name, Datum, Uhrzeit und Ort. Deine Notizen, Fotos und Sprachmemos bleiben privat. Die Person muss die Einladung erst annehmen.')}</p>
       <p class="m-error" role="alert"></p>
       <div class="m-actions">
         <button type="button" class="btn soft" data-action="close-modal">${T('Fertig')}</button>
         <button class="btn primary">${T('Einladen')}</button>
       </div>
-    </form>`);
+    </form>`, { label: 'sh-title' });
   const form = $('.share-form', modalLayer);
-  const err = msg => { $('.m-error', form).textContent = T(msg); };
-  form.querySelectorAll('[data-contact]').forEach(b => b.addEventListener('click', () => { form.handle.value = b.dataset.contact; form.handle.focus(); }));
+  // Die Meldung steht unter der Liste: ins Bild holen, sonst sieht man sie am Handy nicht
+  const err = msg => { const e = $('.m-error', form); e.textContent = T(msg); if (msg) e.scrollIntoView({ block: 'nearest' }); };
+  const inv = $('.btn.primary', form);
+  const picked = () => [...new Set([...form.querySelectorAll('[data-fid]:checked')].map(c => c.dataset.fid))];
+  const typedFriend = h => h && friendList().find(f => hnorm(f.handle) === hnorm(h));
+  // Wen der Klick auf „Einladen“ wirklich erreicht (eine getippte ID eines Freundes zählt nur einmal)
+  const targets = () => {
+    const h = form.handle.value.trim(), hf = typedFriend(h), ids = picked();
+    const names = ids.map(fid => fname(friendById(fid)));
+    if (h && !(hf && ids.includes(hf.id))) names.push(hf ? fname(hf) : h);
+    return names;
+  };
+  let autoTicked = null, confirmed = false;
+  const refresh = () => {
+    confirmed = false;
+    form.querySelectorAll('[data-cat]').forEach(c => {
+      const ps = [...form.querySelectorAll(`[data-g="${c.dataset.cat}"]`)], on = ps.filter(p => p.checked).length;
+      c.checked = on === ps.length; c.indeterminate = on > 0 && on < ps.length;
+    });
+    const h = form.handle.value.trim();
+    const hf = typedFriend(h);
+    $('.fp-add', form).hidden = !h || !!hf;
+    // „Darf ändern“ gilt nur für die eingetippte ID, Freunde bringen ihren eigenen Standard mit
+    if (groups.length) $('.fp-edit', form).hidden = !h || !!(hf && picked().includes(hf.id));
+    const names = targets(), n = names.length;
+    inv.disabled = !n;
+    inv.textContent = n > 1 ? T('{n} Personen einladen', { n }) : n === 1 ? T('{n} einladen', { n: names[0] }) : T('Einladen');
+    if ($('.m-error', form).dataset.ask) { err(''); delete $('.m-error', form).dataset.ask; }
+  };
+  // Dieselbe Person steht vielleicht in mehreren Kategorien: überall gleich an- oder abhaken
+  const setP = (fid, on) => form.querySelectorAll(`[data-fid="${fid}"]`).forEach(p => { p.checked = on; });
+  form.querySelectorAll('[data-cat]').forEach(c => c.addEventListener('change', () => { form.querySelectorAll(`[data-g="${c.dataset.cat}"]`).forEach(p => setP(p.dataset.fid, c.checked)); refresh(); }));
+  form.querySelectorAll('[data-fid]').forEach(p => p.addEventListener('change', () => { setP(p.dataset.fid, p.checked); refresh(); }));
+  form.querySelectorAll('.fp-tog').forEach(b => b.addEventListener('click', () => { const o = b.getAttribute('aria-expanded') !== 'true'; b.setAttribute('aria-expanded', o); $(`#${b.getAttribute('aria-controls')}`, form).hidden = !o; }));
+  // Tippt man die ID eines Freundes, bekommt er sein Häkchen (und verliert es wieder, wenn sich der Text ändert)
+  form.handle.addEventListener('input', () => {
+    const hf = typedFriend(form.handle.value.trim());
+    if (autoTicked && autoTicked !== hf?.id) { setP(autoTicked, false); autoTicked = null; }
+    if (hf && form.querySelector(`[data-fid="${hf.id}"]`) && !picked().includes(hf.id)) { setP(hf.id, true); autoTicked = hf.id; }
+    refresh();
+  });
+  refresh();
+  if (opt.note) err(opt.note);
+  $('#sh-title', modalLayer).focus();
   form.querySelectorAll('[data-member]').forEach(c => c.addEventListener('change', async () => {
     try { await sbRpc(pid, 'set_member', { p_share: sid, p_user: c.dataset.member, p_can_edit: c.checked }); toast(c.checked ? 'Darf jetzt mitändern' : 'Darf jetzt nur ansehen'); cloudSoon(300); }
     catch (e) { c.checked = !c.checked; err(e.message); }
@@ -1103,35 +1183,65 @@ async function shareDialog(id) {
   form.querySelectorAll('[data-remove]').forEach(b => b.addEventListener('click', async () => {
     const m = members.find(x => x.uid === b.dataset.remove);
     closeModal();
-    const ok = await confirmDialog({ title: T('{n} ausladen?', { n: m.name || m.handle }), text: T('„{t}“ verschwindet dann aus dem Kalender von {n}.', { t: sub.note.title, n: m.name || m.handle }), ok: 'Ausladen' });
+    const ok = await confirmDialog({ title: T('{n} ausladen?', { n: mname(m) }), text: T('„{t}“ verschwindet dann aus dem Kalender von {n}.', { t: sub.note.title, n: mname(m) }), ok: 'Ausladen' });
     if (!ok) return shareDialog(id);
     // Erst nach der Rückgängig-Zeit wirklich ausladen
-    toast(T('{n} wird ausgeladen', { n: m.name || m.handle }), () => {}, async () => {
+    toast(T('{n} wird ausgeladen', { n: mname(m) }), () => {}, async () => {
       try { await sbRpc(pid, 'remove_member', { p_share: sid, p_user: m.uid }); }
-      catch (e) { toast(T('{n} ließ sich nicht ausladen: {e}', { n: m.name || m.handle, e: e.message })); return; }
+      catch (e) { toast(T('{n} ließ sich nicht ausladen: {e}', { n: mname(m), e: e.message })); return; }
       await sharesSync(pid).catch(() => {});
     });
   }));
   form.addEventListener('submit', async ev => {
     ev.preventDefault();
-    const h = form.handle.value.trim();
-    if (!h) return err('Gib die öffentliche ID der Person ein.');
-    if (h.toLowerCase() === acct(pid).handle.toLowerCase()) return err('Das ist deine eigene öffentliche ID.');
+    let h = form.handle.value.trim();
+    const ids = picked(), hf0 = typedFriend(h);
+    // Ist die getippte ID schon angehakt, laden wir sie wie einen Freund ein
+    if (hf0 && ids.includes(hf0.id)) h = '';
+    // Getippte ID und Häkchen meinen dieselbe Person: nur einmal einladen
+    if (!h && !ids.length) return err(groups.length ? 'Setz ein Häkchen oder gib eine öffentliche ID ein.' : 'Gib die öffentliche ID der Person ein.');
+    if (h && hnorm(h) === hnorm(acct(pid).handle)) return err('Das ist deine eigene öffentliche ID.');
+    const hm = h && members.find(m => hnorm(m.handle) === hnorm(h) && (m.status === 'pending' || m.status === 'accepted'));
+    if (hm) return err(T('{n} ist schon eingeladen.', { n: mname(hm) }));
     if (!navigator.onLine) return err('Zum Einladen brauchst du Internet.');
+    // Viele auf einmal: einmal nachfragen, damit kein falsches Kategorie-Häkchen alle einlädt
+    const names = targets();
+    if (names.length >= 10 && !confirmed) {
+      err(T('Wirklich {n} Personen einladen? {list}', { n: names.length, list: names.join(', ') }));
+      $('.m-error', form).dataset.ask = '1';
+      inv.textContent = T('Ja, {n} Personen einladen', { n: names.length });
+      confirmed = true;
+      return;
+    }
     err('Wird eingeladen …');
+    inv.disabled = true;
     try {
       const shareId = await ensureShare(pid, sub);
-      const r = await sbRpc(pid, 'invite', { p_share: shareId, p_handle: h, p_can_edit: form.edit.checked });
-      if (r?.error === 'not_found') return err(T('Niemand hat die öffentliche ID „{h}“.', { h }));
-      if (r?.error === 'self') return err('Das ist deine eigene öffentliche ID.');
-      if (r?.error) return err('Die Einladung hat nicht geklappt.');
-      const list = store.get(contactsKey(pid), []).filter(c => c.handle.toLowerCase() !== r.handle.toLowerCase());
-      store.set(contactsKey(pid), [{ handle: r.handle, name: r.name }, ...list].slice(0, 30));
+      const done = [], failed = [], blk = [];
+      // Erst die eingetippte ID: Ist sie falsch, wird noch niemand eingeladen
+      if (h) {
+        const r = await sbRpc(pid, 'invite', { p_share: shareId, p_handle: h, p_can_edit: form.edit.checked });
+        if (r?.error === 'not_found') { inv.disabled = false; return err(T('Niemand hat die öffentliche ID „{h}“.', { h })); }
+        if (r?.error === 'self') { inv.disabled = false; return err('Das ist deine eigene öffentliche ID.'); }
+        if (r?.error === 'rate') { inv.disabled = false; return err('Du hast in kurzer Zeit sehr viele IDs gesucht. Versuch es in einer Stunde wieder.'); }
+        if (r?.error === 'blocked') { inv.disabled = false; return err(T('Du hast {n} gesperrt. Entsperren kannst du im Profilmenü unter „Gesperrte Personen“.', { n: r.name || r.handle })); }
+        if (r?.error) { inv.disabled = false; return err('Die Einladung hat nicht geklappt.'); }
+        done.push(mname({ uid: r.uid, name: r.name, handle: r.handle }));
+        if (ids.includes(r.uid)) ids.splice(ids.indexOf(r.uid), 1);
+        if (form.addfriend.checked && !$('.fp-add', form).hidden && r.uid && !friendById(r.uid) && friendList().length < FRIENDS_MAX) await saveFriend({ id: r.uid, handle: r.handle, name: r.name, cats: [], edit: form.edit.checked });
+      }
+      for (const fid of ids) {
+        const f = friendById(fid);
+        const r = await sbRpc(pid, 'invite_user', { p_share: shareId, p_user: fid, p_can_edit: !!f?.edit }).catch(() => null);
+        if (r && !r.error) done.push(f ? fname(f) : r.name || r.handle); else (r?.error === 'blocked' ? blk : failed).push(f ? fname(f) : fid);
+      }
       await sharesSync(pid).catch(() => {});
       closeModal();
-      toast(T('{n} ist eingeladen', { n: r.name || r.handle }));
+      // Wer nicht eingeladen wurde, bleibt im Dialog sichtbar, nicht nur kurz als Meldung
+      if (failed.length || blk.length) return shareDialog(id, { note: [failed.length ? T('Nicht eingeladen: {n}. Versuch es noch einmal.', { n: failed.join(', ') }) : '', blk.length ? T('Du hast {n} gesperrt. Entsperren kannst du im Profilmenü unter „Gesperrte Personen“.', { n: blk.join(', ') }) : ''].filter(Boolean).join(' ') });
+      toast(done.length === 1 ? T('{n} ist eingeladen', { n: done[0] }) : T('{n} Personen sind eingeladen', { n: done.length }));
       shareDialog(id);
-    } catch (e) { err(e.message); }
+    } catch (e) { inv.disabled = false; err(e.message); }
   });
 }
 
@@ -1162,7 +1272,9 @@ function sharedInfo(sub) {
     <div class="m-actions">
       <button class="btn danger" data-action="share-leave" data-id="${esc(sub.note.id)}">${T('Austreten')}</button>
       <button class="btn primary" data-action="close-modal">${T('Fertig')}</button>
-    </div>`);
+    </div>
+    <button type="button" class="link-btn share-block">${T('{n} sperren', { n: esc(sh.owner || '') })}</button>`);
+  $('.share-block', modalLayer).addEventListener('click', () => blockOwner(sh.id, sh.owner || '', () => sharedInfo(sub)));
 }
 
 // Austreten = die Kopie löschen. Der Abgleich meldet das nach der Rückgängig-Zeit dem Server.
@@ -1269,6 +1381,7 @@ async function bellDialog() {
             <p><b>${esc(s.owner_name || s.owner_handle)}</b> ${T('lädt dich ein:')} „${esc(s.data?.title || '')}“</p>
             <small>${esc(inviteWhen(s))}${s.can_edit ? ` · ${T('du darfst mitändern')}` : ''}</small>
             <div class="bell-act">
+              <button class="btn soft sm" data-block="${s.id}" data-owner="${esc(s.owner_name || s.owner_handle)}">${T('Sperren')}</button>
               <button class="btn soft sm" data-answer="0" data-id="${s.id}">${T('Ablehnen')}</button>
               <button class="btn primary sm" data-answer="1" data-id="${s.id}">${T('Annehmen')}</button>
             </div>
@@ -1278,7 +1391,10 @@ async function bellDialog() {
         <button class="btn soft wide" data-action="close-modal">${T('Schließen')}</button>
       </div>`;
   };
-  const wire = () => modalLayer.querySelectorAll('[data-answer]').forEach(btn => btn.addEventListener('click', () => answerInvite(btn.dataset.id, btn.dataset.answer === '1')));
+  const wire = () => {
+    modalLayer.querySelectorAll('[data-answer]').forEach(btn => btn.addEventListener('click', () => answerInvite(btn.dataset.id, btn.dataset.answer === '1')));
+    modalLayer.querySelectorAll('[data-block]').forEach(btn => btn.addEventListener('click', () => blockOwner(btn.dataset.block, btn.dataset.owner)));
+  };
   openModal(render());
   wire();
   updateBell();
@@ -1300,6 +1416,286 @@ async function answerInvite(sid, accept) {
   });
 }
 
+/* ---------- Sperren ---------- */
+// Wer gesperrt ist, kann mich nicht mehr finden und nicht mehr einladen. Ich verlasse seine Termine.
+// Gesperrt wird erst nach der Rückgängig-Zeit.
+async function blockOwner(sid, owner, back) {
+  const pid = S.profile.id;
+  closeModal();
+  if (!navigator.onLine) { toast('Zum Sperren brauchst du Internet.'); return; }
+  const ok = await confirmDialog({ title: T('{n} sperren?', { n: owner }), text: T('Du verlässt alle Termine von {n}. {n} kann dich dann nicht mehr finden und nicht mehr einladen und sieht nur, dass du ausgetreten bist. Entsperren kannst du im Profilmenü unter „Gesperrte Personen“.', { n: owner }), ok: 'Sperren' });
+  if (!ok) { back?.(); return; }
+  toast(T('{n} wird gesperrt', { n: owner }), () => {}, async () => {
+    try { const r = await sbRpc(pid, 'block_share_owner', { p_share: sid }); if (r?.error) throw new Error(r.error); }
+    catch { toast(T('{n} ließ sich nicht sperren. Versuch es noch einmal.', { n: owner })); return; }
+    await sharesSync(pid).catch(() => {});
+    toast(T('{n} ist gesperrt', { n: owner }));
+  });
+}
+
+async function blockedPage() {
+  const pid = S.profile.id;
+  closeModal();
+  if (!navigator.onLine) { toast('Dafür brauchst du Internet.'); return; }
+  let list;
+  try { list = await sbRpc(pid, 'my_blocks', {}); } catch (e) { toast(e.message); return; }
+  openModal(`
+    <h2 class="m-title" id="bl-title">${T('Gesperrte Personen')}</h2>
+    <p class="m-text">${T('Gesperrte Personen können dich nicht finden und nicht zu Terminen einladen. Sperren kannst du jemanden in einer Einladung oder in einem geteilten Termin.')}</p>
+    ${list?.length ? `<ul class="share-list">${list.map(b => `
+      <li class="share-m"><span class="share-who"><b>${esc(b.name || b.handle)}</b><small>${esc(b.handle)}</small></span><button type="button" class="btn soft sm" data-unblock="${b.uid}">${T('Entsperren')}</button></li>`).join('')}</ul>` : `<p class="help">${T('Du hast niemanden gesperrt.')}</p>`}
+    <div class="m-actions"><button class="btn primary" data-action="profile-menu" data-esc>${T('Fertig')}</button></div>`, { label: 'bl-title' });
+  modalLayer.querySelectorAll('[data-unblock]').forEach(btn => btn.addEventListener('click', async () => {
+    const b = list.find(x => x.uid === btn.dataset.unblock), n = b.name || b.handle;
+    try { await sbRpc(pid, 'unblock_user', { p_user: b.uid }); } catch (e) { toast(e.message); return; }
+    blockedPage();
+    toast(T('{n} ist entsperrt', { n }), async () => { await sbRpc(pid, 'block_user', { p_user: b.uid }).catch(() => {}); if ($('#bl-title', modalLayer)) blockedPage(); });
+  }));
+}
+
+/* ---------- Freunde: Adressbuch mit Kategorien ---------- */
+// Eine Liste wie die Kontakte im Telefon: Wer eingetragen ist, erfährt davon nichts. Gespeichert im Profil, abgeglichen wie die Vorlagen.
+// Die drei Start-Kategorien haben feste IDs, damit sie auf allen Geräten dieselben sind
+const FCAT_START = [['fam', 'Familie', 'koralle'], ['fri', 'Freunde', 'salbei'], ['work', 'Arbeitskollegen', 'petrol']];
+const FRIENDS_MAX = 300, FCAT_MAX = 20;
+const fcatAll = () => mergeFcats(FCAT_START.map(([id, name, color]) => ({ id, name, color, updatedAt: 1 })), S.profile?.fcats);
+const fcatList = () => fcatAll().filter(c => !c.del);
+const fcatById = id => fcatList().find(c => c.id === id) || null;
+const friendList = () => (S.profile?.friends || []).filter(f => !f.del).sort((a, b) => fname(a).localeCompare(fname(b), 'de'));
+const friendById = id => friendList().find(f => f.id === id) || null;
+const fname = f => f.nick || f.name || f.handle;
+const fcatName = c => T(c.name);
+// Personen einer Kategorie; null = ohne Kategorie
+const friendsIn = cid => friendList().filter(f => (cid ? f.cats.includes(cid) : !f.cats.some(c => fcatById(c))));
+
+async function putFriends(change, { key = 'friends', merge = mergeFriends } = {}) {
+  const p = (await DB.get('profiles', S.profile.id)) || S.profile;
+  const list = merge(p[key], S.profile[key]);
+  change(list);
+  S.profile[key] = list;
+  await DB.put('profiles', S.profile);
+  cloudSoon(500);
+}
+const saveFriend = f => putFriends(list => { const i = list.findIndex(x => x.id === f.id); const v = cleanFriend({ ...f, updatedAt: Date.now() }); if (i < 0) list.push(v); else list[i] = v; });
+const saveFcat = c => putFriends(list => { const i = list.findIndex(x => x.id === c.id); const v = cleanFcat({ ...c, updatedAt: Date.now() }); if (i < 0) list.push(v); else list[i] = v; }, { key: 'fcats', merge: (a, b) => mergeFcats(fcatAll(), mergeFcats(a, b)) });
+
+// Hält ID, Namen und Farbe aktuell und übernimmt einmalig die zuletzt Eingeladenen. Nie länger als 3 Sekunden.
+const FR_GONE = new Set();
+const frSynced = {};
+async function friendsSync(pid, force = false) {
+  if (!acct(pid) || !navigator.onLine) return;
+  // Höchstens einmal pro Minute: Beim Hin und Her zwischen den Fenstern soll nichts warten
+  if (!force && Date.now() - (frSynced[pid] || 0) < 60000) return;
+  frSynced[pid] = Date.now();
+  const work = (async () => {
+    const mk = `hk.frMig.${pid}`;
+    if (!store.get(mk, false)) {
+      for (const c of store.get(contactsKey(pid), [])) {
+        const r = await sbRpc(pid, 'find_person', { p_handle: c.handle }).catch(() => null);
+        if (r?.uid && !friendById(r.uid)) await saveFriend({ id: r.uid, handle: r.handle, name: r.name, color: r.color, cats: [], edit: false });
+      }
+      store.set(mk, true);
+    }
+    const ids = friendList().map(f => f.id);
+    if (!ids.length) return;
+    const info = await sbRpc(pid, 'people_info', { p_ids: ids });
+    // Wer nicht mehr zurückkommt, hat sein Konto gelöscht (nur gerätelokal, nichts wird gelöscht)
+    if (Array.isArray(info) && ids.length <= FRIENDS_MAX) { const back = new Set(info.map(i => i.uid)); FR_GONE.clear(); ids.filter(x => !back.has(x)).forEach(x => FR_GONE.add(x)); }
+    const changed = (info || []).filter(i => { const f = friendById(i.uid); return f && (f.handle !== i.handle || f.name !== i.name || f.color !== (COLORS.some(c => c[0] === i.color) ? i.color : '')); });
+    // Ohne neuen Zeitstempel: Das ist kein Bearbeiten, jedes Gerät holt es sich selbst
+    if (changed.length) await putFriends(list => { for (const i of changed) { const f = list.find(x => x.id === i.uid); if (f) Object.assign(f, cleanFriend({ ...f, handle: i.handle, name: i.name, color: i.color })); } });
+  })();
+  await Promise.race([work.catch(e => console.warn(e)), new Promise(r => setTimeout(r, 3000))]);
+}
+
+function friendRow(f) {
+  const cats = f.cats.map(fcatById).filter(Boolean);
+  const sub = [f.nick && f.name && f.nick !== f.name ? f.name : '', FR_GONE.has(f.id) ? T('Konto gelöscht') : f.handle, f.edit ? T('darf ändern') : ''].filter(Boolean).join(' · ');
+  const label = [fname(f), sub, cats.length ? cats.map(fcatName).join(', ') : T('Ohne Kategorie')].join(', ');
+  return `<button class="fr-row" data-action="friend-edit" data-id="${f.id}" data-q="${esc((fname(f) + ' ' + f.name + ' ' + f.handle).toLowerCase())}" aria-label="${esc(T('{n} bearbeiten', { n: label }))}">
+    <span class="fr-av" aria-hidden="true" style="--c:${f.color ? colorOf(f.color) : 'var(--muted)'}">${esc(fname(f).slice(0, 1).toUpperCase())}</span>
+    <span class="fr-tx"><b>${esc(fname(f))}</b><small>${esc(sub)}</small></span>
+    ${cats.length ? `<span class="fr-dots" aria-hidden="true">${cats.map(c => `<i style="--c:${colorOf(c.color)}"></i>`).join('')}</span>` : ''}
+  </button>`;
+}
+
+let frFilter = 'all';
+async function friendsPage() {
+  const pid = S.profile.id;
+  closeModal();
+  if (!acct(pid)) {
+    const go = await confirmDialog({ title: 'Für Freunde brauchst du ein Konto', text: 'Freunde fügst du mit ihrer öffentlichen ID hinzu und lädst sie dann zu Terminen ein. Dafür brauchst du ein Konto. Deine Daten von diesem Gerät kommen mit.', ok: 'Konto einrichten', cancel: 'Später', danger: false });
+    if (go) acctSetupDialog();
+    return;
+  }
+  await friendsSync(pid);
+  const all = friendList(), none = friendsIn(null).length;
+  if (frFilter !== 'all' && !(frFilter === 'none' && none) && !fcatById(frFilter)) frFilter = 'all';
+  // Jede Person nur einmal (A–Z), die Kategorien filtern
+  const chips = [['all', T('Alle'), all.length, ''], ...fcatList().map(c => [c.id, fcatName(c), friendsIn(c.id).length, colorOf(c.color)]), ...(none ? [['none', T('Ohne Kategorie'), none, '']] : [])];
+  openModal(`
+    <h2 class="m-title" id="fr-title">${T('Freunde')}</h2>
+    <p class="m-text">${T('Trag Personen mit ihrer öffentlichen ID ein. Beim Teilen setzt du dann nur noch Häkchen. Wer eingetragen ist, merkt davon nichts, und deine Kategorien sieht nur du.')}</p>
+    <div class="plus-list">
+      <button class="plus-item" data-action="friend-add"><span class="pi-ic">${ICON.plus}</span><span class="pi-tx"><b>${T('Freund hinzufügen')}</b><small>${T('Mit der öffentlichen ID')}</small></span></button>
+    </div>
+    ${all.length ? `<div class="fr-chips" role="group" aria-label="${T('Nach Kategorie filtern')}">${chips.map(([k, n, c, col]) => `<button type="button" class="fr-chip" data-f="${k}" aria-pressed="${frFilter === k}">${col ? `<i style="--c:${col}"></i>` : ''}<span>${esc(n)}</span><small>${c}</small></button>`).join('')}</div>` : ''}
+    ${all.length > 8 ? `<label class="field fr-search"><span class="sr">${T('Suchen')}</span><input type="search" placeholder="${T('Name oder ID suchen')}" autocomplete="off"></label>` : ''}
+    <div class="fr-list">${all.map(friendRow).join('')}</div>
+    <p class="fr-empty" hidden></p>
+    <div class="m-actions"><button class="btn soft" data-action="fcat-manage">${T('Kategorien')}</button><button class="btn primary" data-action="profile-menu" data-esc>${T('Fertig')}</button></div>`, { label: 'fr-title' });
+  const q = $('.fr-search input', modalLayer);
+  const apply = () => {
+    const v = (q?.value || '').trim().toLowerCase();
+    let n = 0;
+    modalLayer.querySelectorAll('.fr-row').forEach(r => {
+      const f = friendById(r.dataset.id);
+      const inF = frFilter === 'all' || (frFilter === 'none' ? !f.cats.some(c => fcatById(c)) : f.cats.includes(frFilter));
+      const hit = inF && (!v || r.dataset.q.includes(v));
+      r.hidden = !hit;
+      if (hit) n++;
+    });
+    const e = $('.fr-empty', modalLayer);
+    e.hidden = n > 0;
+    e.textContent = T(!all.length ? 'Noch niemand in deiner Liste.' : v ? 'Niemand gefunden.' : 'In dieser Kategorie ist noch niemand. Personen fügst du unter „Kategorien“ hinzu.');
+  };
+  modalLayer.querySelectorAll('.fr-chip').forEach(b => b.addEventListener('click', () => {
+    frFilter = b.dataset.f;
+    modalLayer.querySelectorAll('.fr-chip').forEach(x => x.setAttribute('aria-pressed', x === b));
+    apply();
+  }));
+  q?.addEventListener('input', apply);
+  apply();
+}
+
+// Kategorien und „Darf ändern“ für eine Person (beim Hinzufügen und beim Bearbeiten gleich)
+const friendFields = (f, found) => `
+  <div class="field"><label for="fr-nick">${T('Eigener Name')}</label><input id="fr-nick" name="nick" maxlength="40" autocomplete="off" value="${esc(f?.nick || '')}" placeholder="${esc(found.name || found.handle)}" aria-describedby="fr-nick-h"><small class="help" id="fr-nick-h">${T('Höchstens {n} Zeichen.', { n: 40 })}</small></div>
+  <fieldset class="field fr-cats"><legend>${T('Kategorien')}</legend>${fcatList().map(c => `
+    <label class="fr-cat"><input type="checkbox" name="cats" value="${c.id}" ${f?.cats.includes(c.id) ? 'checked' : ''}><i style="--c:${colorOf(c.color)}"></i><span>${esc(fcatName(c))}</span></label>`).join('')}
+  </fieldset>
+  <label class="check-row"><input type="checkbox" name="edit" ${f?.edit ? 'checked' : ''}><span><b>${T('Darf ändern')}</b><small>${T('Wenn du diese Person einlädst, darf sie den Termin mit dir ändern.')}</small></span></label>
+  <p class="help">${T('Den eigenen Namen siehst nur du.')}</p>`;
+
+async function friendAdd(prefill = '') {
+  const pid = S.profile.id;
+  closeModal();
+  if (friendList().length >= FRIENDS_MAX) { toast(T('Mehr als {n} Freunde gehen nicht.', { n: FRIENDS_MAX })); return; }
+  let found = null;
+  const fd = await formDialog({
+    title: 'Freund hinzufügen',
+    body: `<div class="field"><label for="fr-id">${T('Öffentliche ID der Person')}</label><input id="fr-id" name="handle" maxlength="32" required autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${T('z. B. K7MQ-49TX')}" value="${esc(prefill)}"></div>
+      <p class="help">${T('Die ID steht bei der Person im Profilmenü unter „Öffentliche ID (zum Teilen)“.')}</p>`,
+    ok: 'Weiter',
+    validate: async f => {
+      const h = String(f.get('handle')).trim();
+      if (h.toLowerCase() === acct(pid).handle.toLowerCase()) return 'Das ist deine eigene öffentliche ID.';
+      if (!navigator.onLine) return 'Zum Prüfen der ID brauchst du Internet.';
+      let r;
+      try { r = await sbRpc(pid, 'find_person', { p_handle: h }); } catch (e) { return e.message; }
+      if (r?.error === 'self') return 'Das ist deine eigene öffentliche ID.';
+      if (r?.error === 'rate') return 'Du hast in kurzer Zeit sehr viele IDs gesucht. Versuch es in einer Stunde wieder.';
+      if (r?.error || !r?.uid) return T('Niemand hat die öffentliche ID „{h}“. Die Person findet ihre ID in ihrem Profilmenü.', { h });
+      if (friendById(r.uid)) return T('„{n}“ ist schon in deiner Liste.', { n: fname(friendById(r.uid)) });
+      found = r;
+      return '';
+    },
+  });
+  if (!fd || !found) return friendsPage();
+  const fd2 = await formDialog({
+    title: 'Freund hinzufügen',
+    body: `<p class="m-text">${T('Die ID {h} gehört zu {n}.', { h: `<b>${esc(found.handle)}</b>`, n: `<b>${esc(found.name || found.handle)}</b>` })}</p>${friendFields(null, found)}`,
+    ok: 'Hinzufügen',
+  });
+  if (!fd2) return friendsPage();
+  await saveFriend({ id: found.uid, handle: found.handle, name: found.name, color: found.color, nick: String(fd2.get('nick') || ''), cats: fd2.getAll('cats'), edit: fd2.get('edit') === 'on' });
+  toast(T('{n} ist jetzt in deiner Liste', { n: String(fd2.get('nick') || '').trim() || found.name || found.handle }));
+  friendsPage();
+}
+
+async function friendEdit(id) {
+  const f = friendById(id);
+  if (!f) return;
+  closeModal();
+  let del = false;
+  const ask = formDialog({
+    title: fname(f),
+    body: `<p class="m-text">${T('Öffentliche ID {h}', { h: `<b>${esc(f.handle)}</b>` })}${f.name ? ` · ${T('Name im Konto: {n}', { n: esc(f.name) })}` : ''}</p>${friendFields(f, f)}
+      <button type="button" class="btn danger sm fr-del">${T('Aus der Liste entfernen')}</button>`,
+    ok: 'Speichern',
+  });
+  $('.fr-del', modalLayer)?.addEventListener('click', () => { del = true; closeModal(); });
+  const fd = await ask;
+  if (del) {
+    const ok = await confirmDialog({ title: T('{n} entfernen?', { n: fname(f) }), text: 'Die Person verschwindet aus deiner Liste. Termine, zu denen du sie schon eingeladen hast, bleiben geteilt.', ok: 'Entfernen' });
+    if (!ok) return friendEdit(id);
+    await putFriends(list => { const i = list.findIndex(x => x.id === id); if (i >= 0) list[i] = { id, del: true, updatedAt: Date.now() }; });
+    friendsPage();
+    toast(T('{n} entfernt', { n: fname(f) }), async () => { await saveFriend(f); if (!modalLayer.hidden && $('#fr-title', modalLayer)) friendsPage(); });
+    return;
+  }
+  if (!fd) return friendsPage();
+  await saveFriend({ ...f, nick: String(fd.get('nick') || ''), cats: [...fd.getAll('cats'), ...f.cats.filter(c => !fcatById(c))], edit: fd.get('edit') === 'on' });
+  toast('Gespeichert');
+  friendsPage();
+}
+
+function fcatManage() {
+  const list = fcatList();
+  openModal(`
+    <h2 class="m-title" id="fc-title">${T('Kategorien')}</h2>
+    <p class="m-text">${T('Eine Person kann in mehreren Kategorien sein. Beim Teilen wählt ein Häkchen an der Kategorie alle darin aus.')}</p>
+    <div class="plus-list" role="group" aria-labelledby="fc-title">${list.map(c => `
+      <button class="plus-item" data-action="fcat-edit" data-id="${c.id}"><span class="pi-ic fc-ic" style="--c:${colorOf(c.color)}"><i></i></span><span class="pi-tx"><b>${esc(fcatName(c))}</b><small>${T(friendsIn(c.id).length === 1 ? '1 Person' : '{n} Personen', { n: friendsIn(c.id).length })}</small></span></button>`).join('')}
+      ${list.length < FCAT_MAX ? `<button class="plus-item" data-action="fcat-edit"><span class="pi-ic">${ICON.plus}</span><span class="pi-tx"><b>${T('Neue Kategorie')}</b></span></button>` : ''}
+    </div>
+    <div class="m-actions"><button class="btn primary" data-action="friends" data-esc>${T('Fertig')}</button></div>`, { label: 'fc-title' });
+}
+
+async function fcatEdit(id) {
+  const c = id ? fcatById(id) : null;
+  closeModal();
+  let del = false;
+  // Neue Kategorie: eine Farbe, die noch keine andere hat
+  const freeColor = (COLORS.find(([k]) => !fcatList().some(x => x.color === k)) || COLORS[(fcatList().length + 3) % COLORS.length])[0];
+  const ask = formDialog({
+    title: c ? 'Kategorie ändern' : 'Neue Kategorie',
+    body: `<div class="field"><label for="fc-name">${T('Name')}</label><input id="fc-name" name="name" maxlength="30" required autocomplete="off" value="${esc(c ? fcatName(c) : '')}" placeholder="${T('z. B. Sportverein')}" aria-describedby="fc-name-h"><small class="help" id="fc-name-h">${T('Höchstens {n} Zeichen.', { n: 30 })}</small></div>
+      <fieldset class="field"><legend>${T('Farbe')}</legend>${swatches(c?.color || freeColor)}</fieldset>
+      ${friendList().length ? `<fieldset class="field fc-members"><legend>${T('Personen')}</legend><div class="fc-mlist">${friendList().map(f => `
+        <label class="fr-cat"><input type="checkbox" name="members" value="${f.id}" ${c && f.cats.includes(c.id) ? 'checked' : ''}><span>${esc(fname(f))}</span></label>`).join('')}</div></fieldset>` : ''}
+      ${c ? `<button type="button" class="btn danger sm fc-del">${T('Kategorie löschen')}</button>` : ''}`,
+    ok: c ? 'Speichern' : 'Anlegen',
+    validate: f => { const k = String(f.get('name')).trim().toLowerCase(); const d = fcatList().find(x => x.id !== id && fcatName(x).toLowerCase() === k); return d ? T('Es gibt schon eine Kategorie „{n}“.', { n: fcatName(d) }) : ''; },
+  });
+  $('.fc-del', modalLayer)?.addEventListener('click', () => { del = true; closeModal(); });
+  const fd = await ask;
+  if (del && c) {
+    const n = friendsIn(c.id).length;
+    const ok = await confirmDialog({ title: T('„{n}“ löschen?', { n: fcatName(c) }), text: n ? T(n === 1 ? 'Die eine Person darin bleibt in deiner Liste.' : 'Die {n} Personen darin bleiben in deiner Liste.', { n }) : 'Die Kategorie ist leer.', ok: 'Löschen' });
+    if (!ok) return fcatEdit(id);
+    await putFriends(list => { const i = list.findIndex(x => x.id === c.id); const v = { id: c.id, del: true, updatedAt: Date.now() }; if (i < 0) list.push(v); else list[i] = v; }, { key: 'fcats', merge: (a, b) => mergeFcats(fcatAll(), mergeFcats(a, b)) });
+    fcatManage();
+    toast(T('„{n}“ gelöscht', { n: fcatName(c) }), async () => { await saveFcat(c); if (!modalLayer.hidden && $('#fc-title', modalLayer)) fcatManage(); });
+    return;
+  }
+  if (!fd) return fcatManage();
+  const name = String(fd.get('name')).trim();
+  // Umbenannte Start-Kategorie: der eigene Name gilt dann in jeder Sprache
+  const cid = c?.id || uid();
+  await saveFcat({ id: cid, name: c && name === fcatName(c) ? c.name : name, color: fd.get('color') || COLORS[0][0] });
+  // Mitglieder direkt hier: nur wer sich ändert, bekommt einen neuen Zeitstempel
+  const want = new Set(fd.getAll('members'));
+  await putFriends(list => {
+    for (const f of list) {
+      if (f.del || !friendById(f.id)) continue;
+      const has = f.cats.includes(cid);
+      if (want.has(f.id) !== has) Object.assign(f, cleanFriend({ ...f, cats: has ? f.cats.filter(x => x !== cid) : [...f.cats, cid], updatedAt: Date.now() }));
+    }
+  });
+  fcatManage();
+}
+
 /* ---------- Aktionen ---------- */
 
 Object.assign(actions, {
@@ -1314,6 +1710,12 @@ Object.assign(actions, {
   'acct-email': () => { closeModal(); acctEmailDialog(); },
   'acct-delete': () => { closeModal(); acctDeleteDialog(); },
   share: el => { closeModal(); shareDialog(el.dataset.id); },
+  friends: () => friendsPage(),
+  blocked: () => blockedPage(),
+  'friend-add': () => friendAdd(),
+  'friend-edit': el => friendEdit(el.dataset.id),
+  'fcat-manage': () => fcatManage(),
+  'fcat-edit': el => fcatEdit(el.dataset.id || null),
   'share-leave': el => shareLeave(el.dataset.id),
   bell: bellDialog,
 });

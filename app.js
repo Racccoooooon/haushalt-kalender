@@ -89,7 +89,7 @@ const statusRank = e => (isOverdue(e) ? 0 : isMissed(e) ? 3 : eStatus(e) === 'pl
 function fmtSpan(e) {
   if (!isRange(e)) return fmtShort(e.date);
   const a = fmtShort(e.date), b = fmtShort(e.end);
-  return a.slice(6) === b.slice(6) ? `${a.slice(0, 6)}–${b}` : `${a}–${b}`;
+  return a.slice(6) === b.slice(6) ? `${a.slice(0, 6).replace(/\/$/, '')}–${b}` : `${a}–${b}`;
 }
 const sayRange = e => (isRange(e) ? T('vom {a} bis {b}', { a: fmtShort(e.date), b: fmtShort(e.end) }) : T('am {a}', { a: fmtShort(e.date) }));
 const spanDays = e => dayDiff(endOf(e), e.date) + 1;
@@ -3062,6 +3062,7 @@ function profileMenu() {
     <div class="menu">
       <div class="menu-head">${avatar(p, 'lg')}<div><p class="menu-name">${esc(p.name)}</p><p class="menu-sub">${p.pin ? T('Mit PIN geschützt') : T('Ohne PIN')}</p></div></div>
       <div class="menu-group">
+        ${typeof friendsMenuHTML === 'function' ? friendsMenuHTML() : ''}
         <button class="mitem" data-action="switch-profile">${T('Profil wechseln')}</button>
         ${p.pin ? `<button class="mitem" data-action="lock-now">${T(stays(p.id) ? 'Abmelden (PIN wieder abfragen)' : 'Jetzt sperren')}</button>` : ''}
       </div>
@@ -4724,8 +4725,13 @@ function openModal(html, { wide = false, page = false, onClose, label = null } =
   if (f) f.focus({ preventScroll: true });
 }
 
+let tapGuardT = 0;
 function closeModal() {
   if (modalLayer.hidden) return;
+  // Ein schneller zweiter Tipp soll nicht in der Ansicht dahinter landen
+  document.body.classList.add('tap-guard');
+  clearTimeout(tapGuardT);
+  tapGuardT = setTimeout(() => document.body.classList.remove('tap-guard'), 450);
   modalLayer.classList.remove('in');
   modalLayer.hidden = true;
   modalLayer.innerHTML = '';
@@ -5931,7 +5937,7 @@ document.addEventListener('keydown', e => {
   }
   if (e.key === 'Escape') {
     if (S.calFilterOpen && modalLayer.hidden && sheetLayer.hidden) { S.calFilterOpen = false; renderView(); $('.cf-btn')?.focus(); }
-    else if (!modalLayer.hidden) closeModal();
+    else if (!modalLayer.hidden) { const b = $('[data-esc]', modalLayer); if (b) b.click(); else closeModal(); }
     else if (NP) closeNotePage();
     else if (!sheetLayer.hidden) closeSheet();
     return;

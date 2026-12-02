@@ -148,7 +148,7 @@ const mediaPath = (pid, m, encrypted) => `profiles/${pid}/media/${m.id}.${encryp
 function cloudDoc(profile, snap) {
   return {
     app: 'haushalt-kalender', version: 1, kind: 'online-backup',
-    profile: { id: profile.id, name: profile.name, color: profile.color, ...(profile.lang ? { lang: profile.lang } : {}), metaAt: profile.metaAt || 0, pin: profile.pin || null, createdAt: profile.createdAt, ...(profile.travel ? { travel: profile.travel } : {}), ...(profile.tpls?.length ? { tpls: profile.tpls } : {}) },
+    profile: { id: profile.id, name: profile.name, color: profile.color, ...(profile.lang ? { lang: profile.lang } : {}), metaAt: profile.metaAt || 0, pin: profile.pin || null, createdAt: profile.createdAt, ...(profile.travel ? { travel: profile.travel } : {}), ...(profile.tpls?.length ? { tpls: profile.tpls } : {}), ...(profile.friends?.length ? { friends: profile.friends } : {}), ...(profile.fcats?.length ? { fcats: profile.fcats } : {}) },
     notes: snap.notes, entries: snap.entries,
     diary: snap.diary.map(d => ({ ...d })),
     media: snap.media.map(m => ({ id: m.id, date: m.date, type: m.type, mime: m.mime, duration: m.duration || 0, createdAt: m.createdAt })),
@@ -235,6 +235,34 @@ function mergeTpls(a, b) {
   return [...out.values()];
 }
 const sameTpls = (a, b) => { const k = l => JSON.stringify(mergeTpls(l, []).sort((x, y) => x.id.localeCompare(y.id))); return k(a) === k(b); };
+
+// Freunde und ihre Kategorien: wie bei den Vorlagen gewinnt pro Eintrag die neuere Änderung, auch ein Löschen
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function cleanFriend(f) {
+  if (f.del) return { id: f.id, del: true, updatedAt: f.updatedAt };
+  return {
+    id: f.id, handle: String(f.handle || '').slice(0, 32), name: String(f.name || '').slice(0, 40),
+    color: COLORS.some(c => c[0] === f.color) ? f.color : '', nick: String(f.nick || '').trim().slice(0, 40),
+    cats: [...new Set((Array.isArray(f.cats) ? f.cats : []).filter(c => typeof c === 'string' && c))].slice(0, 30),
+    edit: !!f.edit, updatedAt: f.updatedAt,
+  };
+}
+function cleanFcat(c) {
+  if (c.del) return { id: c.id, del: true, updatedAt: c.updatedAt };
+  return { id: c.id, name: String(c.name || '').trim().slice(0, 30) || '?', color: COLORS.some(x => x[0] === c.color) ? c.color : COLORS[0][0], updatedAt: c.updatedAt };
+}
+function mergeList(a, b, clean, ok = () => true) {
+  const out = new Map();
+  for (const src of [a, b]) for (const t of Array.isArray(src) ? src : []) {
+    if (!t || typeof t.id !== 'string' || !t.id || !Number.isFinite(t.updatedAt) || !ok(t)) continue;
+    const o = out.get(t.id);
+    if (!o || t.updatedAt > o.updatedAt) out.set(t.id, clean(t));
+  }
+  return [...out.values()];
+}
+const mergeFriends = (a, b) => mergeList(a, b, cleanFriend, f => UUID_RE.test(f.id));
+const mergeFcats = (a, b) => mergeList(a, b, cleanFcat);
+const sameList = (a, b, m) => { const k = l => JSON.stringify(m(l, []).sort((x, y) => x.id.localeCompare(y.id))); return k(a) === k(b); };
 const sameTravel = (a, b) => ['c', 'k'].every(m => { const x = a?.[m] || {}, y = b?.[m] || {}; return Object.keys(x).length === Object.keys(y).length && Object.keys(x).every(k => y[k] && y[k].v === x[k].v && y[k].at === x[k].at); });
 
 const sameObj = (a, b) => JSON.stringify(Object.entries(a).sort()) === JSON.stringify(Object.entries(b).sort());
@@ -274,6 +302,16 @@ async function mergeRemote(pid, remote, pc, getMedia, markDone) {
     if (t && !sameTpls(t, prof.tpls)) {
       await rawPut('profiles', { ...prof, tpls: t });
       if (S.profile?.id === pid) S.profile.tpls = t;
+      tplChanged = true;
+    }
+  }
+  for (const [key, m] of [['friends', mergeFriends], ['fcats', mergeFcats]]) {
+    if (!Array.isArray(remote.profile?.[key])) continue;
+    const prof = await DB.get('profiles', pid);
+    const t = prof && m(m(prof[key], S.profile?.id === pid ? S.profile[key] : null), remote.profile[key]);
+    if (t && !sameList(t, prof[key], m)) {
+      await rawPut('profiles', { ...prof, [key]: t });
+      if (S.profile?.id === pid) S.profile[key] = t;
       tplChanged = true;
     }
   }

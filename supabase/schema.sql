@@ -100,8 +100,8 @@ create or replace function public.srv_find_login(p_login text) returns jsonb
 language sql security definer set search_path = public as $$
   select jsonb_build_object('id', a.id, 'handle', a.handle, 'pin_at', a.pin_at, 'login', public.login_of(u.email))
   from accounts a join auth.users u on u.id = a.id
-  where case when position('@' in p_login) > 0 then lower(u.email) = lower(trim(p_login))
-    else lower(a.handle) = lower(trim(p_login)) and public.login_of(u.email) is null end
+  -- Anmelden nur noch mit der Anmelde-E-Mail; die öffentliche ID ist kein Anmeldename
+  where lower(u.email) = lower(trim(p_login)) and public.login_of(u.email) is not null
   limit 1
 $$;
 
@@ -279,21 +279,47 @@ language sql security definer set search_path = public as $$
   update shares set deleted = true, data = '{}'::jsonb, rev = rev + 1, updated_at = now() where id = p_id and owner = me()
 $$;
 
--- Einladen über die Nutzer-ID. Gibt nur den Namen der eingeladenen Person zurück.
-create or replace function public.invite(p_share uuid, p_handle text, p_can_edit boolean) returns jsonb
+-- Konto zu einer eingetippten öffentlichen ID: erst genau, sonst ohne Bindestriche und Leerzeichen, wenn das eindeutig ist
+create or replace function public.account_by_handle(p_handle text) returns uuid
+language plpgsql stable security definer set search_path = public as $$
+declare r uuid; k text := regexp_replace(lower(coalesce(p_handle, '')), '[[:space:]-]', '', 'g');
+begin
+  select id into r from accounts where lower(handle) = lower(trim(p_handle));
+  if r is not null or length(k) < 3 then return r; end if;
+  select case when count(*) = 1 then min(id::text)::uuid end into r from accounts where regexp_replace(lower(handle), '-', '', 'g') = k;
+  return r;
+end $$;
+revoke execute on function public.account_by_handle(text) from public, anon, authenticated;
+
+-- Gemeinsamer Kern fürs Einladen (eingetippte ID und Freunde). Gibt nur den Namen der eingeladenen Person zurück.
+create or replace function public.invite_core(p_share uuid, p_user uuid, p_can_edit boolean) returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare a accounts; uid uuid := me();
 begin
   if not exists (select 1 from shares where id = p_share and owner = uid and not deleted) then return jsonb_build_object('error', 'forbidden'); end if;
-  select * into a from accounts where lower(handle) = lower(trim(p_handle));
+  select * into a from accounts where id = p_user;
   if a.id is null then return jsonb_build_object('error', 'not_found'); end if;
   if a.id = uid then return jsonb_build_object('error', 'self'); end if;
+  -- Wer mich gesperrt hat, ist für mich nicht zu finden; wen ich gesperrt habe, lade ich nicht aus Versehen ein
+  if exists (select 1 from blocks where blocker = a.id and blocked = uid) then return jsonb_build_object('error', 'not_found'); end if;
+  if exists (select 1 from blocks where blocker = uid and blocked = a.id) then return jsonb_build_object('error', 'blocked', 'name', a.name, 'handle', a.handle); end if;
   insert into share_members (share_id, user_id, can_edit) values (p_share, a.id, coalesce(p_can_edit, false))
-  on conflict (share_id, user_id) do update set can_edit = excluded.can_edit,
+  -- Wer schon eingeladen ist oder angenommen hat, behält seine Rechte; die ändert set_member
+  on conflict (share_id, user_id) do update set can_edit = case when share_members.status in ('declined', 'left') then excluded.can_edit else share_members.can_edit end,
     status = case when share_members.status in ('declined', 'left') then 'pending' else share_members.status end,
     invited_at = case when share_members.status in ('declined', 'left') then now() else share_members.invited_at end,
     responded_at = case when share_members.status in ('declined', 'left') then null else share_members.responded_at end;
   return jsonb_build_object('uid', a.id, 'handle', a.handle, 'name', a.name);
+end $$;
+revoke execute on function public.invite_core(uuid, uuid, boolean) from public, anon, authenticated;
+
+-- Einladen über eine eingetippte öffentliche ID (zählt als Suche, siehe lookup_tick)
+create or replace function public.invite(p_share uuid, p_handle text, p_can_edit boolean) returns jsonb
+language plpgsql security definer set search_path = public as $$
+begin
+  if not exists (select 1 from shares where id = p_share and owner = me() and not deleted) then return jsonb_build_object('error', 'forbidden'); end if;
+  if not public.lookup_tick() then return jsonb_build_object('error', 'rate'); end if;
+  return public.invite_core(p_share, public.account_by_handle(p_handle), p_can_edit);
 end $$;
 
 create or replace function public.set_member(p_share uuid, p_user uuid, p_can_edit boolean) returns void
@@ -344,6 +370,108 @@ revoke execute on function public.my_account(), public.set_account(text, text), 
 grant execute on function public.my_account(), public.set_account(text, text), public.set_handle(text), public.get_doc(), public.sync_state(), public.put_doc(jsonb, bigint),
   public.create_share(uuid, text, jsonb), public.update_share(uuid, jsonb, bigint), public.delete_share(uuid), public.invite(uuid, text, boolean),
   public.set_member(uuid, uuid, boolean), public.remove_member(uuid, uuid), public.respond(uuid, boolean), public.leave_share(uuid), public.sync_shares() to authenticated;
+
+/* ---------- Freunde: Adressbuch der öffentlichen IDs ----------
+   Die Liste selbst liegt verschlüsselt im eigenen Dokument (wie die Vorlagen). Der Server prüft nur IDs und
+   liefert Name und Farbe, wie es eine Einladung auch tut. Wer eingetragen wird, erfährt davon nichts. */
+
+-- Sperren: Wer jemanden sperrt, ist für ihn nicht mehr zu finden und nicht mehr einzuladen
+create table if not exists public.blocks (
+  blocker uuid not null references public.accounts (id) on delete cascade,
+  blocked uuid not null references public.accounts (id) on delete cascade,
+  created_at timestamptz not null default now(),
+  primary key (blocker, blocked)
+);
+alter table public.blocks enable row level security;
+revoke all on public.blocks from anon, authenticated;
+
+-- Bremse gegen das Durchprobieren von IDs: höchstens 30 Suchen pro Stunde und Konto
+create table if not exists public.lookup_attempts (
+  id uuid primary key references public.accounts (id) on delete cascade,
+  since timestamptz not null default now(),
+  n int not null default 0
+);
+alter table public.lookup_attempts enable row level security;
+revoke all on public.lookup_attempts from anon, authenticated;
+
+create or replace function public.lookup_tick() returns boolean
+language plpgsql security definer set search_path = public as $$
+declare c int;
+begin
+  insert into lookup_attempts (id, since, n) values (me(), now(), 1)
+  on conflict (id) do update set
+    n = case when lookup_attempts.since < now() - interval '1 hour' then 1 else lookup_attempts.n + 1 end,
+    since = case when lookup_attempts.since < now() - interval '1 hour' then now() else lookup_attempts.since end
+  returning n into c;
+  return c <= 30;
+end $$;
+revoke execute on function public.lookup_tick() from public, anon, authenticated;
+
+create or replace function public.find_person(p_handle text) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare a accounts; uid uuid := me();
+begin
+  if not public.lookup_tick() then return jsonb_build_object('error', 'rate'); end if;
+  select * into a from accounts where id = public.account_by_handle(p_handle);
+  if a.id is null or exists (select 1 from blocks where blocker = a.id and blocked = uid) then return jsonb_build_object('error', 'not_found'); end if;
+  if a.id = uid then return jsonb_build_object('error', 'self'); end if;
+  return jsonb_build_object('uid', a.id, 'handle', a.handle, 'name', a.name, 'color', a.color);
+end $$;
+
+-- Aktuelle ID, Name und Farbe der eigenen Freunde (folgt einer geänderten öffentlichen ID)
+create or replace function public.people_info(p_ids uuid[]) returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+begin
+  perform me();
+  if coalesce(array_length(p_ids, 1), 0) > 300 then return '[]'::jsonb; end if;
+  return coalesce((select jsonb_agg(jsonb_build_object('uid', a.id, 'handle', a.handle, 'name', a.name, 'color', a.color))
+    from accounts a where a.id = any(p_ids) and not exists (select 1 from blocks b where b.blocker = a.id and b.blocked = me())), '[]'::jsonb);
+end $$;
+
+-- Einladen über das Konto statt über die ID: klappt auch, wenn die Person ihre öffentliche ID geändert hat
+create or replace function public.invite_user(p_share uuid, p_user uuid, p_can_edit boolean) returns jsonb
+language plpgsql security definer set search_path = public as $$
+begin
+  return public.invite_core(p_share, p_user, p_can_edit);
+end $$;
+
+-- Jemanden sperren: Ich verlasse seine geteilten Termine, er verschwindet aus meinen
+create or replace function public.block_user(p_user uuid) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := me();
+begin
+  if p_user is null or p_user = uid or not exists (select 1 from accounts where id = p_user) then return jsonb_build_object('error', 'not_found'); end if;
+  insert into blocks (blocker, blocked) values (uid, p_user) on conflict do nothing;
+  update share_members set status = case when status = 'accepted' then 'left' else 'declined' end, responded_at = now()
+  where user_id = uid and status in ('pending', 'accepted') and share_id in (select id from shares where owner = p_user);
+  delete from share_members where user_id = p_user and share_id in (select id from shares where owner = uid);
+  return jsonb_build_object('ok', true);
+end $$;
+
+-- Den Besitzer eines Termins sperren, zu dem ich eingeladen bin (ohne seine Nutzer-ID zu kennen)
+create or replace function public.block_share_owner(p_share uuid) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare o uuid;
+begin
+  select s.owner into o from shares s join share_members m on m.share_id = s.id where s.id = p_share and m.user_id = me();
+  return public.block_user(o);
+end $$;
+
+create or replace function public.unblock_user(p_user uuid) returns void
+language sql security definer set search_path = public as $$
+  delete from blocks where blocker = me() and blocked = p_user
+$$;
+
+create or replace function public.my_blocks() returns jsonb
+language sql security definer set search_path = public as $$
+  select coalesce(jsonb_agg(jsonb_build_object('uid', a.id, 'handle', a.handle, 'name', a.name) order by b.created_at desc), '[]'::jsonb)
+  from blocks b join accounts a on a.id = b.blocked where b.blocker = me()
+$$;
+
+revoke execute on function public.find_person(text), public.people_info(uuid[]), public.invite_user(uuid, uuid, boolean),
+  public.block_user(uuid), public.block_share_owner(uuid), public.unblock_user(uuid), public.my_blocks() from public, anon;
+grant execute on function public.find_person(text), public.people_info(uuid[]), public.invite_user(uuid, uuid, boolean),
+  public.block_user(uuid), public.block_share_owner(uuid), public.unblock_user(uuid), public.my_blocks() to authenticated;
 
 /* ---------- Fotos und Sprachmemos: privater Speicher, jedes Konto nur im eigenen Ordner ---------- */
 
