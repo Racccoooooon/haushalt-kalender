@@ -452,6 +452,7 @@ async function acctBringHome(res, pin) {
         id: pid, name: (prof.name || me?.name || res.handle).slice(0, 40), color: COLORS.some(c => c[0] === (prof.color || me?.color)) ? prof.color || me.color : COLORS[0][0],
         lang: prof.lang === 'en' ? 'en' : 'de', metaAt: prof.metaAt || 0, pin: await makePin(pin), createdAt: prof.createdAt || Date.now(),
         ...(prof.travel ? { travel: prof.travel } : {}),
+        ...(Array.isArray(prof.tpls) ? { tpls: mergeTpls(prof.tpls, []) } : {}),
       };
       await rawPut('profiles', profile);
       await rawReplace(pid, {
@@ -733,9 +734,9 @@ const contactsKey = pid => `hk.contacts.${pid}`;
 
 // details: nur wenn die einladende Person „Details teilen“ eingeschaltet hat, sonst null
 // Art und Geburtsjahr bestimmt nur, wem die Notiz gehört (deshalb nicht in EDIT_FIELDS)
-const SHARED_FIELDS = { entry: ['title', 'date', 'end', 'time', 'loc', 'details', 'type', 'born'], series: ['title', 'recur', 'recurPast', 'pause', 'type', 'born'] };
+const SHARED_FIELDS = { entry: ['title', 'date', 'end', 'time', 'loc', 'details', 'type', 'born'], series: ['title', 'recur', 'recurPast', 'pause', 'type', 'born', 'text'] };
 // Mitändern dürfen bei einem einzelnen Termin Datum, Uhrzeit und Ort; den Namen ändert nur, wem die Notiz gehört
-const EDIT_FIELDS = { entry: ['date', 'end', 'time', 'loc', 'details'], series: ['title', 'recur', 'recurPast', 'pause'] };
+const EDIT_FIELDS = { entry: ['date', 'end', 'time', 'loc', 'details'], series: ['title', 'recur', 'recurPast', 'pause', 'text'] };
 // Übersprungene Tage einer Serie bleiben persönlich
 const noSkips = r => (r ? (({ skips, ...rest }) => rest)(r) : null);
 const eq = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
@@ -759,7 +760,9 @@ function shareData(kind, t) {
   if (!t?.note || (kind === 'entry' && !t.entry)) return null;
   // Art und Geburtsjahr reisen mit, damit ein geteilter Geburtstag auch bei den anderen ein besonderer Tag ist
   const meta = { type: typeOf(t.note), ...(t.note.born ? { born: t.note.born } : {}) };
-  if (kind === 'series') return { title: t.note.title, color: t.note.color, recur: noSkips(t.note.recur), recurPast: (t.note.recurPast || []).map(noSkips), pause: !!t.note.pause, ...meta };
+  // Text einer Notiz: nur, wenn er beim Teilen mitgeteilt wurde (Notizen ohne Datum, ab dieser Version)
+  const text = (t.copy ? t.note.shared?.text : t.note.share?.text) ? t.note.text || '' : null;
+  if (kind === 'series') return { title: t.note.title, color: t.note.color, recur: noSkips(t.note.recur), recurPast: (t.note.recurPast || []).map(noSkips), pause: !!t.note.pause, text, ...meta };
   const e = t.entry;
   // Eigener Termin: die Details nur, wenn geteilt. Kopie: die geteilten Details (die privaten bleiben auf dem Gerät).
   const details = t.copy ? (typeof e.sdetails === 'string' ? e.sdetails : null) : e.dShare ? e.details || '' : null;
@@ -773,7 +776,7 @@ function merge3(kind, base, local, server, fields) {
     const mine = fields.includes(f) && !eq(local?.[f], base?.[f]);
     out[f] = mine ? local[f] : server[f];
     // Haken beide gleichzeitig in derselben Liste ab, zählt jede Zeile einzeln
-    if (f === 'details' && mine && !eq(server?.[f], base?.[f]) && [base?.[f], local?.[f], server?.[f]].every(x => typeof x === 'string')) out[f] = mergeLines(base[f], local[f], server[f]);
+    if ((f === 'details' || f === 'text') && mine && !eq(server?.[f], base?.[f]) && [base?.[f], local?.[f], server?.[f]].every(x => typeof x === 'string')) out[f] = mergeLines(base[f], local[f], server[f]);
   }
   // Ältere App-Versionen kennen „jedes Jahr“ nicht und schicken die Regel als leer zurück. Das ist keine echte Änderung:
   // Hatte der gemeinsame Stand eine jährliche Regel und der Server keine mehr, bleibt die eigene Regel.
@@ -829,6 +832,7 @@ function cleanShare(kind, d) {
     out.recur = cleanRecur(d.recur);
     out.recurPast = Array.isArray(d.recurPast) ? d.recurPast.map(cleanRecur).filter(Boolean).slice(0, 50) : [];
     out.pause = !!d.pause;
+    out.text = typeof d.text === 'string' ? d.text.slice(0, 4000) : null;
     return out;
   }
   out.date = isDay(d.date) ? d.date : null;
@@ -854,6 +858,11 @@ async function applyShare(pid, kind, t, data) {
     if (!eq(cleanRecur(n.recur), data.recur)) { n.recur = recur; nChanged = true; }
     if (!eq((n.recurPast || []).map(cleanRecur), data.recurPast || [])) { n.recurPast = past; nChanged = true; }
     if (!!n.pause !== !!data.pause) { if (data.pause) n.pause = true; else delete n.pause; nChanged = true; }
+    // Geteilter Text: bei Kopien immer, bei der eigenen Notiz nur, wenn er mitgeteilt wird
+    if ((t.copy ? n.shared?.text : n.share?.text) && data.text != null && (n.text || null) !== (data.text || null)) {
+      if (data.text) n.text = data.text; else delete n.text;
+      nChanged = true;
+    }
   }
   if (kind === 'entry' && t.entry) {
     const e = t.entry;
@@ -882,10 +891,10 @@ async function makeCopy(pid, s) {
   const d = cleanShare(s.kind, s.data);
   if (s.kind === 'entry' && !d.date) return;
   const color = COLORS.some(c => c[0] === d.color) ? d.color : COLORS[0][0];
-  const note = { id: copyNoteId(s.id, pid), profileId: pid, title: String(d.title || '').slice(0, 60) || T('Termin'), color, createdAt: Date.now(), shared: { id: s.id, kind: s.kind, owner: s.owner_name || s.owner_handle, edit: !!s.can_edit } };
+  const note = { id: copyNoteId(s.id, pid), profileId: pid, title: String(d.title || '').slice(0, 60) || T('Termin'), color, createdAt: Date.now(), shared: { id: s.id, kind: s.kind, owner: s.owner_name || s.owner_handle, edit: !!s.can_edit, ...(typeof d.text === 'string' ? { text: true } : {}) } };
   if (d.type) note.type = d.type;
   if (d.born) note.born = d.born;
-  if (s.kind === 'series') { note.recur = d.recur || null; if (d.recurPast?.length) note.recurPast = d.recurPast; if (d.pause) note.pause = true; }
+  if (s.kind === 'series') { note.recur = d.recur || null; if (d.recurPast?.length) note.recurPast = d.recurPast; if (d.pause) note.pause = true; if (d.text) note.text = d.text; }
   await DB.put('notes', note);
   if (s.kind === 'entry') {
     const e = { id: copyEntryId(s.id, pid), profileId: pid, noteId: note.id, date: d.date, status: 'planned', createdAt: Date.now(), shared: s.id };
@@ -972,7 +981,7 @@ async function sharesSync(pid) {
       continue;
     }
     // Rechte und Name der einladenden Person aktuell halten
-    const sh = { id: s.id, kind: s.kind, owner: s.owner_name || s.owner_handle, edit: !!s.can_edit };
+    const sh = { id: s.id, kind: s.kind, owner: s.owner_name || s.owner_handle, edit: !!s.can_edit, ...(s.kind === 'series' && typeof s.data?.text === 'string' ? { text: true } : {}) };
     if (!eq(t.note.shared, sh)) { t.note.shared = sh; await DB.put('notes', t.note); changed = true; }
     changed = (await syncOne(pid, s, t, st, false)) || changed;
     if (changed) await reload();
@@ -1030,7 +1039,7 @@ function shareSubject(id) {
 }
 
 function subjectText(sub) {
-  if (sub.kind === 'series') return T('„{t}“, {w}', { t: sub.note.title, w: sub.note.recur ? recurText(sub.note.recur) : T('Wiederholung beendet') });
+  if (sub.kind === 'series') return T('„{t}“, {w}', { t: sub.note.title, w: sub.note.recur ? recurText(sub.note.recur) : sub.note.recurPast?.length ? T('Wiederholung beendet') : T('Notiz ohne Datum') });
   const e = sub.entry;
   return T('„{t}“, {w}', { t: sub.note.title, w: isRange(e) ? fmtSpan(e) : `${fmt(e.date, { weekday: 'short' })} ${fmtShort(e.date)}${timeOf(e) ? `, ${fmtTime(timeOf(e))}` : ''}` });
 }
@@ -1053,14 +1062,20 @@ async function shareDialog(id) {
   const sub = shareSubject(id);
   if (!sub) return;
   if (sub.note.shared) return sharedInfo(sub);
-  if (!acct(pid)) { toast('Zum Einladen brauchst du ein Konto. Richte es im Profilmenü ein.'); return; }
+  if (!acct(pid)) {
+    const go = await confirmDialog({ title: 'Zum Teilen brauchst du ein Konto', text: 'Mit einem Konto gleichen sich deine Daten zwischen deinen Geräten ab, und du kannst andere einladen. Deine Daten von diesem Gerät kommen mit.', ok: 'Konto einrichten', cancel: 'Später', danger: false });
+    if (go) acctSetupDialog();
+    return;
+  }
   const sid = sub.kind === 'series' ? sub.note.share?.id : sub.entry.share?.id;
   const s = sid && SH.owned.find(x => x.id === sid);
+  // Notiz: der Text reist mit (neu geteilt oder schon mit Text geteilt)
+  const textShare = sub.kind === 'series' && typeOf(sub.note) === 'note' && (!sid || !!sub.note.share?.text);
   const members = (s?.members || []).filter(m => m.status !== 'left' || true);
   const contacts = store.get(contactsKey(pid), []).filter(c => !members.some(m => m.handle.toLowerCase() === c.handle.toLowerCase() && m.status !== 'declined' && m.status !== 'left'));
   openModal(`
     <form class="m-form share-form" novalidate>
-      <h2 class="m-title">${T(sub.kind === 'series' ? 'Serie teilen' : 'Personen einladen')}</h2>
+      <h2 class="m-title">${T(textShare ? 'Notiz teilen' : sub.kind === 'series' ? 'Serie teilen' : 'Personen einladen')}</h2>
       <p class="m-text">${esc(subjectText(sub))}</p>
       ${members.length ? `<ul class="share-list">${members.map(m => `
         <li class="share-m">
@@ -1070,8 +1085,8 @@ async function shareDialog(id) {
         </li>`).join('')}</ul>` : ''}
       ${contacts.length ? `<div class="quick share-contacts">${contacts.map(c => `<button type="button" class="qchip" data-contact="${esc(c.handle)}">${ICON.plus}${esc(c.name || c.handle)}</button>`).join('')}</div>` : ''}
       <label class="field"><span>${T('Öffentliche ID der Person')}</span><input name="handle" maxlength="32" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${T('z. B. K7MQ-49TX')}"></label>
-      <label class="check-row"><input type="checkbox" name="edit"><span><b>${T('Darf ändern')}</b><small>${T(sub.kind === 'series' ? 'Darf Name und Wiederholung mit dir ändern. Löschen und weitere Personen einladen kannst nur du.' : 'Darf Datum, Uhrzeit und Ort mit dir ändern. Löschen und weitere Personen einladen kannst nur du.')}</small></span></label>
-      <p class="help">${T('Geteilt werden Name, Datum, Uhrzeit und Ort. Deine Notizen, Fotos und Sprachmemos bleiben privat. Die Person muss die Einladung erst annehmen.')}</p>
+      <label class="check-row"><input type="checkbox" name="edit"><span><b>${T('Darf ändern')}</b><small>${T(textShare ? 'Darf Name und Text mit dir ändern. Löschen und weitere Personen einladen kannst nur du.' : sub.kind === 'series' ? 'Darf Name und Wiederholung mit dir ändern. Löschen und weitere Personen einladen kannst nur du.' : 'Darf Datum, Uhrzeit und Ort mit dir ändern. Löschen und weitere Personen einladen kannst nur du.')}</small></span></label>
+      <p class="help">${T(textShare ? 'Geteilt werden Name, Text und Wiederholung. Fotos und Sprachmemos bleiben privat. Die Person muss die Einladung erst annehmen.' : 'Geteilt werden Name, Datum, Uhrzeit und Ort. Deine Notizen, Fotos und Sprachmemos bleiben privat. Die Person muss die Einladung erst annehmen.')}</p>
       <p class="m-error" role="alert"></p>
       <div class="m-actions">
         <button type="button" class="btn soft" data-action="close-modal">${T('Fertig')}</button>
@@ -1125,10 +1140,12 @@ async function ensureShare(pid, sub) {
   const holder = sub.kind === 'series' ? sub.note : sub.entry;
   if (holder.share?.id) return holder.share.id;
   const id = uid();
-  const data = shareData(sub.kind, { note: sub.note, entry: sub.entry });
+  // Eine Notiz teilt ihren Text mit (z. B. eine Packliste). Gilt für neu geteilte, bestehende bleiben, wie sie sind.
+  const text = sub.kind === 'series' && typeOf(sub.note) === 'note';
+  const data = shareData(sub.kind, { note: text ? { ...sub.note, share: { text: true } } : sub.note, entry: sub.entry });
   const r = await sbRpc(pid, 'create_share', { p_id: id, p_kind: sub.kind, p_data: data });
   if (r?.error) throw new CloudError(T('Die Einladung hat nicht geklappt.'), 409);
-  holder.share = { id, kind: sub.kind };
+  holder.share = { id, kind: sub.kind, ...(text ? { text: true } : {}) };
   await DB.put(sub.kind === 'series' ? 'notes' : 'entries', holder);
   const st = shareState(pid);
   st[id] = { rev: r.rev || 1, base: data, ids: [sub.note.id, sub.entry?.id].filter(Boolean) };

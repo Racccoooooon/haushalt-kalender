@@ -148,7 +148,7 @@ const mediaPath = (pid, m, encrypted) => `profiles/${pid}/media/${m.id}.${encryp
 function cloudDoc(profile, snap) {
   return {
     app: 'haushalt-kalender', version: 1, kind: 'online-backup',
-    profile: { id: profile.id, name: profile.name, color: profile.color, ...(profile.lang ? { lang: profile.lang } : {}), metaAt: profile.metaAt || 0, pin: profile.pin || null, createdAt: profile.createdAt, ...(profile.travel ? { travel: profile.travel } : {}) },
+    profile: { id: profile.id, name: profile.name, color: profile.color, ...(profile.lang ? { lang: profile.lang } : {}), metaAt: profile.metaAt || 0, pin: profile.pin || null, createdAt: profile.createdAt, ...(profile.travel ? { travel: profile.travel } : {}), ...(profile.tpls?.length ? { tpls: profile.tpls } : {}) },
     notes: snap.notes, entries: snap.entries,
     diary: snap.diary.map(d => ({ ...d })),
     media: snap.media.map(m => ({ id: m.id, date: m.date, type: m.type, mime: m.mime, duration: m.duration || 0, createdAt: m.createdAt })),
@@ -214,6 +214,27 @@ function mergeTravel(a, b) {
   }
   return out;
 }
+// Vorlagen: pro Vorlage gewinnt die neuere Änderung, auch ein Löschen (del)
+function cleanTpl(t) {
+  if (t.del) return { id: t.id, del: true, updatedAt: t.updatedAt };
+  return {
+    id: t.id, name: String(t.name || '').trim().slice(0, 30) || '?', color: COLORS.some(c => c[0] === t.color) ? t.color : COLORS[0][0],
+    type: ['task', 'event', 'note'].includes(t.type) ? t.type : 'note', range: !!t.range, pause: !!t.pause,
+    text: typeof t.text === 'string' ? t.text.slice(0, DETAILS_MAX) : '', updatedAt: t.updatedAt,
+    // Titel neuer Einträge; ältere Vorlagen haben keinen und nehmen den Namen
+    ...(typeof t.title === 'string' && t.title.trim() ? { title: t.title.trim().slice(0, 60) } : {}),
+  };
+}
+function mergeTpls(a, b) {
+  const out = new Map();
+  for (const src of [a, b]) for (const t of Array.isArray(src) ? src : []) {
+    if (!t || typeof t.id !== 'string' || !t.id || !Number.isFinite(t.updatedAt)) continue;
+    const o = out.get(t.id);
+    if (!o || t.updatedAt > o.updatedAt) out.set(t.id, cleanTpl(t));
+  }
+  return [...out.values()];
+}
+const sameTpls = (a, b) => { const k = l => JSON.stringify(mergeTpls(l, []).sort((x, y) => x.id.localeCompare(y.id))); return k(a) === k(b); };
 const sameTravel = (a, b) => ['c', 'k'].every(m => { const x = a?.[m] || {}, y = b?.[m] || {}; return Object.keys(x).length === Object.keys(y).length && Object.keys(x).every(k => y[k] && y[k].v === x[k].v && y[k].at === x[k].at); });
 
 const sameObj = (a, b) => JSON.stringify(Object.entries(a).sort()) === JSON.stringify(Object.entries(b).sort());
@@ -223,7 +244,7 @@ const sameObj = (a, b) => JSON.stringify(Object.entries(a).sort()) === JSON.stri
 async function mergeRemote(pid, remote, pc, getMedia, markDone) {
   const deleted = { ...(remote.deleted || {}), ...tombs(pid) };
   store.set(tombKey(pid), deleted);
-  let travelChanged = false, profChanged = false;
+  let travelChanged = false, profChanged = false, tplChanged = false;
   // Name und Farbe: die neuere Änderung gewinnt. Die PIN bleibt je Gerät.
   const rp = remote.profile;
   if (rp && Number.isFinite(rp.metaAt) && typeof rp.name === 'string' && rp.name.trim()) {
@@ -245,6 +266,15 @@ async function mergeRemote(pid, remote, pc, getMedia, markDone) {
       await rawPut('profiles', { ...prof, travel: t });
       if (S.profile?.id === pid) S.profile.travel = t;
       travelChanged = true;
+    }
+  }
+  if (Array.isArray(remote.profile?.tpls)) {
+    const prof = await DB.get('profiles', pid);
+    const t = prof && mergeTpls(mergeTpls(prof.tpls, S.profile?.id === pid ? S.profile.tpls : null), remote.profile.tpls);
+    if (t && !sameTpls(t, prof.tpls)) {
+      await rawPut('profiles', { ...prof, tpls: t });
+      if (S.profile?.id === pid) S.profile.tpls = t;
+      tplChanged = true;
     }
   }
   const snap = await DB.snapshotProfile(pid);
@@ -328,7 +358,8 @@ async function mergeRemote(pid, remote, pc, getMedia, markDone) {
   if (!Object.keys(changes).length) {
     if (travelChanged && S.profile?.id === pid && S.screen === 'app' && S.view === 'map') refreshTravel();
     if (profChanged && (S.screen === 'profiles' || (S.profile?.id === pid && S.screen === 'app'))) render();
-    return travelChanged || profChanged;
+    else if (tplChanged && S.profile?.id === pid && S.screen === 'app') renderView();
+    return travelChanged || profChanged || tplChanged;
   }
   for (const [st, c] of Object.entries(changes)) await rawBulk(st, c);
   // Medienanzahl je Tag neu zählen

@@ -348,6 +348,9 @@ const ICON_GIFT = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="9"
 const ICON_HOL = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 21V4M6 4h11l-2.5 4L17 12H6"/></svg>';
 const ICON_CLOCK = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>';
 const TYPE_ICON = { task: ICON.check, event: ICON_CLOCK, special: ICON_GIFT, note: ICON.note };
+// Vorlage (Lesezeichen) und Zahnrad zum Verwalten
+const ICON_TPL = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3.5h10a1 1 0 0 1 1 1v16l-6-4-6 4v-16a1 1 0 0 1 1-1z"/></svg>';
+const ICON_GEAR = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>';
 
 // Flamme für die Tagebuch-Serie: außen kräftig, innen hell
 const FLAME = '<svg viewBox="0 0 24 24" aria-hidden="true"><path class="fl-o" d="M12.2 2.2c.5 3-1.6 4.6-3.3 6.5C7.3 10.5 6 12.4 6 15a6 6 0 0 0 12 0c0-2.3-1-4-2.1-5.3-.2 1.4-.9 2.4-2 2.9.6-3.8-.6-7.7-1.7-10.4z"/><path class="fl-i" d="M12.3 13.2c-1.6 1.3-2.8 2.4-2.8 4.1a2.5 2.5 0 0 0 5 0c0-1.6-.9-2.8-2.2-4.1z"/></svg>';
@@ -389,6 +392,14 @@ const appEl = $('#app');
 const sheetLayer = $('#sheet-layer');
 const modalLayer = $('#modal-layer');
 const pageLayer = $('#page-layer');
+// Desktop: Ein Klick neben das Fenster eines Eintrags schließt es (mit Rückfrage bei Änderungen)
+// Desktop: Klick neben das Eintragsfenster schließt es; traf der Klick einen Tag im Kalender, öffnet sich gleich dieser
+pageLayer.addEventListener('click', async e => {
+  if (e.target !== pageLayer || !NP) return;
+  await closeNotePage();
+  if (NP) return;
+  document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-action=cal-sel], [data-action=pick-day]')?.click();
+});
 
 /* ---------- PIN ---------- */
 
@@ -586,8 +597,20 @@ function renderView() {
   if (S.view === 'map') { renderMap(el); return; }
   if (S.view === 'diary') { if (!sheetOpen) renderDiaryView(el); return; }
   const y = window.scrollY;
+  const tx = $('.ntabs', el)?.scrollLeft || 0;
   el.innerHTML = S.view === 'calendar' ? calendarHTML() : notesHTML();
   window.scrollTo(0, y);
+  if (S.view === 'notes') showActiveTab(tx);
+}
+
+// Reiterzeile: Position halten und den gewählten Reiter (z. B. eine Vorlage weit rechts) sichtbar machen
+function showActiveTab(x = 0) {
+  const row = $('.ntabs'), a = row?.querySelector('[aria-selected="true"]');
+  if (!row) return;
+  row.scrollLeft = x;
+  if (!a) return;
+  const l = a.offsetLeft - row.offsetLeft, r = l + a.offsetWidth;
+  if (l < row.scrollLeft + 16 || r > row.scrollLeft + row.clientWidth - 32) row.scrollLeft = Math.max(0, l - 16);
 }
 
 /* ---------- Kalender ---------- */
@@ -637,7 +660,7 @@ function calHidden() {
   }
   return S.calHidden;
 }
-const calShows = e => !calHidden().has(typeOf(noteById(e.noteId))) && (!calFilter().size || calFilter().has(e.noteId));
+const calShows = e => { const n = noteById(e.noteId); return !calHidden().has(typeOf(n)) && !(n?.tpl && calHidden().has(`t-${n.tpl}`)) && (!calFilter().size || calFilter().has(e.noteId)); };
 function saveCalFilter() { store.set(`hk.calFilter.${S.profile.id}`, [...calFilter()]); }
 
 /* Feiertage: pro Profil Land, Bundesland, „nur gesetzliche“ oder ganz aus. Keine Einträge, nur zum Anzeigen. */
@@ -672,14 +695,15 @@ function filterCounts(noteId, first, last) {
 function calTypesHTML() {
   const hid = calHidden();
   const types = CAL_TYPES.filter(([k]) => k !== 'hol' || !holCfg().off);
-  return `<div class="cf-types" role="group" aria-label="${T('Im Kalender zeigen')}">${types.map(([k, t]) => `<button type="button" class="cf-type" data-action="cal-type" data-t="${k}" aria-pressed="${!hid.has(k)}">${k === 'hol' ? ICON_HOL : ''}${T(t)}</button>`).join('')}</div>`;
+  const tpls = tplList().map(t => `<button type="button" class="cf-type cf-tpl" data-action="cal-type" data-t="t-${t.id}" style="--c:${colorOf(t.color)}" aria-pressed="${!hid.has(`t-${t.id}`)}">${ICON_TPL}${esc(t.name)}</button>`).join('');
+  return `<div class="cf-types" role="group" aria-label="${T('Im Kalender zeigen')}">${types.map(([k, t]) => `<button type="button" class="cf-type" data-action="cal-type" data-t="${k}" aria-pressed="${!hid.has(k)}">${k === 'hol' ? ICON_HOL : ''}${T(t)}</button>`).join('')}${tpls}</div>`;
 }
 
 function calFilterHTML(first, last, unitLabel) {
   const f = calFilter();
   const notes = [...S.notes].sort((a, b) => a.title.localeCompare(b.title, 'de'));
   if (!notes.length) return calTypesHTML();
-  const hid = [...calHidden()].filter(k => k !== 'hol' || !holCfg().off).length;
+  const hid = [...calHidden()].filter(k => (k !== 'hol' || !holCfg().off) && (!k.startsWith('t-') || tplById(k.slice(2)))).length;
   const name = f.size === 0 && hid ? T(hid === 1 ? '1 Art ausgeblendet' : '{n} Arten ausgeblendet', { n: hid }) : f.size === 0 ? T('Alle Einträge') : f.size === 1 ? noteById([...f][0]).title : T('{n} Einträge', { n: f.size });
   const times = (k, w) => `${k}× ${w}`;
   return calTypesHTML() + `
@@ -963,6 +987,12 @@ function plusMenu(date = null) {
         <span class="pi-ic pi-${k}">${TYPE_ICON[k]}</span><span class="pi-tx"><b>${T(TYPE_NAME[k])}</b><small>${T(PLUS_SUB[k])}</small></span>
       </button>`).join('')}
     </div>
+    ${tplList().length ? `<h3 class="plus-h" id="plus-tpl">${T('Deine Vorlagen')}</h3>
+    <div class="plus-list" role="group" aria-labelledby="plus-tpl">${tplList().map(t => `
+      <button class="plus-item" data-action="plus-pick" data-tpl="${t.id}"${date ? ` data-date="${date}"` : ''}>
+        <span class="pi-ic pi-tpl" style="--c:${colorOf(t.color)}">${ICON_TPL}</span><span class="pi-tx"><b>${esc(t.name)}</b><small>${esc(tplSub(t))}</small></span>
+      </button>`).join('')}
+    </div>` : ''}
     <div class="m-actions"><button class="btn soft" data-action="close-modal">${T('Abbrechen')}</button></div>`, { label: 'plus-title' });
 }
 
@@ -975,7 +1005,28 @@ const OPEN_MAX = 6, NOTES_MAX = 5;
 
 // Reiter im Notizen-Tab. Der zuletzt gewählte bleibt pro Profil gemerkt.
 const NOTE_TABS = [['all', 'Alle'], ['task', 'Aufgaben'], ['event', 'Termine'], ['special', 'Besondere Tage'], ['note', 'Notizen']];
-const notesTab = () => { const t = store.get(`hk.notesTab.${S.profile.id}`, 'all'); return NOTE_TABS.some(x => x[0] === t) ? t : 'all'; };
+// Dahinter je Vorlage ein eigener Reiter
+const noteTabs = () => [...NOTE_TABS, ...tplList().map(t => [`t-${t.id}`, t.name, t])];
+const notesTab = () => { const t = store.get(`hk.notesTab.${S.profile.id}`, 'all'); return noteTabs().some(x => x[0] === t) ? t : 'all'; };
+
+/* ---------- Vorlagen: eigene Kategorien mit Name, Farbe, Art, Zeitraum, Aussetzen und Text ---------- */
+// Gespeichert am Profil (p.tpls), gelöschte bleiben als { id, del } stehen, damit das andere Gerät sie nicht zurückbringt
+const tplList = () => (S.profile?.tpls || []).filter(t => !t.del);
+const tplById = id => tplList().find(t => t.id === id) || null;
+const tplSub = t => [T(TYPE_NAME[t.type] || 'Notiz'), t.range ? T('Zeitraum') : '', t.text?.trim() ? T('mit Text') : ''].filter(Boolean).join(', ');
+const tplDup = (name, exceptId) => { const k = name.trim().toLowerCase(); return tplList().some(t => t.id !== exceptId && t.name.toLowerCase() === k) ? T('Es gibt schon eine Vorlage „{n}“.', { n: name.trim() }) : ''; };
+const TPL_MAX = 20;
+// Frisch gelesen und zusammengeführt (wie bei den Ländern), dann geändert gespeichert
+async function putTpls(change) {
+  const p = (await DB.get('profiles', S.profile.id)) || S.profile;
+  const list = mergeTpls(p.tpls, S.profile.tpls);
+  change(list);
+  S.profile.tpls = list;
+  await DB.put('profiles', S.profile);
+}
+async function saveTpl(t) {
+  await putTpls(list => { const i = list.findIndex(x => x.id === t.id); const v = cleanTpl({ ...t, updatedAt: Date.now() }); if (i < 0) list.push(v); else list[i] = v; });
+}
 const yesterday = () => iso(addDays(new Date(), -1));
 // Nächstes Mal: aus der Wiederholung oder (ältere, einzeln eingetragene Geburtstage) der nächste Eintrag
 const nextSpecial = n => (n.recur ? nextOccNote(n, yesterday()) : S.entries.filter(e => e.noteId === n.id && e.date >= todayIso()).map(e => e.date).sort()[0] || null);
@@ -1003,24 +1054,139 @@ function specialList(limitDays = null) {
 
 function notesHTML() {
   const tab = notesTab();
-  const tabs = `<div class="ntabs" role="tablist" aria-label="${T('Was anzeigen')}">${NOTE_TABS.map(([k, t]) => `<button role="tab" id="ntab-${k}" aria-controls="ntab-pane" data-action="notes-tab" data-t="${k}" aria-selected="${k === tab}"${k === tab ? '' : ' tabindex="-1"'}>${k === 'all' ? '' : `<span class="nt-ic" aria-hidden="true">${TYPE_ICON[k]}</span>`}${T(t)}</button>`).join('')}</div>`;
-  return tabs + `<div class="ntab-pane" id="ntab-pane" role="tabpanel" aria-labelledby="ntab-${tab}">${tab === 'special' ? specialTabHTML() : tab === 'note' ? noteTabHTML() : notesListHTML(tab === 'all' ? null : tab)}</div>`;
+  const tabs = `<div class="ntabs-row"><div class="ntabs" role="tablist" aria-label="${T('Was anzeigen')}">${noteTabs().map(([k, t, tp]) => `<button role="tab" id="ntab-${k}" aria-controls="ntab-pane" data-action="notes-tab" data-t="${k}" aria-selected="${k === tab}"${k === tab ? '' : ' tabindex="-1"'}>${tp ? `<span class="nt-ic nt-tpl" style="--c:${colorOf(tp.color)}" aria-hidden="true">${ICON_TPL}</span>${esc(t)}` : `${k === 'all' ? '' : `<span class="nt-ic" aria-hidden="true">${TYPE_ICON[k]}</span>`}${T(t)}`}</button>`).join('')}</div>
+    <button type="button" class="icon-btn nt-gear" data-action="tpl-manage" aria-label="${T('Vorlagen verwalten')}" title="${T('Vorlagen verwalten')}">${ICON_GEAR}<span class="nt-gear-l" aria-hidden="true">${T('Vorlagen verwalten')}</span></button></div>`;
+  const tp = tab.startsWith('t-') ? tplById(tab.slice(2)) : null;
+  // Am Desktop stehen die Reiter als Seitenleiste links (wie die Kalenderliste bei Apple und Google)
+  return `<div class="notes-grid">${tabs}<div class="ntab-pane" id="ntab-pane" role="tabpanel" aria-labelledby="ntab-${tab}">${tp ? tplTabHTML(tp) : tab === 'special' ? specialTabHTML() : tab === 'note' ? noteTabHTML() : notesListHTML(tab === 'all' ? null : tab)}</div></div>`;
 }
 
 function specialTabHTML() {
   const rows = specialList();
   return `<section class="sec">
-    <div class="sec-head"><h2>${T('Besondere Tage')}</h2>${rows.length ? `<span class="count">${rows.length}</span>` : ''}</div>
+    <div class="sec-head"><h2>${T('Besondere Tage')}</h2>${rows.length ? `<span class="count">${rows.length}</span><button class="btn primary sm" data-action="plus-pick" data-type="special">${ICON.plus}${T('Neu')}</button>` : ''}</div>
     ${rows.length ? `<ul class="sp-list">${rows.map(([n, d]) => specialRow(n, d)).join('')}</ul>`
       : `<div class="empty-card">${ART.notes}<p class="empty-title">${T('Noch keine besonderen Tage')}</p><p>${T('Geburtstage, Jahrestage und alles, was jedes Jahr wiederkommt. Du siehst hier, wie lange es noch dauert.')}</p><button class="btn primary" data-action="plus-pick" data-type="special">${ICON.plus}${T('Besonderen Tag anlegen')}</button></div>`}
   </section>`;
+}
+
+// Reiter einer Vorlage: alles, was mit ihr angelegt wurde, neueste zuerst (bleibt auch nach Löschen + Rückgängig gleich)
+function tplTabHTML(t) {
+  const list = S.notes.filter(n => n.tpl === t.id).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  return `<section class="sec">
+    <div class="sec-head"><h2>${esc(t.name)}</h2>${list.length ? `<span class="count">${list.length}</span>` : ''}<button class="btn primary sm" data-action="plus-pick" data-tpl="${t.id}">${ICON.plus}${T('Neu')}</button></div>
+    ${list.length ? `<div class="nlist">${(ro => list.map(n => noteCard(n, ro)).join(''))(recurringOpen())}</div>`
+      : `<div class="empty-card">${ART.notes}<p class="empty-title">${T('Noch nichts in „{n}“', { n: esc(t.name) })}</p><p>${T('Mit „Neu“ legst du einen Eintrag mit dieser Vorlage an. Name, Farbe und Text sind dann schon ausgefüllt.')}</p></div>`}
+  </section>`;
+}
+
+// Zahnrad: Vorlagen umbenennen, Farbe ändern, löschen
+function tplManage() {
+  const list = tplList();
+  openModal(`
+    <h2 class="m-title" id="tpl-title">${T('Vorlagen')}</h2>
+    ${list.length ? `<p class="m-text">${T('Jede Vorlage hat einen eigenen Reiter und steht im Plus-Menü. Tipp eine an, um sie zu ändern.')}</p>
+    <div class="plus-list" role="group" aria-labelledby="tpl-title">${list.map(t => `
+      <button class="plus-item" data-action="tpl-edit" data-id="${t.id}">
+        <span class="pi-ic pi-tpl" style="--c:${colorOf(t.color)}">${ICON_TPL}</span><span class="pi-tx"><b>${esc(t.name)}</b><small>${esc(tplSub(t))} · ${T(S.notes.filter(n => n.tpl === t.id).length === 1 ? '1 Eintrag' : '{n} Einträge', { n: S.notes.filter(n => n.tpl === t.id).length })}</small></span>
+      </button>`).join('')}</div>`
+    : `<p class="m-text">${T('Noch keine Vorlagen. Öffne einen Eintrag, zum Beispiel eine Packliste, und tipp unten auf „Als Vorlage speichern“.')}</p>`}
+    <div class="m-actions"><button class="btn primary" data-action="close-modal">${T('Fertig')}</button></div>`, { label: 'tpl-title' });
+}
+
+async function tplEdit(id) {
+  const t = tplById(id);
+  if (!t) return;
+  closeModal();
+  let del = false;
+  const ask = formDialog({
+    title: 'Vorlage ändern',
+    body: `<div class="field"><label for="tpl-name">${T('Name der Vorlage')}</label><input id="tpl-name" name="name" maxlength="30" required autocomplete="off" value="${esc(t.name)}"></div>
+      <div class="field"><label for="tpl-etitle">${T('Titel neuer Einträge')}</label><input id="tpl-etitle" name="title" maxlength="60" autocomplete="off" value="${esc(t.title || t.name)}"></div>
+      <fieldset class="field"><legend>${T('Farbe')}</legend>${swatches(t.color)}</fieldset>
+      <div class="field"><label for="tpl-text">${T('Text')}</label><textarea id="tpl-text" name="text" class="lt-ta" rows="5" maxlength="${DETAILS_MAX}" placeholder="${T('z. B. eine Packliste')}">${esc(t.text || '')}</textarea></div>
+      <p class="help">${T('Titel und Text füllen neue Einträge vor. Die Farbe gilt auch für alle Einträge, die schon zu dieser Vorlage gehören.')}</p>
+      <button type="button" class="btn danger sm tpl-del">${T('Vorlage löschen')}</button>`,
+    ok: 'Speichern',
+    validate: f => tplDup(String(f.get('name')), t.id),
+  });
+  $('.tpl-del', modalLayer)?.addEventListener('click', () => { del = true; closeModal(); });
+  const fd = await ask;
+  if (!fd) return del ? tplDelete(id) : tplManage();
+  const color = fd.get('color') || t.color;
+  await saveTpl({ ...t, name: String(fd.get('name')).trim().slice(0, 30), title: String(fd.get('title') || '').trim().slice(0, 60), text: String(fd.get('text') || '').slice(0, DETAILS_MAX), color });
+  // Wie bei Google: Die Farbe der Kategorie gilt für alle ihre Einträge (geteilte Kopien gehören anderen)
+  const recolor = color !== t.color ? S.notes.filter(n => n.tpl === id && !n.shared && n.color !== color) : [];
+  const old = recolor.map(n => [n.id, n.color]);
+  for (const n of recolor) { n.color = color; n.updatedAt = Date.now(); await DB.put('notes', n); }
+  refreshAll();
+  tplManage();
+  if (!old.length) { toast(T('Vorlage „{n}“ gespeichert', { n: String(fd.get('name')).trim() })); return; }
+  toast(T(old.length === 1 ? 'Vorlage gespeichert, 1 Eintrag hat die neue Farbe' : 'Vorlage gespeichert, {n} Einträge haben die neue Farbe', { n: old.length }), async () => {
+    for (const [nid, c] of old) { const cur = noteById(nid); if (cur) { cur.color = c; cur.updatedAt = Date.now(); await DB.put('notes', cur); } }
+    refreshAll();
+  });
+}
+
+// Löschen: Die Einträge bleiben und stehen danach wieder nur unter ihrer Art
+async function tplDelete(id) {
+  const t = tplById(id);
+  if (!t) return;
+  const notes = S.notes.filter(n => n.tpl === id);
+  const ok = await confirmDialog({
+    title: T('Vorlage „{n}“ löschen?', { n: t.name }),
+    text: notes.length ? T(notes.length === 1 ? 'Der Reiter und der Eintrag im Plus-Menü verschwinden. Der eine Eintrag bleibt erhalten und steht dann unter „{a}“.' : 'Der Reiter und der Eintrag im Plus-Menü verschwinden. Die {n} Einträge bleiben erhalten und stehen dann unter ihrer Art, z. B. „{a}“.', { n: notes.length, a: T(NOTE_TABS.find(x => x[0] === (t.type || 'note'))?.[1] || 'Notizen') }) : 'Der Reiter und der Eintrag im Plus-Menü verschwinden.',
+    ok: 'Vorlage löschen',
+  });
+  if (!ok || !tplById(id)) return;
+  await putTpls(list => { const i = list.findIndex(x => x.id === id); if (i >= 0) list[i] = { id, del: true, updatedAt: Date.now() }; });
+  for (const n of notes) { delete n.tpl; n.updatedAt = Date.now(); await DB.put('notes', n); }
+  refreshAll();
+  toast(T('Vorlage „{n}“ gelöscht', { n: t.name }), async () => {
+    await saveTpl(t);
+    for (const n of notes) { const cur = noteById(n.id); if (cur) { cur.tpl = id; cur.updatedAt = Date.now(); await DB.put('notes', cur); } }
+    refreshAll();
+  });
+}
+
+// „Als Vorlage speichern“ auf der Seite eines Eintrags: Name, Farbe, Art, Zeitraum, Aussetzen und Text
+async function tplFromNote(noteId) {
+  const n = noteById(noteId);
+  if (!n || n.shared) return;
+  if (tplList().length >= TPL_MAX) { toast(T('Mehr als {n} Vorlagen gehen nicht. Lösch zuerst eine über das Zahnrad.', { n: TPL_MAX })); return; }
+  const range = (NP?.entryId ? [entryById(NP.entryId, NP.noteId, NP.entryDate)] : S.entries.filter(e => e.noteId === n.id)).some(e => e && isRange(e));
+  const f = NP?.noteId === noteId ? npForm() : null;
+  // Ohne eigenen Text der Reihe zählen die Details des offenen Termins (die speichern sofort)
+  flushDetails();
+  const ownDetails = NP?.entryId ? entryById(NP.entryId, NP.noteId, NP.entryDate)?.details || '' : '';
+  const fType = f?.querySelector('[name=ntype]:checked')?.value;
+  const type = fType || typeOf(n);
+  const draft = { type: type === 'special' ? 'note' : type, range, pause: f?.pause ? f.pause.checked : !!n.pause, text: (f?.ntext ? f.ntext.value : n.text || '').trim() ? (f?.ntext ? f.ntext.value : n.text) : ownDetails };
+  const color = f?.querySelector('[name=color]:checked')?.value || n.color;
+  const name = (f?.title?.value.trim() || n.title).slice(0, 30);
+  draft.title = (f?.title?.value.trim() || n.title).slice(0, 60);
+  const keep = [T('Titel'), T('Farbe'), T('Art'), range && T('Zeitraum'), draft.pause && T('„Andere Aufgaben aussetzen“'), draft.text.trim() && T('der Text')].filter(Boolean);
+  const fd = await formDialog({
+    title: 'Als Vorlage speichern',
+    body: `<p class="m-text">${T('Gespeichert werden {k}. Datum, Uhrzeit, Ort und Wiederholung wählst du jedes Mal neu. Dieser Eintrag selbst bleibt, wie er ist.', { k: keep.slice(0, -1).join(', ') + ` ${T('und')} ` + keep.at(-1) })}</p>
+      <div class="field"><label for="tpl-name">${T('Name der Vorlage')}</label><input id="tpl-name" name="name" maxlength="30" required autocomplete="off" value="${esc(name)}"></div>
+      <fieldset class="field"><legend>${T('Farbe')}</legend>${swatches(color)}</fieldset>`,
+    ok: 'Vorlage speichern',
+    validate: f => tplDup(String(f.get('name'))),
+  });
+  if (!fd) return;
+  const t = { id: uid(), name: String(fd.get('name')).trim().slice(0, 30), color: fd.get('color') || color, ...draft };
+  await saveTpl(t);
+  refreshAll();
+  if (NP) renderNotePage();
+  toast(T('Vorlage „{n}“ gespeichert. Du findest sie im Plus-Menü und als Reiter unter Notizen.', { n: t.name }));
 }
 
 // Freie Notizen: zuletzt bearbeitete zuerst
 function noteTabHTML() {
   const list = S.notes.filter(n => typeOf(n) === 'note').sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0));
   return `<section class="sec">
-    <div class="sec-head"><h2>${T('Notizen')}</h2>${list.length ? `<span class="count">${list.length}</span>` : ''}</div>
+    <div class="sec-head"><h2>${T('Notizen')}</h2>${list.length ? `<span class="count">${list.length}</span><button class="btn primary sm" data-action="plus-pick" data-type="note">${ICON.plus}${T('Neu')}</button>` : ''}</div>
     ${list.length ? `<div class="nlist">${list.map(n => noteCard(n)).join('')}</div>`
       : `<div class="empty-card">${ART.notes}<p class="empty-title">${T('Noch keine Notizen')}</p><p>${T('Für alles, was du festhalten willst, z. B. eine Packliste. Ein Datum ist freiwillig.')}</p><button class="btn primary" data-action="plus-pick" data-type="note">${ICON.plus}${T('Notiz anlegen')}</button></div>`}
   </section>`;
@@ -1113,7 +1279,7 @@ function noteCard(n, ro) {
   const overdue = es.filter(isOverdue).length;
   const lastDone = done.map(endOf).filter(d => d <= todayIso()).sort().pop();
   const ty = typeOf(n);
-  const metaParts = [lastDone ? T('Zuletzt am {d}', { d: fmtShort(lastDone) }) : ty === 'note' && n.text?.trim() ? n.text.trim().split('\n')[0].replace(/^[☐☑•] /, '').slice(0, 60) : T(ty === 'note' ? 'Ohne Datum' : ty === 'event' ? 'Noch kein vergangener Termin' : 'Noch nie erledigt')];
+  const metaParts = [lastDone ? T('Zuletzt am {d}', { d: fmtShort(lastDone) }) : n.text?.trim() ? n.text.trim().split('\n')[0].replace(/^[☐☑•] /, '').slice(0, 60) : T(ty === 'note' ? 'Ohne Datum' : ty === 'event' ? 'Noch kein vergangener Termin' : 'Noch nie erledigt')];
   if (planned) metaParts.push(T('{n} geplant', { n: planned }));
   if (ty === 'special') { const nx = nextSpecial(n); metaParts.splice(0, metaParts.length, nx ? `${fmtShort(nx)}, ${countdown(nx)}` : T('Jedes Jahr')); }
   if (ty === 'note' && planned === 0 && lastDone) metaParts.length = 1;
@@ -1142,6 +1308,8 @@ function relLabel(ds) {
   return String(parse(ds).getFullYear());
 }
 
+// Ab 900 px steht der Tag als Fenster rechts neben dem Kalender (siehe style.css)
+const sideSheet = () => matchMedia('(min-width: 900px)').matches;
 async function openDay(ds, keepReturn = false, tab = 'tasks') {
   if (S.rec) stopRec();
   flushDetails();
@@ -1169,7 +1337,7 @@ async function openDay(ds, keepReturn = false, tab = 'tasks') {
   }
   sheetLayer.innerHTML = `
     <div class="backdrop" data-action="close-sheet"></div>
-    <div class="sheet full" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+    <div class="sheet full" role="dialog" aria-modal="${!sideSheet()}" aria-labelledby="sheet-title">
       <div class="grabber" aria-hidden="true"></div>
       <header class="sheet-head">
         <div><p class="sheet-sub">${relLabel(ds)}</p><h2 id="sheet-title">${esc(fmtLong(ds))}</h2></div>
@@ -2238,7 +2406,7 @@ async function saveNoteEdit(id, fd) {
   n.type = ty;
   if (ty === 'special') { if (born) n.born = born; else delete n.born; }
   // Text einer Notiz (auch ohne Datum)
-  if (ty === 'note' && fd.has('ntext')) { const tx = String(fd.get('ntext')).slice(0, DETAILS_MAX); if (tx.trim()) n.text = tx; else delete n.text; }
+  if ((ty === 'note' || n.tpl || n.text) && fd.has('ntext')) { const tx = String(fd.get('ntext')).slice(0, DETAILS_MAX); if (tx.trim()) n.text = tx; else delete n.text; }
   n.color = fd.get('color') || n.color;
   if (fd.get('pause') === 'on' && ty !== 'special') n.pause = true; else delete n.pause;
   let fromToday = false;
@@ -2325,12 +2493,12 @@ function npDirty(keys = null) {
   return [...names].some(k => (!keys || keys.includes(k)) && (was[k] || []).join('|') !== (now[k] || []).join('|'));
 }
 
-function openNotePage({ noteId = null, entryId = null, date = null, type = null, time = null } = {}) {
+function openNotePage({ noteId = null, entryId = null, date = null, type = null, time = null, tpl = null } = {}) {
   flushDetails();
   let e = entryId ? entryById(entryId, noteId) : null;
   if (!e && noteId && noteById(noteId)) e = npDefaultEntry(noteById(noteId));
   const ret = document.activeElement;
-  NP = { noteId: noteId || e?.noteId || null, entryId: e?.id || null, entryDate: e?.date || null, date, time, type: TYPES.includes(type) ? type : 'note', ret, retSel: retSelector(ret) };
+  NP = { noteId: noteId || e?.noteId || null, entryId: e?.id || null, entryDate: e?.date || null, date, time, type: TYPES.includes(type) ? type : 'note', tpl: noteId ? null : tplById(tpl)?.id || null, ret, retSel: retSelector(ret) };
   renderNotePage({ fresh: true });
   pageLayer.hidden = false;
   if (history.state?.hk !== 'page') history.pushState({ hk: 'page' }, '');
@@ -2396,7 +2564,7 @@ function npMetaRow(n, e) {
   }
   return `<div class="np-row np-meta">
     ${e ? npLocBtn(e, n) : `<button type="button" class="btn ghost sm np-loc" data-action="np-loc-none">${ICON.pin}<span>${T('Ort hinzufügen')}</span></button>`}
-    ${series ? shareBtn(`n|${n.id}`) : e ? shareBtn(e.id) : ''}
+    ${series ? shareBtn(`n|${n.id}`) : e ? shareBtn(e.id) : typeOf(n) === 'note' ? shareBtn(`n|${n.id}`) : ''}
   </div>`;
 }
 
@@ -2481,13 +2649,13 @@ function renderNotePage({ fresh = false, newEntry = false } = {}) {
   pageLayer.innerHTML = `<div class="npage" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="np-title" style="--c:${colorOf(n?.color || 'salbei')}">
     <header class="page-head">
       <button class="page-back" data-action="np-close">${ICON.left}<span>${T('Zurück')}</span></button>
-      <h2 id="np-title">${n ? esc(n.title) : T(`Neu: ${TYPE_NAME[NP.type]}`)}</h2>
+      <h2 id="np-title">${n ? esc(n.title) : NP.tpl && tplById(NP.tpl) ? T('Neu: {n}', { n: esc(tplById(NP.tpl).name) }) : T(`Neu: ${TYPE_NAME[NP.type]}`)}</h2>
     </header>
     <div class="np-body">
       ${e ? npEntryHTML(e, n) : ''}
       <section class="np-sec" aria-labelledby="np-n-h">
         <h3 id="np-n-h" class="np-h${n ? '' : ' sr'}">${T(n ? TYPE_NAME[typeOf(n)] : `Neu: ${TYPE_NAME[NP.type]}`)}</h3>
-        <form id="np-form" class="np-card np-form${slim ? ' slim' : ''}" data-submit="np-save" novalidate data-id="${n?.id || ''}">
+        <form id="np-form" class="np-card np-form${slim ? ' slim' : ''}${(n ? n.tpl || n.text : NP.tpl) ? ' tpl-text' : ''}" data-submit="np-save" novalidate data-id="${n?.id || ''}">
           <fieldset class="np-fs"${ro ? ' disabled' : ''}>${noteForm(n, { pause: !n || n.pause || es.some(isRange), below: npMetaRow(n, e), type: n ? null : NP.type })}</fieldset>
           ${ro ? `<p class="help">${T('Diesen Eintrag kann nur {n} ändern.', { n: esc(n.shared.owner || '') })}</p>` : ''}
         </form>
@@ -2516,6 +2684,7 @@ function renderNotePage({ fresh = false, newEntry = false } = {}) {
         </div>
       </section>
       <section class="np-sec np-foot">
+        ${n.shared || typeOf(n) === 'special' ? '' : `<button type="button" class="btn ghost sm" data-action="tpl-from-note" data-id="${n.id}">${ICON_TPL}${T('Als Vorlage speichern')}</button>`}
         <button type="button" class="btn danger sm" data-action="delete-note" data-id="${n.id}">${delNoteLabel(n)}</button>
       </section>` : ''}
     </div>
@@ -2537,6 +2706,22 @@ function renderNotePage({ fresh = false, newEntry = false } = {}) {
   if (!n && !NP.date && (NP.type === 'event' || NP.type === 'special')) f.date.value = todayIso();
   if (!n && NP.type === 'event') { const h = NP.time || nextHour(); f.efrom.value = h.from; f.eto.value = NP.time?.to || ''; f.querySelector('[name=status][value=planned]').checked = true; }
   if (!n && f.date.value && f.rstart) f.rstart.value = f.date.value;
+  // Aus einer Vorlage: Name, Farbe, Zeitraum, Aussetzen und Text sind schon ausgefüllt
+  const tp = !n && NP.tpl ? tplById(NP.tpl) : null;
+  if (tp) {
+    f.title.value = tp.title || tp.name;
+    const c = f.querySelector(`[name=color][value="${tp.color}"]`);
+    if (c) c.checked = true;
+    if (tp.text) f.ntext.value = tp.text;
+    if (tp.pause && f.pause) { f.pause.checked = true; f.pause.dataset.touched = '1'; }
+    if (tp.range) {
+      f.classList.add('fd-open');
+      const k = f.querySelector('[name=kind][value=range]');
+      if (k) { k.checked = true; k.dispatchEvent(new Event('change', { bubbles: true })); }
+      if (!f.date.value) f.date.value = todayIso();
+      if (f.end && !f.end.value) f.end.value = iso(addDays(parse(f.date.value), 1));
+    }
+  }
   freqLabels(f);
   NP.snap = formSnap(f);
   if (draft) restoreForm(f, Object.entries(draft.now).flatMap(([k, vs]) => vs.map(v => [k, v])), draft.keys);
@@ -2599,8 +2784,8 @@ async function saveNotePageNow(f) {
   if (hasTime) { const te = timeError(from, to); if (te) return fail(te, from ? '[name=eto]' : '[name=efrom]'); }
   if (!n) {
     if (NP.pendingLoc && !fd.get('date')) return fail('Der Ort gehört zu einem Termin: Trag unter „Erstes Datum“ ein Datum ein.', '[name=date]');
-    if (NP.pendingShare && !fd.get('date') && !readRecur(fd)) return fail('Zum Teilen braucht die Notiz ein Datum oder eine Wiederholung.', '[name=date]');
-    const { pendingLoc, pendingShare } = NP;
+    if (NP.pendingShare && !fd.get('date') && !readRecur(fd) && newType !== 'note') return fail('Zum Teilen braucht die Notiz ein Datum oder eine Wiederholung.', '[name=date]');
+    const { pendingLoc, pendingShare, tpl } = NP;
     let first = null;
     if (newType === 'special') {
       // Jedes Jahr an diesem Tag
@@ -2618,8 +2803,10 @@ async function saveNotePageNow(f) {
       if (rr && !validTime(rr.time) && firstDay && validTime({ from, to })) rr.time = validTime({ from, to });
       n = await createNote(title, fd.get('color'), rr, fd.get('pause') === 'on', newType);
     }
-    const tx = newType === 'note' ? String(fd.get('ntext') || '').slice(0, DETAILS_MAX) : '';
-    if (tx.trim()) { n.text = tx; await DB.put('notes', n); }
+    const tx = newType === 'note' || tpl ? String(fd.get('ntext') || '').slice(0, DETAILS_MAX) : '';
+    if (tx.trim()) n.text = tx;
+    if (tpl && tplById(tpl)) n.tpl = tpl;
+    if (tx.trim() || n.tpl) await DB.put('notes', n);
     if (fd.get('date') && newType !== 'special') {
       const sp = readSpan(fd);
       const st = newType === 'note' || (newType === 'task' && sp.date < todayIso()) ? fd.get('status') || 'planned' : sp.date < todayIso() ? 'done' : 'planned';
@@ -3090,6 +3277,7 @@ async function exportBackup(media, textOnly = false) {
     app: 'haushalt-kalender', version: 1, exportedAt: new Date().toISOString(),
     profile: { name: p.name, color: p.color },
     ...(p.travel ? { travel: p.travel } : {}),
+    ...(p.tpls?.length ? { tpls: p.tpls } : {}),
     ...(textOnly ? { textOnly: true } : {}),
     notes: S.notes, entries: S.entries, diary: [...S.diary.values()],
   };
@@ -3189,6 +3377,9 @@ async function importBackup(file) {
     await DB.replaceProfileData(p.id, { notes, entries, diary, media });
     // Eingetragene Länder werden zusammengeführt, nicht ersetzt: So geht keins verloren
     if (travelIn) { p.travel = mergeTravel(p.travel, travelIn); await DB.put('profiles', p); }
+    // Vorlagen ebenso: zusammenführen, keine geht verloren
+    const tplsIn = data.tpls || data.profile?.tpls;
+    if (Array.isArray(tplsIn) && tplsIn.length) { p.tpls = mergeTpls(p.tpls, tplsIn); await DB.put('profiles', p); }
   } catch (err) {
     toast(err?.name === 'QuotaExceededError'
       ? 'Wiederherstellen abgebrochen: Der Speicher reicht nicht. Deine bisherigen Daten sind unverändert.'
@@ -4579,15 +4770,14 @@ function formDialog({ title, body, ok, validate }) {
     const form = $('.m-form', modalLayer);
     $('[data-cancel]', form).addEventListener('click', () => closeModal());
     const clearErr = () => { $('.m-error', form).textContent = ''; };
-    form.addEventListener('input', clearErr);
-    form.addEventListener('change', clearErr);
+    form.addEventListener('input', e => { if (e.target.matches('input:not([type=radio]):not([type=checkbox]), textarea')) clearErr(); });
     form.addEventListener('submit', async ev => {
       ev.preventDefault();
       const fd = new FormData(form);
       const errEl = $('.m-error', form);
       const required = [...form.querySelectorAll('[required]')].find(i => !i.value.trim());
       if (required) {
-        const label = required.closest('.field')?.querySelector('span, legend')?.textContent || required.getAttribute('aria-label') || T('das Feld');
+        const label = required.closest('.field')?.querySelector('span, legend')?.textContent || required.labels?.[0]?.textContent || required.getAttribute('aria-label') || T('das Feld');
         errEl.textContent = T('Bitte fülle „{l}“ aus.', { l: label });
         required.focus();
         return;
@@ -5126,6 +5316,8 @@ const actions = {
   'pin-del': () => { S.pinInput = S.pinInput.slice(0, -1); updatePinDots(); },
   'to-profiles': async () => { S.lockTarget = null; S.pinInput = ''; await loadProfiles(); S.screen = 'profiles'; render(); },
   tab: el => {
+    // Der Tag als Fenster gehört zum Kalender: beim Wechsel in einen anderen Bereich schließen
+    if (sheetOpen) closeSheet();
     if (S.view === 'diary') leaveDiaryView();
     // Der Tagebuch-Reiter öffnet immer mit heute
     if (el.dataset.tab === 'diary') S.diaryDay = S.diaryOpenedFor = todayIso();
@@ -5179,11 +5371,13 @@ const actions = {
   'open-day': el => openDay(el.dataset.date),
   'cal-sel': (el, ev) => {
     const ds = el.dataset.date;
-    // Termin antippen: in der Woche sofort, im Monat beim zweiten Tipp auf den gewählten Tag
+    // Termin antippen: in der Woche und am Desktop sofort, im Monat am Handy beim zweiten Tipp auf den gewählten Tag
     const hit = ev?.target.closest?.('[data-eid]');
-    if (hit && (S.calMode === 'week' || (ds === calSel() && S.calPicked))) { openNotePage({ entryId: hit.dataset.eid }); return; }
+    if (hit && (S.calMode === 'week' || sideSheet() || (ds === calSel() && S.calPicked))) { openNotePage({ entryId: hit.dataset.eid }); return; }
     // Erster Tipp wählt den Tag (auch heute), ein zweiter Tipp auf denselben Tag öffnet ihn
     if (ds === calSel() && S.calPicked) { openDay(ds); return; }
+    // Desktop: der Tag steht als Fenster daneben, ein Klick zeigt dort gleich den neuen Tag
+    if (sheetOpen && sideSheet()) { openDay(ds, true, S.dayTab); return; }
     S.calSel = ds;
     S.calPicked = true;
     renderView();
@@ -5211,10 +5405,13 @@ const actions = {
     b?.scrollIntoView({ block: 'nearest', inline: 'center' });
   },
   'plus-pick': el => {
-    const type = el.dataset.type, date = el.dataset.date || null;
+    const date = el.dataset.date || null, t = el.dataset.tpl ? tplById(el.dataset.tpl) : null;
     closeModal();
-    openNotePage({ date, type });
+    openNotePage({ date, type: t ? t.type : el.dataset.type, tpl: t?.id || null });
   },
+  'tpl-manage': () => tplManage(),
+  'tpl-edit': el => tplEdit(el.dataset.id),
+  'tpl-from-note': el => tplFromNote(el.dataset.id),
   'cal-type': el => {
     const h = calHidden(), k = el.dataset.t;
     if (h.has(k)) h.delete(k); else h.add(k);
@@ -5683,11 +5880,11 @@ document.addEventListener('keydown', e => {
   }
   // Reiter im Notizen-Tab: Pfeiltasten, Pos1 und Ende
   const nt = e.target.closest?.('.ntabs [role=tab]');
-  if (nt && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) {
-    const keys = NOTE_TABS.map(x => x[0]), i = keys.indexOf(nt.dataset.t), L = keys.length;
-    const j = e.key === 'Home' ? 0 : e.key === 'End' ? L - 1 : (i + (e.key === 'ArrowRight' ? 1 : L - 1)) % L;
+  if (nt && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key)) {
+    const keys = noteTabs().map(x => x[0]), i = keys.indexOf(nt.dataset.t), L = keys.length;
+    const j = e.key === 'Home' ? 0 : e.key === 'End' ? L - 1 : (i + (e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : L - 1)) % L;
     e.preventDefault();
-    actions['notes-tab']($(`#ntab-${keys[j]}`));
+    actions['notes-tab']($(`#ntab-${CSS.escape(keys[j])}`));
     return;
   }
   // Umschalter im Tag: Pfeiltasten wie bei Reitern üblich

@@ -585,6 +585,12 @@ select:focus { outline: none; border-color: var(--accent); }
 .chips.wide .chip.bar, .chip.bar.w { margin: 0; padding-left: 10px; border-radius: 8px; }
 .chips.wide .chip.bar.planned { border-inline-width: 1.5px; }
 .d-name { flex: 1; display: flex; flex-direction: column; min-width: 0; overflow-wrap: normal; }
+/* Enge Tagesliste (Handy, Fenster): „Geplant“ zeigt schon der leere Kreis, der Name bekommt den Platz */
+#day-tasks { container-type: inline-size; }
+@container (max-width: 440px) {
+  .drow.planned:has(> .check) > .tag { display: none; }
+  .d-name { hyphens: auto; }
+}
 .d-span { display: block; font-size: 12.5px; font-weight: 500; color: var(--muted); margin-top: 1px; }
 .d-date .d-span { display: inline; margin-left: 8px; }
 .kind { margin-bottom: 10px; }
@@ -1813,6 +1819,18 @@ body:has(#modal-layer:not([hidden])) #toast { bottom: auto; top: calc(var(--safe
 .cf-type[aria-pressed="true"] { background: var(--accent-soft); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 60%, transparent); color: var(--ink); }
 .cf-type[aria-pressed="false"] { text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--muted) 60%, transparent); }
 .cf-type svg { width: 13px; height: 13px; }
+.cf-tpl svg { color: var(--c); }
+.nt-gear-l { display: none; }
+/* Desktop: Reiter der Notizen als Seitenleiste */
+@media (min-width: 1000px) {
+  .notes-grid { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 28px; align-items: start; }
+  .notes-grid .ntabs-row { flex-direction: column; align-items: stretch; gap: 8px; margin: 0; position: sticky; top: 12px; }
+  .notes-grid .ntabs-row .ntabs { flex-direction: column; gap: 2px; overflow: visible; margin: 0; padding: 0; -webkit-mask-image: none; mask-image: none; }
+  .notes-grid .ntabs > button { justify-content: flex-start; width: 100%; }
+  .notes-grid .nt-gear { display: flex; flex-direction: row; width: 100%; height: 38px; justify-content: flex-start; gap: 8px; padding: 0 12px; border-radius: 12px; font-size: 13.5px; font-weight: 600; }
+  .notes-grid .nt-gear svg { width: 18px; height: 18px; }
+  .notes-grid .nt-gear-l { display: inline; }
+}
 .hol-sel { min-height: 36px; max-width: 62%; padding: 0 10px; border: 0; border-radius: 10px; background: var(--surface-2); color: var(--ink); font: inherit; font-size: 14px; }
 .hol-help:empty { display: none; }
 .hol-opts[hidden] { display: none; }
@@ -1823,3 +1841,55 @@ body:has(#modal-layer:not([hidden])) #toast { bottom: auto; top: calc(var(--safe
 .day.sel.hol-day:not(.today) .num { color: var(--danger); }
 /* Handy: Arten-Leiste läuft rechts weich aus, damit man sieht, dass man wischen kann */
 @media (max-width: 699px) { .cf-types { mask-image: linear-gradient(to right, #000 82%, transparent); padding-right: 28px; } }
+
+/* ---------- Vorlagen: eigene Reiter, Zahnrad, Plus-Menü ---------- */
+.ntabs-row { display: flex; align-items: center; gap: 4px; margin: 0 -16px 14px 0; }
+.ntabs-row .ntabs { flex: 1; min-width: 0; margin: 0 0 0 -16px; padding-right: 20px; -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 14px, #000 calc(100% - 24px), transparent); mask-image: linear-gradient(90deg, transparent 0, #000 14px, #000 calc(100% - 24px), transparent); }
+.nt-gear { flex: none; width: 40px; height: 40px; color: var(--muted); }
+.nt-gear svg { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.nt-tpl { color: var(--c); }
+.ntabs > button[aria-selected="true"] .nt-tpl { color: inherit; }
+.nt-tpl svg, .pi-tpl svg, .np-foot .btn svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.pi-ic.pi-tpl { color: var(--c); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--c) 55%, transparent); }
+.plus-h { margin: 14px 2px 2px; font: 700 13px/1.2 var(--font); color: var(--muted); }
+/* Eintrag aus einer Vorlage: der Text ist bei jeder Art da */
+.np-form.tpl-text .nt-field { display: flex; }
+.np-foot .btn svg { width: 17px; height: 17px; }
+
+/* Handy: über einer offenen Eintragsseite stehen Hinweise oben, damit sie keine Knöpfe unten verdecken */
+@media (max-width: 899px) {
+  body:has(#page-layer.in) #toast { bottom: auto; top: calc(var(--safe-t) + 10px); transform: translate(-50%, -20px); }
+  body:has(#page-layer.in) #toast.show { transform: translate(-50%, 0); }
+}
+
+/* ---------- Desktop: Tag und Eintrag als Fenster rechts, der Kalender bleibt sichtbar ---------- */
+@media (min-width: 900px) {
+  .sheet.full {
+    left: auto; right: 0; width: 480px; max-width: 100%; opacity: 1; box-shadow: var(--shadow-lg);
+    transform: translateX(100%); transition: transform .32s var(--ease-out);
+  }
+  .in .sheet.full { transform: none; }
+  .sheet.full .sheet-head { padding-left: 20px; }
+  /* Kein Abdunkeln: Ein anderer Tag lässt sich direkt im Kalender antippen */
+  #sheet-layer .backdrop { display: none; }
+  #sheet-layer.in { pointer-events: none; }
+  #sheet-layer .sheet { pointer-events: auto; }
+  /* Eintrag: Fenster rechts über dem leicht abgedunkelten Kalender; ein Klick daneben schließt es */
+  #page-layer { background: rgba(12, 16, 22, 0); transition: background .25s; }
+  #page-layer.in { background: rgba(12, 16, 22, .46); }
+  .npage { left: auto; width: 560px; max-width: 100%; box-shadow: var(--shadow-lg); }
+  .npage .page-head h2 { max-width: 320px; }
+}
+/* Breite Bildschirme: der Kalender rückt zur Seite, statt verdeckt zu werden */
+@media (min-width: 900px) {
+  body.sheet-open #app { padding-right: 480px; }
+  body.sheet-open .tabbar { right: 480px; }
+  /* Das Fenster hat seinen eigenen „Neu“-Knopf */
+  body.sheet-open #fab-slot .fab { display: none; }
+  /* Die Tagesvorschau steht dann schon im Fenster: der Kalender bekommt die ganze Breite */
+  body.sheet-open .cal-split { grid-template-columns: minmax(0, 1fr); }
+  body.sheet-open .agenda { display: none; }
+  /* Hinweise erscheinen mittig über dem Kalender, nicht auf dem Fenster */
+  body.sheet-open #toast { left: calc((100% - 480px) / 2); }
+  body:has(#page-layer.in) #toast { left: calc((100% - 560px) / 2); }
+}
