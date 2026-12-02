@@ -281,6 +281,12 @@ h1, h2, h3, p { margin: 0; }
 .chips.wide .chip { height: 26px; font-size: 13px; padding: 0 10px; border-radius: 8px; max-width: 100%; }
 .wempty { color: var(--muted); font-size: 14px; padding-top: 4px; }
 .wdiary { display: flex; align-items: baseline; gap: 8px; color: var(--ink-2); font-size: 14px; }
+/* Lange Namen und Tagebuchtexte dürfen die Woche nicht breiter als den Bildschirm machen */
+.wrow { min-width: 0; max-width: 100%; }
+.wcontent { white-space: normal; overflow-wrap: anywhere; }
+.chips.wide { max-width: 100%; }
+.chips.wide .chip { overflow: hidden; }
+.chips.wide .chip-t { min-width: 0; flex: 0 1 auto; }
 .wdiary .dot { transform: translateY(-1px); }
 
 @media (min-width: 700px) {
@@ -450,6 +456,13 @@ textarea { resize: vertical; min-height: 120px; line-height: 1.5; display: block
 .m-form .m-title { margin-bottom: 0; }
 .m-error { color: var(--danger); font-size: 14px; font-weight: 600; min-height: 0; }
 .m-error:empty { display: none; }
+.m-form .f-err { margin-top: -6px; }
+/* Fokussierte Felder nicht hinter der Knopfleiste unten */
+.m-form :is(input, textarea, select) { scroll-margin-bottom: 96px; }
+.m-discard { position: sticky; top: -1px; z-index: 2; margin: -4px -4px 12px; padding: 12px; border-radius: var(--r-md, 12px); background: var(--surface, #fff); box-shadow: 0 2px 12px rgb(0 0 0 / .12); display: grid; gap: 8px; font-weight: 600; }
+.m-discard .m-actions { margin: 0; }
+html { scrollbar-gutter: stable; }
+.m-form [aria-invalid="true"] { border-color: var(--danger); box-shadow: 0 0 0 1px var(--danger); }
 .m-actions { display: flex; gap: 10px; justify-content: flex-end; flex-wrap: wrap; }
 .help { font-size: 13.5px; color: var(--muted); }
 .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
@@ -521,7 +534,7 @@ body.sheet-open #toast.show { transform: translate(-50%, 0); }
 .field.choice input { margin: 3px 0 0; accent-color: var(--accent); width: 18px; height: 18px; flex: none; }
 .field.choice span { display: flex; flex-direction: column; gap: 2px; }
 .field.choice small { color: var(--muted); font-size: 13px; }
-body.privacy #app, body.privacy #sheet-layer, body.privacy #page-layer, body.privacy #modal-layer { filter: blur(28px); }
+body.privacy #app, body.privacy #sheet-layer, body.privacy #page-layer, body.privacy #modal-layer, body.privacy #toast { filter: blur(28px); }
 
 /* ---------- Wiederholungen ---------- */
 
@@ -940,7 +953,7 @@ button.d-title { background: none; border: 0; padding: 6px 0; text-align: left; 
 .sheet:has(#pane-plan:not([hidden])) { height: 92dvh; }
 .recur .row { align-items: flex-end; }
 
-/* Handy: der Tag füllt den ganzen Bildschirm. Zurück zum Kalender nur über das X. */
+/* Handy: der Tag füllt den ganzen Bildschirm. Zurück zum Kalender über das X oder mit einem Wisch nach unten. */
 @media (max-width: 699px), (pointer: coarse) and (max-height: 500px) {
   .sheet, .sheet:has(#pane-plan:not([hidden])) {
     top: 0; height: 100dvh; max-height: none; border-radius: 0; box-shadow: none;
@@ -951,9 +964,10 @@ button.d-title { background: none; border: 0; padding: 6px 0; text-align: left; 
   #sheet-layer .backdrop { pointer-events: none; }
   /* Der Stundenplan nutzt die freie Höhe, statt nach 8 Stunden zu enden */
   .dp-scroll { max-height: calc(100dvh - var(--safe-t) - 330px); min-height: 264px; }
-  /* Der Kalender dahinter scrollt nicht mit (iOS ignoriert overflow: hidden am body) */
-  body.sheet-open { position: fixed; left: 0; right: 0; overflow: hidden; }
 }
+/* Hinter Seite, Dialog und Tag scrollt nichts mit (bgLock in app.js). iOS ignoriert overflow: hidden am body, besonders mit Tastatur. */
+html.bg-lock body { position: fixed; left: 0; right: 0; overflow: hidden; }
+.modal { overscroll-behavior: contain; }
 .drow.flash { animation: rowflash 1.6s ease-out; }
 @keyframes rowflash { 0%, 40% { background: var(--accent-soft); } 100% { background: transparent; } }
 @media (prefers-reduced-motion: reduce) { .drow.flash { animation: none; background: var(--accent-soft); } }
@@ -1113,6 +1127,7 @@ body.tap-guard > :not(#modal-layer):not(#toast) { pointer-events: none; }
 .legal-link { color: var(--muted); text-decoration: underline; text-underline-offset: 3px; }
 .legal-link:hover { color: var(--ink-2); }
 .fineprint.legal-link { margin-top: 0; padding-top: 10px; }
+.fineprint.code-hint { margin-top: -2px; padding-top: 0; margin-bottom: 4px; }
 .menu-legal { display: block; text-align: center; font-size: 13px; padding: 4px 0 12px; }
 
 /* Profilmenü: Griff als Hinweis, dass man es nach unten wegwischen kann (nur auf Touch-Geräten) */
@@ -1474,7 +1489,7 @@ input:focus, textarea:focus, select:focus { background-color: var(--surface); bo
 .wrow.sel.today { box-shadow: inset 3px 0 0 var(--accent-fill); }
 
 /* Liste des gewählten Tages unter dem Monat; ab Tabletbreite daneben */
-.cal-split { display: grid; gap: 14px; }
+.cal-split { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); }
 @media (min-width: 1000px) {
   .cal-split { grid-template-columns: minmax(0, 1fr) 320px; align-items: start; }
   .agenda { position: sticky; top: 12px; }
@@ -1847,8 +1862,8 @@ body:has(#modal-layer:not([hidden])) #toast { bottom: auto; top: calc(var(--safe
 /* ---------- Feiertage, Arten im Kalender, Punkte im Monat ---------- */
 .d-top { display: flex; align-items: center; gap: 4px; min-width: 0; }
 /* Feiertag: Zahl auf hellem grünem Balken statt eigener Spur. Anlässe nur mit grünem Rand. */
-.day.hol-day:not(.today):not(.sel) .num, .wrow.hol-day:not(.today):not(.sel) .wn, .hol-num { background: color-mix(in srgb, var(--accent) 20%, var(--surface)); color: var(--ink); }
-.day.hol-opt:not(.today):not(.sel) .num, .wrow.hol-opt:not(.today):not(.sel) .wn, .hol-num.opt { background: transparent; box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 45%, transparent); color: var(--ink); }
+.day.hol-day:not(.today):not(.sel) .num, .wrow.hol-day:not(.today):not(.sel) .wn, .wg-day.hol-day:not(.today) .wn, .hol-num { background: color-mix(in srgb, var(--accent) 20%, var(--surface)); color: var(--ink); }
+.day.hol-opt:not(.today):not(.sel) .num, .wrow.hol-opt:not(.today):not(.sel) .wn, .wg-day.hol-opt:not(.today) .wn, .hol-num.opt { background: transparent; box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 45%, transparent); color: var(--ink); }
 .day.hol-day .num, .day.hol-opt .num { min-width: 34px; justify-content: center; }
 .day.out.hol-day:not(.today):not(.sel) .num, .day.out.hol-opt:not(.today):not(.sel) .num { opacity: .6; }
 .lg-hol { display: inline-flex; align-items: center; gap: 6px; }
@@ -1955,3 +1970,50 @@ body:has(#modal-layer:not([hidden])) #toast { bottom: auto; top: calc(var(--safe
   body.sheet-open #toast { left: calc((100% - 480px) / 2); }
   body:has(#page-layer.in) #toast { left: calc((100% - 560px) / 2); }
 }
+/* Löschen in einer Serie: Auswahl untereinander, wie bei Apple/Google */
+.m-actions.series-acts { flex-direction: column; align-items: stretch; }
+.m-actions.series-acts .btn { width: 100%; justify-content: center; }
+
+/* ---------- Desktop (ab 900px): „+ Neu“, Woche als Stundenraster, Ziehen & Ablegen ---------- */
+.cal-new { display: none; }
+@media (min-width: 900px) {
+  .cal-new { display: inline-flex; }
+  .fab.cal-fab { display: none; }
+  .view:has(.fab.cal-fab) { padding-bottom: calc(var(--tabbar-h) + var(--safe-b) + 16px); }
+}
+.wgrid { display: flex; flex-direction: column; border-top: 1px solid var(--line); }
+.wg-row { display: grid; grid-template-columns: 56px repeat(7, minmax(0, 1fr)); }
+.wg-gut { font-size: 11px; color: var(--muted); text-align: right; padding: 6px 8px 0 0; }
+.wg-head { border-bottom: 1px solid var(--line); }
+.wg-day { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 8px 4px; border-radius: 10px; position: relative; }
+.wg-day:hover { background: color-mix(in srgb, var(--surface-2) 55%, transparent); }
+.wg-day.sel { background: var(--accent-soft); }
+.wg-day .wn { width: 34px; height: 34px; font-size: 18px; }
+.wg-day.today .wn { background: var(--accent-fill); color: var(--accent-ink); }
+.wg-all { border-bottom: 1px solid var(--line-strong); min-height: 34px; }
+.wg-all .wg-gut { align-self: center; padding-top: 0; }
+.wg-allc { border-left: 1px solid var(--line); padding: 4px; min-width: 0; cursor: default; }
+.wg-allc .chips { display: flex; flex-direction: column; gap: 3px; }
+.wg-allc .chip { max-width: 100%; }
+.wg-allc.sel, .wg-col.sel { background-color: color-mix(in srgb, var(--accent-soft) 30%, transparent); }
+.wg-scroll { overflow-y: auto; overscroll-behavior: contain; height: clamp(320px, calc(100dvh - 330px), 900px); }
+.wg-body { position: relative; height: calc(24 * var(--hpx)); }
+.wg-hours { position: relative; padding: 0; }
+.wg-hours span { position: absolute; right: 8px; transform: translateY(-50%); font-variant-numeric: tabular-nums; }
+.wg-col { position: relative; border-left: 1px solid var(--line); background-image: repeating-linear-gradient(to bottom, var(--line) 0 1px, transparent 1px var(--hpx)); }
+.wg-now { position: absolute; left: 0; right: 0; height: 2px; background: var(--danger); z-index: 3; pointer-events: none; }
+.wg-now::before { content: ""; position: absolute; left: -4px; top: -3px; width: 8px; height: 8px; border-radius: 50%; background: var(--danger); }
+.wg-ev { position: absolute; z-index: 1; display: flex; flex-direction: column; gap: 1px; padding: 2px 6px; overflow: hidden; border-radius: 6px; text-align: left; font-size: 12px; line-height: 1.15; color: var(--ink); background: color-mix(in srgb, var(--c) 20%, var(--surface)); box-shadow: inset 3px 0 0 var(--c), inset 0 0 0 1px color-mix(in srgb, var(--c) 55%, transparent); margin-left: 2px; }
+.wg-ev:hover { background: color-mix(in srgb, var(--c) 30%, var(--surface)); z-index: 2; }
+.wg-ev b { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wg-ev small { font-size: 11px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.wg-ev.short { flex-direction: row; align-items: center; gap: 6px; padding-block: 0; }
+.wg-ev.done { opacity: .7; }
+.wg-ev.done b { text-decoration: line-through; }
+@media (pointer: fine) {
+  #cal-body [data-eid] { cursor: grab; }
+  body.dnd, body.dnd * { cursor: grabbing !important; user-select: none; -webkit-user-select: none; }
+}
+.dnd-src { opacity: .35; }
+.dnd-ghost { position: fixed; z-index: 1000; pointer-events: none; margin: 0; opacity: .92; box-shadow: 0 8px 24px rgba(0,0,0,.18); }
+.dnd-over { outline: 2px dashed var(--accent); outline-offset: -2px; background-color: color-mix(in srgb, var(--accent-soft) 70%, transparent); }
