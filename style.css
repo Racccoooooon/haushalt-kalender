@@ -217,6 +217,8 @@ h1, h2, h3, p { margin: 0; }
 }
 .cal-title small { font-size: 15px; font-weight: 500; color: var(--muted); margin-top: 6px; }
 .cal-tools { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+/* Monat, Woche, Heute und die Pfeile passen am Handy in eine Zeile */
+@media (max-width: 420px) { .cal-tools { gap: 4px; } .cal-tools .seg > button { padding: 0 11px; } .cal-tools .today-btn { margin-right: 0; } }
 .cal-nav { display: flex; align-items: center; gap: 2px; }
 
 .month { background: var(--surface); border-radius: var(--r-lg); box-shadow: var(--shadow); overflow: hidden; }

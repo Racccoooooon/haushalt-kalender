@@ -827,6 +827,7 @@ function calendarHTML() {
         <div class="seg" role="group" aria-label="${T('Ansicht')}">
           <button data-action="cal-mode" data-mode="month" aria-pressed="${S.calMode === 'month'}">${T('Monat')}</button>
           <button data-action="cal-mode" data-mode="week" aria-pressed="${S.calMode === 'week'}">${T('Woche')}</button>
+          <button data-action="cal-open-today" aria-label="${T('Heute öffnen, {d}', { d: esc(fmtLong(todayIso())) })}">${T('Heute')}</button>
         </div>
         <div class="cal-nav">
           ${todayBtn()}
@@ -5384,6 +5385,8 @@ const actions = {
   },
   'cal-prev': () => { shiftCal(-1); animateCal(-1); },
   'cal-next': () => { shiftCal(1); animateCal(1); },
+  // Direkt in die Tagesansicht von heute; der Kalender dahinter springt mit
+  'cal-open-today': () => { S.cursor = new Date(); S.pick = null; renderView(); openDay(todayIso()); },
   'cal-today': () => { S.cursor = new Date(); S.pick = null; renderView(); animateCal(0); },
   'cal-pick': () => {
     if (S.pick) { closePicker(true); return; }

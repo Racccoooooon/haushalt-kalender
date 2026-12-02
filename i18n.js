@@ -217,6 +217,7 @@ const EN = {
  "Hauptstadt noch nicht": "Capital not yet",
  "Hauptstädte": "Capitals",
  "Heute": "Today",
+ "Heute öffnen, {d}": "Open today, {d}",
  "Hier war ich": "I’ve been here",
  "Himmel": "Sky",
  "Hinweis zu Standorten": "About locations",
