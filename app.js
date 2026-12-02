@@ -4840,6 +4840,36 @@ function toastAct(msg, label, fn) {
   toastTimer = setTimeout(() => el.classList.remove('show'), 9000);
 }
 
+// Meldung wegwischen (seitlich oder vom Rand weg): sie verschwindet, die Aktion gilt dann als bestätigt
+(() => {
+  const el = $('#toast');
+  let p = null;
+  el.addEventListener('pointerdown', e => {
+    if (!el.classList.contains('show') || e.target.closest('button')) return;
+    p = { id: e.pointerId, x: e.clientX, y: e.clientY, dx: 0, dy: 0 };
+    el.setPointerCapture?.(e.pointerId);
+    el.style.transition = 'none';
+  });
+  el.addEventListener('pointermove', e => {
+    if (!p || e.pointerId !== p.id) return;
+    p.dx = e.clientX - p.x; p.dy = e.clientY - p.y;
+    const ax = Math.abs(p.dx) > Math.abs(p.dy);
+    el.style.transform = ax ? `translate(calc(-50% + ${p.dx}px), 0)` : `translate(-50%, ${p.dy}px)`;
+    el.style.opacity = String(Math.max(.2, 1 - Math.max(Math.abs(p.dx), Math.abs(p.dy)) / 160));
+  });
+  const end = e => {
+    if (!p || e.pointerId !== p.id) return;
+    const { dx, dy } = p; p = null;
+    el.style.transition = ''; el.style.transform = ''; el.style.opacity = '';
+    if (Math.abs(dx) < 50 && Math.abs(dy) < 28) return;
+    clearTimeout(toastTimer);
+    el.classList.remove('show');
+    flushToastLater();
+  };
+  el.addEventListener('pointerup', end);
+  el.addEventListener('pointercancel', end);
+})();
+
 /* ---------- Kalender-Navigation ---------- */
 
 function shiftCal(dir) {

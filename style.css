@@ -488,7 +488,7 @@ textarea { resize: vertical; min-height: 120px; line-height: 1.5; display: block
   font-size: 14.5px; font-weight: 500; box-shadow: var(--shadow-lg); transition: opacity .2s, transform .2s;
 }
 #toast:not(:has(button)) { padding-right: 16px; }
-#toast.show { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
+#toast.show { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; touch-action: none; user-select: none; -webkit-user-select: none; }
 .toast-undo { color: var(--toast-accent); font-weight: 700; padding: 8px 10px; border-radius: 10px; white-space: nowrap; }
 body.sheet-open #toast { bottom: auto; top: calc(var(--safe-t) + 86px); transform: translate(-50%, -20px); }
 body.sheet-open #toast.show { transform: translate(-50%, 0); }
@@ -1858,7 +1858,7 @@ body:has(#modal-layer:not([hidden])) #toast { bottom: auto; top: calc(var(--safe
 
 /* Handy: über einer offenen Eintragsseite stehen Hinweise oben, damit sie keine Knöpfe unten verdecken */
 @media (max-width: 899px) {
-  body:has(#page-layer.in) #toast { bottom: auto; top: calc(var(--safe-t) + 10px); transform: translate(-50%, -20px); }
+  body:has(#page-layer.in) #toast { bottom: auto; top: calc(var(--safe-t) + 64px); transform: translate(-50%, -20px); }
   body:has(#page-layer.in) #toast.show { transform: translate(-50%, 0); }
 }
 
