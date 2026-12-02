@@ -1842,9 +1842,15 @@ body:has(#modal-layer:not([hidden])) #toast { bottom: auto; top: calc(var(--safe
 
 /* ---------- Feiertage, Arten im Kalender, Punkte im Monat ---------- */
 .d-top { display: flex; align-items: center; gap: 4px; min-width: 0; }
-.day.hol-day:not(.today) .num, .wrow.hol-day:not(.today) .wn { color: var(--danger); }
-.hol-n, .dots { display: none; }
-.hol-n svg, .hol-ic svg, .cf-type svg, .chip.hol .chip-ic svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+/* Feiertag: Zahl auf hellem grünem Balken statt eigener Spur. Anlässe nur mit grünem Rand. */
+.day.hol-day:not(.today):not(.sel) .num, .wrow.hol-day:not(.today):not(.sel) .wn, .hol-num { background: color-mix(in srgb, var(--accent) 20%, var(--surface)); color: var(--ink); }
+.day.hol-opt:not(.today):not(.sel) .num, .wrow.hol-opt:not(.today):not(.sel) .wn, .hol-num.opt { background: transparent; box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 45%, transparent); color: var(--ink); }
+.day.hol-day .num, .day.hol-opt .num { min-width: 34px; justify-content: center; }
+.day.out.hol-day:not(.today):not(.sel) .num, .day.out.hol-opt:not(.today):not(.sel) .num { opacity: .6; }
+.lg-hol { display: inline-flex; align-items: center; gap: 6px; }
+.hol-num { display: inline-grid; place-items: center; min-width: 28px; height: 20px; border-radius: 999px; font: 600 12px/1 var(--font-round); font-style: normal; }
+.dots { display: none; }
+.hol-ic svg, .cf-type svg, .chip.hol .chip-ic svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 /* Handy: Punkte statt Namen, Feiertag als Punkt unter der Zahl */
 @media (max-width: 699px) {
   .mgrid .chips > .chip:not(.bar):not(.gap), .mgrid .chips > .more { display: none; }
@@ -1852,19 +1858,15 @@ body:has(#modal-layer:not([hidden])) #toast { bottom: auto; top: calc(var(--safe
   .dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--c); }
   .dots i.od { background: var(--danger); }
   .dots b { font-size: 10px; font-weight: 600; color: var(--muted); line-height: 1; }
-  .hol-n { display: block; position: absolute; top: 32px; left: 15px; width: 4px; height: 4px; border-radius: 50%; background: var(--muted); }
-  .hol-n.legal { background: var(--danger); }
-  .hol-n > * { display: none; }
 }
-/* Groß: Name in einer eigenen Spur oben im Tag, nur umrandet. Auf dem Handy reicht der Punkt. */
-@media (max-width: 699px) { .mgrid .chip.hol-lane { display: none; } }
 .chip.hol { background: transparent; color: var(--muted); box-shadow: inset 0 0 0 1px var(--line); gap: 4px; }
-.chip.hol.legal { color: var(--danger); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--danger) 45%, transparent); }
+.chip.hol.legal { color: var(--ink); background: color-mix(in srgb, var(--accent) 20%, var(--surface)); box-shadow: none; }
+.chip.hol:not(.legal) { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 45%, transparent); }
 .chip.hol .chip-ic svg { width: 11px; height: 11px; }
 .ag-row.hol-row, .drow.hol-row { gap: 8px; min-height: 46px; padding-block: 6px; color: var(--ink-2); }
 .hol-ic { width: 44px; flex: none; display: grid; place-items: center; color: var(--muted); }
 .hol-ic svg { width: 18px; height: 18px; }
-.hol-row.legal .hol-ic { color: var(--danger); }
+.hol-row.legal .hol-ic { color: var(--accent); }
 .hol-t { display: flex; flex-direction: column; gap: 2px; font-weight: 600; min-width: 0; }
 .hol-t small { font-weight: 500; color: var(--muted); font-size: 12.5px; }
 .ag-hol + .ag-list { border-top: 1px solid var(--line); }
@@ -1895,7 +1897,6 @@ body:has(#modal-layer:not([hidden])) #toast { bottom: auto; top: calc(var(--safe
 .hol-opts:disabled { opacity: .45; }
 .hol-sel { appearance: none; padding-right: 30px; background: var(--surface-2) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5l3 3 3-3' fill='none' stroke='%23888' stroke-width='1.6'/%3E%3C/svg%3E") no-repeat right 10px center / 12px; }
 .rep-ic { flex: none; }
-.day.sel.hol-day:not(.today) .num { color: var(--danger); }
 /* Handy: Arten-Leiste läuft rechts weich aus, damit man sieht, dass man wischen kann */
 @media (max-width: 699px) { .cf-types { mask-image: linear-gradient(to right, #000 82%, transparent); padding-right: 28px; } }
 

@@ -817,8 +817,6 @@ function calendarHTML() {
     : [iso(days[0]), iso(days[6]), T('vom {a} bis {b}', { a: days[0].toLocaleDateString(LOC(), { day: 'numeric', month: 'short' }), b: days[6].toLocaleDateString(LOC(), { day: 'numeric', month: 'short' }) })];
   const rowLanes = [];
   for (let i = 0; i < days.length; i += 7) rowLanes.push(rangeLanes(days.slice(i, i + 7)));
-  // Feiertage bekommen oben eine eigene Spur, wenn die Kalenderzeile einen hat: So bleiben die Balken auf einer Höhe
-  const rowHol = rowLanes.map((_, r) => days.slice(r * 7, r * 7 + 7).some(d => calHols(iso(d)).length));
   const head = `
     <div class="cal-head">
       <h1 class="cal-title"><button class="cal-pick-btn" data-action="cal-pick" aria-expanded="${!!S.pick}" aria-controls="cal-picker" aria-label="${esc(title)} ${esc(sub)}. ${T('Datum wählen')}"><span>${esc(title)}</span><small>${esc(sub)}<svg class="caret" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5l3 3 3-3"/></svg></small></button></h1>
@@ -872,18 +870,17 @@ function calendarHTML() {
           // Überfälliges zuerst, damit es nicht hinter „+n“ verschwindet
           const singles = groupSame(list.filter(e => !isRange(e)).sort((a, b) => specialFirst(a, b) || isOverdue(b) - isOverdue(a) || byTime(a, b)));
           const hiddenRanges = list.filter(e => isRange(e) && lanes.lane.get(e.id) >= MAXC).length;
-          const hl = rowHol[Math.floor(idx / 7)];
-          const room = Math.max(0, MAXC - slots.length - (hl ? 1 : 0));
+          const room = Math.max(0, MAXC - slots.length);
           const more = singles.length - room + hiddenRanges;
           const hol = calHols(ds), legal = hol.some(h => h.legal);
-          const cls = ['day', d.getMonth() !== c.getMonth() && 'out', ds === today && 'today', ds === calSel() && 'sel', list.some(isOverdue) && 'has-overdue', legal && 'hol-day'].filter(Boolean).join(' ');
+          const cls = ['day', d.getMonth() !== c.getMonth() && 'out', ds === today && 'today', ds === calSel() && 'sel', list.some(isOverdue) && 'has-overdue', hol.length && (legal ? 'hol-day' : 'hol-opt')].filter(Boolean).join(' ');
           // Handy: pro Eintrag ein Punkt in der Notizfarbe (höchstens 3, dann „+n“). Groß: Chips mit Uhrzeit.
           const one = list.filter(e => !isRange(e)).sort((a, b) => specialFirst(a, b) || isOverdue(b) - isOverdue(a) || byTime(a, b));
           const dmore = one.length - 3 + hiddenRanges;
           const dots = one.length || hiddenRanges ? `<span class="dots" aria-hidden="true">${one.slice(0, 3).map(e => `<i class="${isOverdue(e) ? 'od' : ''}" style="--c:${colorOf(noteById(e.noteId).color)}"></i>`).join('')}${dmore > 0 ? `<b>+${dmore}</b>` : ''}</span>` : '';
           return `<button class="${cls}" data-action="cal-sel" data-date="${ds}" aria-pressed="${ds === calSel()}" aria-label="${label(ds, list)}">
-            <span class="d-top"><span class="num">${d.getDate()}${hasDiary(ds) ? '<i class="dot"></i>' : ''}</span>${hol.length ? `<span class="hol-n${legal ? ' legal' : ''}">${ICON_HOL}<span>${esc(holNames(hol))}</span></span>` : ''}</span>
-            <span class="chips">${hl ? (hol.length ? holChip({ name: holName(hol[0]), legal, raw: true, more: hol.length - 1 }).replace('chip hol', 'chip hol hol-lane') : '<span class="chip gap hol-lane" aria-hidden="true"></span>') : ''}${slots.join('')}${singles.slice(0, room).map(g => chip(g.e, { count: g.count, clock: true })).join('')}${more > 0 ? `<span class="more">+${more}</span>` : ''}${dots}</span>
+            <span class="d-top"><span class="num">${d.getDate()}${hasDiary(ds) ? '<i class="dot"></i>' : ''}</span></span>
+            <span class="chips">${slots.join('')}${singles.slice(0, room).map(g => chip(g.e, { count: g.count, clock: true })).join('')}${more > 0 ? `<span class="more">+${more}</span>` : ''}${dots}</span>
           </button>`;
         }).join('')}</div>
       </div>`;
@@ -900,7 +897,7 @@ function calendarHTML() {
       const hol = calHols(ds);
       const di = S.diary.get(ds);
       const text = diaryHidden() ? '' : (di?.text || '').trim();
-      const cls = ['wrow', ds === today && 'today', ds === calSel() && 'sel', hol.some(h => h.legal) && 'hol-day'].filter(Boolean).join(' ');
+      const cls = ['wrow', ds === today && 'today', ds === calSel() && 'sel', hol.length && (hol.some(h => h.legal) ? 'hol-day' : 'hol-opt')].filter(Boolean).join(' ');
       return `<button class="${cls}" data-action="cal-sel" data-date="${ds}" aria-pressed="${ds === calSel()}" aria-label="${label(ds, list)}">
         <span class="wdate"><span class="wd">${d.toLocaleDateString(LOC(), { weekday: 'short' }).replace('.', '')}</span><span class="wn">${d.getDate()}</span></span>
         <span class="wcontent">
@@ -919,7 +916,7 @@ function calendarHTML() {
       ${S.notes.some(n => typeOf(n) === 'event') || S.entries.some(isRange) ? `<span><span class="chip done past" style="--c:var(--accent)"><span class="chip-t">${T('Vorbei')}</span></span></span>` : ''}
       ${S.notes.some(n => n.recur) ? `<span><span class="chip missed"><span class="chip-t">${T('Verpasst')}</span></span></span>` : ''}
       ${S.notes.some(n => typeOf(n) === 'special') ? `<span><span class="chip special planned" style="--c:var(--accent)"><span class="chip-ic">${ICON_GIFT}</span><span class="chip-t">${T('Besonderer Tag')}</span></span></span>` : ''}
-      ${holCfg().off || calHidden().has('hol') ? '' : `<span><span class="chip hol legal"><span class="chip-ic">${ICON_HOL}</span><span class="chip-t">${T('Feiertag')}</span></span></span>`}
+      ${holCfg().off || calHidden().has('hol') ? '' : `<span class="lg-hol"><i class="hol-num">1</i>${T('Feiertag')}</span>${holCfg().legal ? '' : `<span class="lg-hol"><i class="hol-num opt">1</i>${T('Anlass')}</span>`}`}
       ${S.entries.some(isRange) ? `<span><span class="chip bar planned s e lg-bar" style="--c:var(--accent)"><span class="chip-t">${T('Zeitraum')}</span></span></span>` : ''}
       <span class="lg-dot"><i class="dot"></i>${T('Tagebuch')}</span>
     </div>`;
