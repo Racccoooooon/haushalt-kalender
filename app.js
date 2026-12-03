@@ -218,6 +218,12 @@ function setSkip(n, date, on) {
 const occursNote = (n, ds) => { const r = ruleFor(n, ds); return !!r && occurs(r, ds); };
 const firstStart = n => [n.recur, ...(n.recurPast || [])].filter(Boolean).reduce((m, r) => (r.start < m ? r.start : m), '9999');
 const lastUntil = n => (n.recur ? n.recur.until : null);
+// Erster Tag der ganzen Folge (auch aus früheren Abschnitten der Regel)
+const seriesFirst = n => {
+  const st = firstStart(n);
+  if (st === '9999') return null;
+  return occursRaw(ruleFor(n, st), st) ? st : nextOccNote(n, st);
+};
 
 // Übersprungene Termine zählen hier mit: Ein übersprungener Termin ist erledigt, kein Grund, den vorigen wieder rot zu zeigen.
 function nextOccNote(n, afterDs, limit = 800) {
@@ -325,6 +331,7 @@ const ICON_FILTER = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h1
 const ICON_REPEAT = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 3.5 20 6.5l-3 3"/><path d="M4 12v-1.5a4 4 0 0 1 4-4h12M7 20.5l-3-3 3-3"/><path d="M20 12v1.5a4 4 0 0 1-4 4H4"/></svg>';
 
 const ICON = {
+  video: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6.5" width="12.5" height="11" rx="2.5"/><path d="m15.5 10.5 5-3v9l-5-3"/></svg>',
   bell: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 16.5V11a5.5 5.5 0 0 1 11 0v5.5l1.5 2H5l1.5-2ZM10 20.5a2.2 2.2 0 0 0 4 0"/></svg>',
   trash: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 7h15M9.5 7V4.75h5V7M6.5 7l.9 12.25c.07.98.9 1.75 1.88 1.75h5.44c.98 0 1.8-.77 1.88-1.75L17.5 7M10 11v6M14 11v6"/></svg>',
   cal: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>',
@@ -968,6 +975,7 @@ function agendaHTML() {
       <button class="ag-main" data-action="ag-edit" data-id="${e.id}" aria-label="${T('{n} bearbeiten', { n: esc(n.title) + (t ? `, ${fmtTime(t)}` : '') })}">
         <i class="sw" aria-hidden="true"></i><span class="ag-name">${esc(n.title)}<small>${esc(meta)}</small></span>${detailsBadge(e)}<span class="ag-chev" aria-hidden="true">${ICON.right}</span>
       </button>
+      ${joinBtn(n)}
     </li>`;
   }).join('');
   return `<section class="agenda" aria-labelledby="ag-title">
@@ -1443,6 +1451,7 @@ function renderDayTasksInner(el) {
         ${checkBtn(e, `${esc(n.title)}: `)}
         <button class="d-title" data-action="entry-edit" data-id="${e.id}" aria-label="${T('{n} bearbeiten', { n: esc(n.title) + (t ? `, ${fmtTime(t)}` : '') })}"><i class="sw"></i><span class="d-name">${t ? `<span class="d-time">${fmtTime(t)}</span>` : ''}${esc(n.title)}${isRange(e) ? `<small class="d-span">${fmtSpan(e)}, ${T('Tag {a} von {b}', { a: dayDiff(ds, e.date) + 1, b: spanDays(e) })}${n.pause ? T(' · Wiederholungen pausiert') : ''}</small>` : ''}${locLine(e.loc)}</span>${detailsBadge(e)}${repE(n, e) ? `<span class="rep-ic" title="${T('Wiederkehrend')}">${ICON_REPEAT}<span class="sr">${T('wiederkehrend')}</span></span>` : ''}</button>
         <span class="tag">${statusLabel(e)}</span>
+        ${joinBtn(n)}
         ${e.virtual ? '' : locBtn(e, n.title)}
         <button class="icon-btn sm" data-action="delete-entry" data-id="${e.id}" aria-label="${T(e.virtual ? '{n}: diesen Termin überspringen' : isRange(e) ? '{n}: ganzen Zeitraum löschen' : '{n} von diesem Tag entfernen', { n: esc(n.title) })}" title="${T(e.virtual ? 'Überspringen' : isRange(e) ? 'Ganzen Zeitraum löschen' : 'Von diesem Tag entfernen')}" data-kind="${e.virtual ? 'skip' : 'del'}">${e.virtual ? `<span class="skip-t">${T('Überspringen')}</span>` : ICON.trash}</button>
       </li>${detailsPreview(e) ? `<li class="d-prev" style="--c:${colorOf(n.color)}">${detailsPreview(e)}</li>` : ''}`;
@@ -2367,6 +2376,7 @@ function noteForm(n, { pause = true, below = '', type = null } = {}) {
     ${typeSeg(ty, !n)}
     ${firstDate}
     ${below}
+    <div class="field only-event link-field"><label for="np-link">${T('Online-Meeting (optional)')}</label><div class="link-row"><input id="np-link" name="nlink" type="url" inputmode="url" autocomplete="off" maxlength="500" value="${esc(n?.link || '')}" placeholder="${esc(T('Link, z. B. von Teams oder BigBlueButton'))}"${n?.shared ? ' readonly' : ''}>${n?.link ? `<a class="btn soft sm" href="${esc(n.link)}" target="_blank" rel="noopener noreferrer">${ICON.video}${T('Beitreten')}</a>` : ''}</div><small class="help">${T(n?.shared ? 'Den Link legt fest, wer den Termin geteilt hat.' : 'Wird beim Teilen mitgeschickt.')}</small></div>
     ${n ? '' : `<p class="help type-help">${TYPES.map(k => `<span class="only-${k}">${T(TYPE_HELP[k])}</span>`).join('')}</p>`}
     ${n && !n.shared ? `<label class="field only-special"><span>${T('Datum')}</span><input type="date" name="sdate" value="${esc(n.recur?.freq === 'yearly' ? n.recur.anchor || n.recur.start : NP?.entryDate || S.entries.filter(e => e.noteId === n.id).map(e => e.date).sort()[0] || todayIso())}"><small class="help">${T(typeOf(n) === 'special' ? 'Ein neues Datum gilt für alle Jahre.' : 'Gilt ab jetzt jedes Jahr an diesem Tag.')}</small></label>` : ''}
     ${n?.recur && n.recur.freq !== 'yearly' && typeOf(n) !== 'special' ? `<p class="help only-special warn-help">${T('Achtung: Die Wiederholung „{r}“ wird ab heute zu „Jedes Jahr“.', { r: esc(recurText(n.recur)) })}</p>` : ''}
@@ -2520,6 +2530,8 @@ async function saveNoteEdit(id, fd) {
   n.type = ty;
   if (ty === 'special') { if (born) n.born = born; else delete n.born; }
   // Text einer Notiz (auch ohne Datum)
+  // Den Link einer geteilten Kopie bestimmt, wer geteilt hat
+  if (fd.has('nlink') && !n.shared) { const l = validLink(String(fd.get('nlink'))); if (l) n.link = l; else delete n.link; }
   if ((ty === 'note' || n.tpl || n.text) && fd.has('ntext')) { const tx = String(fd.get('ntext')).slice(0, DETAILS_MAX); if (tx.trim()) n.text = tx; else delete n.text; }
   n.color = fd.get('color') || n.color;
   if (fd.get('pause') === 'on' && ty !== 'special') n.pause = true; else delete n.pause;
@@ -2779,7 +2791,7 @@ function renderNotePage({ fresh = false, newEntry = false } = {}) {
       ${n ? `<section class="np-sec${slim ? ' np-slim' : ''}" aria-labelledby="np-l-h">
         <h3 id="np-l-h" class="np-h${slim ? ' sr' : ''}">${T('Alle Daten')}${rows.length ? ` <span class="count">${rows.length}</span>` : ''}</h3>
         <div class="np-card">
-          ${n.recur ? `<p class="next-occ">${ICON_REPEAT}<span>${esc(recurText(n.recur))}${ups.some(v => v.date >= todayIso()) ? '' : `. ${T('Keine weiteren Termine.')}`}</span></p>` : ''}
+          ${n.recur ? `<p class="next-occ">${ICON_REPEAT}<span>${esc(recurText(n.recur))}${ups.some(v => v.date >= todayIso()) ? '' : `. ${T('Keine weiteren Termine.')}`}</span>${seriesFirst(n) ? `<button type="button" class="btn ghost sm occ-first" data-action="series-first" data-date="${seriesFirst(n)}">${T('Zum ersten Tag')}<small>${esc(fmtShort(seriesFirst(n)))}</small></button>` : ''}</p>` : ''}
           ${rows.length ? `<ul class="dlist">${rows.map(x => npRow(x, n)).join('')}</ul>` : slim ? '' : `<p class="empty">${T('Noch keine Daten. Trag unten ein, wann du das gemacht hast oder machen willst.')}</p>`}
           ${typeOf(n) === 'special' ? '' : `<details class="np-add"${(rows.length || slim) && !addOpen ? '' : ' open'}>
             <summary class="btn ghost sm">${ICON.plus}${T('Datum hinzufügen')}</summary>
@@ -2889,6 +2901,8 @@ async function saveNotePageNow(f) {
     const e1 = dupName(title, id) || (special ? readBorn(fd).error || '' : recurError(fd)) || (!n && fd.get('date') && !special ? readSpan(fd).error || '' : '');
     if (e1) return fail(e1, special && readBorn(fd).error ? '[name=born]' : null);
   }
+  const lk = String(fd.get('nlink') || '').trim();
+  if (!n?.shared && lk && !validLink(lk)) return fail('Der Link sieht nicht gültig aus. Kopier ihn am besten direkt aus der Einladung, z. B. https://teams.microsoft.com/…', '[name=nlink]');
   // Uhrzeit prüfen, bevor irgendetwas gespeichert wird (beim Termin oder beim ersten Datum einer neuen Notiz)
   const e = NP.entryId ? entryById(NP.entryId, NP.noteId, NP.entryDate) : null;
   let newType = TYPES.includes(fd.get('ntype')) ? fd.get('ntype') : 'note';
@@ -2922,7 +2936,8 @@ async function saveNotePageNow(f) {
     const tx = newType === 'note' || tpl ? String(fd.get('ntext') || '').slice(0, DETAILS_MAX) : '';
     if (tx.trim()) n.text = tx;
     if (tpl && tplById(tpl)) n.tpl = tpl;
-    if (tx.trim() || n.tpl) await DB.put('notes', n);
+    if (newType === 'event' && validLink(lk)) n.link = validLink(lk);
+    if (tx.trim() || n.tpl || n.link) await DB.put('notes', n);
     if (fd.get('date') && newType !== 'special') {
       const sp = readSpan(fd);
       const st = newType === 'note' || (newType === 'task' && sp.date < todayIso()) ? fd.get('status') || 'planned' : sp.date < todayIso() ? 'done' : 'planned';
@@ -2940,7 +2955,7 @@ async function saveNotePageNow(f) {
   const snap = JSON.parse(NP.snap || '[]');
   const was = k => snap.filter(([a]) => a === k).map(([, v]) => v).join('|');
   const now = k => fd.getAll(k).join('|');
-  const noteKeys = ['ntype', 'born', 'sdate', 'ntext', 'title', 'color', 'pause', 'freq', 'interval', 'rday', 'rstart', 'runtil', 'rfrom', 'rto'];
+  const noteKeys = ['ntype', 'born', 'sdate', 'ntext', 'nlink', 'title', 'color', 'pause', 'freq', 'interval', 'rday', 'rstart', 'runtil', 'rfrom', 'rto'];
   const noteChanged = !noteRO && noteKeys.some(k => was(k) !== now(k));
   const timeChanged = hasTime && (was('efrom') !== from || was('eto') !== to);
   const newDate = fd.get('edate') || '';
@@ -3381,15 +3396,36 @@ async function exportDialog() {
       <fieldset class="field choice">
         <label><input type="radio" name="mode" value="all" checked><span><b>${T('Alles')}</b><small>${T('Mit {n} Fotos und Sprachmemos, etwa {mb} MB', { n: media.length, mb: Math.max(0.1, mb * 1.37).toLocaleString(LOC(), { minimumFractionDigits: 1, maximumFractionDigits: 1 }) })}</small></span></label>
         <label><input type="radio" name="mode" value="text"><span><b>${T('Nur Text')}</b><small>${T('Notizen, Daten und Tagebuchtexte, ohne Fotos und Sprachmemos. Klein und schnell.')}</small></span></label>
-      </fieldset>`,
+      </fieldset>
+      ${crypto.subtle ? `<fieldset class="field opt enc">
+        <label class="check-row"><input type="checkbox" name="encrypt"><span><b>${T('Mit Passwort verschlüsseln')}</b><small>${T('Dann kann die Datei nur öffnen, wer das Passwort kennt. Vergisst du es, lässt sich das Backup nicht mehr wiederherstellen.')}</small></span></label>
+        <div class="enc-fields">
+          <label class="field"><span>${T('Passwort')}</span><input name="pw" type="password" autocomplete="new-password"></label>
+          <label class="field"><span>${T('Passwort wiederholen')}</span><input name="pw2" type="password" autocomplete="new-password"></label>
+        </div>
+      </fieldset>` : ''}`,
     ok: 'Backup speichern',
+    validate: fd => {
+      if (!fd.get('encrypt')) return '';
+      if ((fd.get('pw') || '').length < 8) return 'Das Passwort braucht mindestens 8 Zeichen.';
+      if (fd.get('pw') !== fd.get('pw2')) return 'Die beiden Passwörter sind nicht gleich.';
+      return '';
+    },
   });
   if (!fd) return;
   const all = fd.get('mode') === 'all';
-  await exportBackup(all ? media : [], !all);
+  await exportBackup(all ? media : [], !all, fd.get('encrypt') ? fd.get('pw') : '');
 }
 
-async function exportBackup(media, textOnly = false) {
+// Verschlüsselte Backup-Datei: gleiches Verfahren wie bei der Online-Sicherung (AES-GCM, Schlüssel per PBKDF2)
+async function encryptBackup(blob, pw) {
+  const salt = bytesToB64(crypto.getRandomValues(new Uint8Array(16)));
+  const key = await deriveKey(pw, salt);
+  const ct = await encryptBytes(key, new Uint8Array(await blob.arrayBuffer()));
+  return new Blob([JSON.stringify({ app: 'haushalt-kalender', encrypted: true, version: 1, exportedAt: new Date().toISOString(), salt, iter: KDF_ITER, data: bytesToB64(ct) })], { type: 'application/json' });
+}
+
+async function exportBackup(media, textOnly = false, pw = '') {
   const p = S.profile;
   const data = {
     app: 'haushalt-kalender', version: 1, exportedAt: new Date().toISOString(),
@@ -3399,7 +3435,7 @@ async function exportBackup(media, textOnly = false) {
     ...(textOnly ? { textOnly: true } : {}),
     notes: S.notes, entries: S.entries, diary: [...S.diary.values()],
   };
-  const name = `haushalt-backup-${p.name.replace(/[^\wäöüÄÖÜß-]+/g, '_')}-${todayIso()}.json`;
+  const name = `haushalt-backup-${p.name.replace(/[^\wäöüÄÖÜß-]+/g, '_')}-${todayIso()}${pw ? '-verschluesselt' : ''}.json`;
   // Die Datei aus Stücken bauen: mit vielen Fotos wird ein einziger riesiger Text sonst zu groß für den Speicher
   const head = JSON.stringify(data);
   const parts = [head.slice(0, -1), ',"media":['];
@@ -3408,7 +3444,10 @@ async function exportBackup(media, textOnly = false) {
     parts.push((i ? ',' : '') + JSON.stringify({ ...m, blob: undefined, data: await blobToDataURL(m.blob) }));
   }
   parts.push(']}');
-  const blob = new Blob(parts, { type: 'application/json' });
+  let blob = new Blob(parts, { type: 'application/json' });
+  if (pw) {
+    try { blob = await encryptBackup(blob, pw); } catch { toast('Verschlüsseln hat nicht geklappt. Versuch es noch einmal, notfalls mit „Nur Text“.'); return; }
+  }
   const file = new File([blob], name, { type: 'application/json' });
   if (navigator.canShare?.({ files: [file] }) && matchMedia('(pointer: coarse)').matches) {
     try { await navigator.share({ files: [file], title: 'Haushalt-Backup' }); await markBackup(); return; } catch (e) { if (e.name === 'AbortError') return; }
@@ -3455,6 +3494,24 @@ function validRecur(r) {
 async function importBackup(file) {
   let data;
   try { data = JSON.parse(await file.text()); } catch { toast('Diese Datei ist kein Backup der Haushalt-App.'); return; }
+  if (data?.app === 'haushalt-kalender' && data.encrypted === true && typeof data.data === 'string') {
+    const enc = data;
+    if (!crypto.subtle) { toast('Dieses Backup ist verschlüsselt. Öffne die App über https, um es wiederherzustellen.'); return; }
+    const fd = await formDialog({
+      title: 'Backup ist verschlüsselt',
+      body: `<p class="help">${T('Gib das Passwort ein, das du beim Speichern des Backups gewählt hast.')}</p><label class="field"><span>${T('Passwort')}</span><input name="pw" type="password" autocomplete="current-password" required></label>`,
+      ok: 'Entschlüsseln',
+      validate: async fd => {
+        $('.m-form .m-error').textContent = T('Wird entschlüsselt …');
+        try {
+          const key = await deriveKey(fd.get('pw'), enc.salt, enc.iter || KDF_ITER);
+          data = JSON.parse(new TextDecoder().decode(await decryptBytes(key, b64ToBytes(enc.data))));
+          return '';
+        } catch { return 'Das Passwort stimmt nicht.'; }
+      },
+    });
+    if (!fd) return;
+  }
   if (data?.app !== 'haushalt-kalender' || !Array.isArray(data.notes) || !Array.isArray(data.entries)) { toast('Diese Datei ist kein Backup der Haushalt-App.'); return; }
   const p = S.profile;
   const when = data.exportedAt ? new Date(data.exportedAt).toLocaleDateString(LOC()) : T('unbekannt');
@@ -3467,7 +3524,7 @@ async function importBackup(file) {
   });
   if (!ok) return;
   const noteMap = new Map();
-  const notes = data.notes.map(n => { const id = uid(); noteMap.set(n.id, id); return { id, profileId: p.id, title: String(n.title || 'Ohne Namen').slice(0, 60), color: COLORS.some(c => c[0] === n.color) ? n.color : nextColor(), recur: validRecur(n.recur), recurPast: (Array.isArray(n.recurPast) ? n.recurPast.map(validRecur).filter(Boolean) : []), ...(n.pause === true ? { pause: true } : {}), ...(TYPES.includes(n.type) ? { type: n.type } : {}), ...(typeof n.text === 'string' && n.text.trim() ? { text: n.text.slice(0, DETAILS_MAX) } : {}), ...(Number.isInteger(n.born) && n.born >= 1900 && n.born <= new Date().getFullYear() ? { born: n.born } : {}), createdAt: n.createdAt || Date.now() }; });
+  const notes = data.notes.map(n => { const id = uid(); noteMap.set(n.id, id); return { id, profileId: p.id, title: String(n.title || 'Ohne Namen').slice(0, 60), color: COLORS.some(c => c[0] === n.color) ? n.color : nextColor(), recur: validRecur(n.recur), recurPast: (Array.isArray(n.recurPast) ? n.recurPast.map(validRecur).filter(Boolean) : []), ...(n.pause === true ? { pause: true } : {}), ...(TYPES.includes(n.type) ? { type: n.type } : {}), ...(typeof n.text === 'string' && n.text.trim() ? { text: n.text.slice(0, DETAILS_MAX) } : {}), ...(Number.isInteger(n.born) && n.born >= 1900 && n.born <= new Date().getFullYear() ? { born: n.born } : {}), ...(validLink(n.link) ? { link: validLink(n.link) } : {}), createdAt: n.createdAt || Date.now() }; });
   const isDate = s => /^\d{4}-\d{2}-\d{2}$/.test(s);
   const entries = data.entries.filter(e => noteMap.has(e.noteId) && isDate(e.date)).map(e => ({ id: uid(), profileId: p.id, noteId: noteMap.get(e.noteId), date: e.date, ...(isDate(e.end) && e.end > e.date ? { end: e.end } : {}), ...(validLoc(e.loc) ? { loc: validLoc(e.loc) } : {}), ...(!(isDate(e.end) && e.end > e.date) && validTime(e.time) ? { time: validTime(e.time), timeAt: e.timeAt || Date.now() } : {}), status: e.status === 'planned' ? 'planned' : 'done', ...(e.occ === true ? { occ: true } : {}), ...(typeof e.details === 'string' && e.details.trim() ? { details: e.details.slice(0, DETAILS_MAX), detailsAt: e.detailsAt || Date.now() } : {}), createdAt: e.createdAt || Date.now() }));
   const diary = (data.diary || []).filter(d => isDate(d.date)).map(d => ({ id: `${p.id}|${d.date}`, profileId: p.id, date: d.date, text: String(d.text || ''), ...(validLoc(d.loc) ? { loc: validLoc(d.loc) } : {}), mediaCount: 0, updatedAt: d.updatedAt || Date.now() }));
@@ -3825,6 +3882,15 @@ async function applyIcs(items) {
 
 // Ein Standort: { name, lat, lon, cc }. cc ist der Ländercode aus der Ortssuche (fehlt bei älteren Orten). Hängt an einem Tagebuchtag (diary.loc) oder an einem Eintrag bzw. Zeitraum (entry.loc).
 const GEO = 'https://nominatim.openstreetmap.org';
+// Link zu einem Online-Meeting (Teams, BigBlueButton, Zoom …): nur http(s), ohne Angabe wird https ergänzt
+function validLink(x) {
+  if (typeof x !== 'string') return null;
+  let s = x.trim();
+  if (!s || s.length > 500 || /\s/.test(s)) return null;
+  if (!/^[a-z][a-z0-9+.-]*:/i.test(s)) s = `https://${s}`;
+  try { const u = new URL(s); return /^https?:$/.test(u.protocol) && u.hostname.includes('.') ? u.href : null; } catch { return null; }
+}
+const joinBtn = n => (n?.link ? `<a class="icon-btn sm join-btn" href="${esc(n.link)}" target="_blank" rel="noopener noreferrer" aria-label="${T('{n}: Online-Meeting beitreten', { n: esc(n.title) })}" title="${T('Beitreten')}">${ICON.video}</a>` : '');
 const validLoc = l => (l && typeof l.name === 'string' && Number.isFinite(+l.lat) && Number.isFinite(+l.lon) && Math.abs(l.lat) <= 90 && Math.abs(l.lon) <= 180
   ? { name: l.name.trim().slice(0, 120) || 'Standort', lat: Math.round(l.lat * 1e4) / 1e4, lon: Math.round(l.lon * 1e4) / 1e4, ...(/^[a-z]{2}$/.test(l.cc) ? { cc: l.cc } : {}) } : null);
 const gmapsUrl = l => `https://www.google.com/maps/search/?api=1&query=${l.lat.toFixed(6)},${l.lon.toFixed(6)}`;
@@ -5882,6 +5948,12 @@ const actions = {
     S.cursor = parse(el.dataset.date);
     renderApp();
     openDay(el.dataset.date, true);
+  },
+  // Von der Eintragsseite zum ersten Tag einer Wiederholung im Kalender
+  'series-first': async el => {
+    const d = el.dataset.date;
+    if (NP) { await closeNotePage(); if (NP) return; }
+    actions['goto-day']({ dataset: { date: d } });
   },
   'close-sheet': closeSheet,
   'close-modal': closeModal,

@@ -546,6 +546,9 @@ body.privacy #app, body.privacy #sheet-layer, body.privacy #page-layer, body.pri
 .n-rep { display: flex; align-items: center; gap: 5px; font-size: 13px; color: var(--accent); font-weight: 600; margin-top: 2px; }
 .next-occ { display: flex; gap: 8px; align-items: flex-start; font-size: 14px; color: var(--ink-2); background: var(--accent-soft); border-radius: 12px; padding: 10px 12px; margin-bottom: 8px; }
 .next-occ svg { margin-top: 2px; color: var(--accent); }
+.next-occ > span { flex: 1; }
+.occ-first { flex: none; margin: -4px -6px -4px 0; gap: 6px; white-space: nowrap; }
+.occ-first small { color: var(--muted); font-weight: 500; }
 .link-inline { color: var(--accent); font-weight: 700; text-decoration: underline; text-underline-offset: 2px; }
 select {
   min-height: 44px; padding: 0 34px 0 12px; border-radius: 12px; border: 1.5px solid var(--line-strong); background: var(--surface) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%236E7683' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='m6 9.5 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 10px center / 16px;
@@ -1043,6 +1046,9 @@ form:has(input[name=kind][value=recur]:checked) .st-seg { display: none; }
 .bell-list li { background: var(--surface-2); border-radius: 14px; padding: 12px 14px; }
 .bell-list p { margin: 0; line-height: 1.4; }
 .bell-list small { display: block; color: var(--muted); font-size: 13px; margin-top: 3px; }
+.bell-tabs { display: flex; margin: 4px 0 12px; }
+.bell-tabs > button { flex: 1; justify-content: center; gap: 6px; }
+.bell-tn { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: var(--accent-fill); color: var(--accent-ink); font-size: 11.5px; line-height: 18px; text-align: center; }
 .bell-list .bell-news.new { background: var(--accent-soft); }
 .bell-news.new p { font-weight: 600; }
 .bell-act { display: flex; gap: 8px; justify-content: flex-end; margin-top: 10px; }
@@ -2018,3 +2024,14 @@ body:has(#modal-layer:not([hidden])) #toast { bottom: auto; top: calc(var(--safe
 .dnd-src { opacity: .35; }
 .dnd-ghost { position: fixed; z-index: 1000; pointer-events: none; margin: 0; opacity: .92; box-shadow: 0 8px 24px rgba(0,0,0,.18); }
 .dnd-over { outline: 2px dashed var(--accent); outline-offset: -2px; background-color: color-mix(in srgb, var(--accent-soft) 70%, transparent); }
+
+/* Online-Meeting-Link */
+.link-row { display: flex; gap: 8px; align-items: center; }
+.link-row input { flex: 1; min-width: 0; }
+.link-row .btn { flex: none; gap: 6px; }
+.link-row .btn svg, .join-btn svg { width: 18px; height: 18px; }
+.join-btn { color: var(--accent); }
+.link-row .btn { text-decoration: none; }
+/* Häkchen in einem Feld-Kasten (Passwort beim Backup und bei der Online-Sicherung) */
+.field .check-row input { min-height: 0; padding: 0; border: 0; }
+.field.opt .enc-fields input { background-color: var(--bg); border-color: var(--line-strong); }

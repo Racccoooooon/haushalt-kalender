@@ -752,7 +752,7 @@ const contactsKey = pid => `hk.contacts.${pid}`;
 
 // details: nur wenn die einladende Person „Details teilen“ eingeschaltet hat, sonst null
 // Art und Geburtsjahr bestimmt nur, wem die Notiz gehört (deshalb nicht in EDIT_FIELDS)
-const SHARED_FIELDS = { entry: ['title', 'date', 'end', 'time', 'loc', 'details', 'type', 'born'], series: ['title', 'recur', 'recurPast', 'pause', 'type', 'born', 'text'] };
+const SHARED_FIELDS = { entry: ['title', 'date', 'end', 'time', 'loc', 'details', 'type', 'born', 'link'], series: ['title', 'recur', 'recurPast', 'pause', 'type', 'born', 'text', 'link'] };
 // Mitändern dürfen bei einem einzelnen Termin Datum, Uhrzeit und Ort; den Namen ändert nur, wem die Notiz gehört
 const EDIT_FIELDS = { entry: ['date', 'end', 'time', 'loc', 'details'], series: ['title', 'recur', 'recurPast', 'pause', 'text'] };
 // Übersprungene Tage einer Serie bleiben persönlich
@@ -777,7 +777,7 @@ function shareTarget(pid, sid, kind, notes, entries) {
 function shareData(kind, t) {
   if (!t?.note || (kind === 'entry' && !t.entry)) return null;
   // Art und Geburtsjahr reisen mit, damit ein geteilter Geburtstag auch bei den anderen ein besonderer Tag ist
-  const meta = { type: typeOf(t.note), ...(t.note.born ? { born: t.note.born } : {}) };
+  const meta = { type: typeOf(t.note), ...(t.note.born ? { born: t.note.born } : {}), link: t.note.link || null };
   // Text einer Notiz: nur, wenn er beim Teilen mitgeteilt wurde (Notizen ohne Datum, ab dieser Version)
   const text = (t.copy ? t.note.shared?.text : t.note.share?.text) ? t.note.text || '' : null;
   if (kind === 'series') return { title: t.note.title, color: t.note.color, recur: noSkips(t.note.recur), recurPast: (t.note.recurPast || []).map(noSkips), pause: !!t.note.pause, text, ...meta };
@@ -846,6 +846,8 @@ function cleanShare(kind, d) {
   const out = { title: String(d.title || '').slice(0, 60), color: d.color };
   if (TYPES.includes(d.type)) out.type = d.type;
   if (Number.isInteger(d.born) && d.born >= 1900 && d.born <= new Date().getFullYear()) out.born = d.born;
+  // Meeting-Link: fehlt er (ältere App-Version), bleibt der bisherige stehen
+  if ('link' in d) out.link = validLink(d.link);
   if (kind === 'series') {
     out.recur = cleanRecur(d.recur);
     out.recurPast = Array.isArray(d.recurPast) ? d.recurPast.map(cleanRecur).filter(Boolean).slice(0, 50) : [];
@@ -869,6 +871,7 @@ async function applyShare(pid, kind, t, data) {
   // Art und Geburtsjahr gelten nur bei Kopien; die eigene Notiz behält ihre
   if (n && t.copy && data.type && n.type !== data.type) { n.type = data.type; nChanged = true; }
   if (n && t.copy && (n.born || null) !== (data.born || null)) { if (data.born) n.born = data.born; else delete n.born; nChanged = true; }
+  if (n && 'link' in data && (n.link || null) !== (data.link || null)) { if (data.link) n.link = data.link; else delete n.link; nChanged = true; }
   if (kind === 'series' && n) {
     const keepSkips = (r, all) => (r ? { ...r, skips: (all.find(x => x?.start === r.start)?.skips || []) } : r);
     const old = [n.recur, ...(n.recurPast || [])].filter(Boolean);
@@ -912,6 +915,7 @@ async function makeCopy(pid, s) {
   const note = { id: copyNoteId(s.id, pid), profileId: pid, title: String(d.title || '').slice(0, 60) || T('Termin'), color, createdAt: Date.now(), shared: { id: s.id, kind: s.kind, owner: s.owner_name || s.owner_handle, edit: !!s.can_edit, ...(typeof d.text === 'string' ? { text: true } : {}) } };
   if (d.type) note.type = d.type;
   if (d.born) note.born = d.born;
+  if (d.link) note.link = d.link;
   if (s.kind === 'series') { note.recur = d.recur || null; if (d.recurPast?.length) note.recurPast = d.recurPast; if (d.pause) note.pause = true; if (d.text) note.text = d.text; }
   await DB.put('notes', note);
   if (s.kind === 'entry') {
@@ -1371,13 +1375,18 @@ async function bellDialog() {
   const b = store.get(bellKey(pid), { seen: 0, items: [] });
   const seenBefore = b.seen;
   store.set(bellKey(pid), { ...b, seen: Date.now() });
+  // Zwei Bereiche: offene Einladungen und sonstige Benachrichtigungen (Platz für weitere Arten später)
+  let tab = pendingInvites(pid).length || !b.items.some(n => n.at > seenBefore) ? 'inv' : 'news';
   const render = () => {
     const inv = pendingInvites(pid);
     const items = store.get(bellKey(pid), { items: [] }).items;
+    const fresh = items.filter(n => n.at > seenBefore).length;
+    const tabBtn = (k, label, n) => `<button type="button" data-bell-tab="${k}" aria-pressed="${tab === k}">${T(label)}${n ? ` <b class="bell-tn">${n}</b>` : ''}</button>`;
     return `
       <div class="menu bell-menu">
-        <h2 class="m-title">${T('Benachrichtigungen')}</h2>
-        <h3 class="bell-h">${T('Einladungen')}</h3>
+        <h2 class="m-title">${T('Mitteilungen')}</h2>
+        <div class="seg sm bell-tabs">${tabBtn('inv', 'Einladungen', inv.length)}${tabBtn('news', 'Benachrichtigungen', fresh)}</div>
+        <section class="bell-sec" data-sec="inv" ${tab === 'inv' ? '' : 'hidden'}>
         ${inv.length ? `<ul class="bell-list">${inv.map(s => `
           <li class="bell-inv">
             <p><b>${esc(s.owner_name || s.owner_handle)}</b> ${T('lädt dich ein:')} „${esc(s.data?.title || '')}“</p>
@@ -1388,12 +1397,20 @@ async function bellDialog() {
               <button class="btn primary sm" data-answer="1" data-id="${s.id}">${T('Annehmen')}</button>
             </div>
           </li>`).join('')}</ul>` : `<p class="help">${T('Keine offenen Einladungen.')}</p>`}
-        ${items.length ? `<h3 class="bell-h">${T('Neuigkeiten')}</h3><ul class="bell-list">${items.map(n => `
-          <li class="bell-news ${n.at > seenBefore ? 'new' : ''}"><p>${esc(T(NOTICE_TXT[n.kind] || '', { w: n.who || '', t: n.title || '' }))}</p><small>${new Date(n.at).toLocaleString(LOC(), { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' })}</small></li>`).join('')}</ul>` : ''}
+        </section>
+        <section class="bell-sec" data-sec="news" ${tab === 'news' ? '' : 'hidden'}>
+        ${items.length ? `<ul class="bell-list">${items.map(n => `
+          <li class="bell-news ${n.at > seenBefore ? 'new' : ''}"><p>${esc(T(NOTICE_TXT[n.kind] || '', { w: n.who || '', t: n.title || '' }))}</p><small>${new Date(n.at).toLocaleString(LOC(), { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' })}</small></li>`).join('')}</ul>` : `<p class="help">${T('Noch keine Benachrichtigungen. Hier erscheint z. B., wenn jemand deine Einladung annimmt.')}</p>`}
+        </section>
         <button class="btn soft wide" data-action="close-modal">${T('Schließen')}</button>
       </div>`;
   };
   const wire = () => {
+    modalLayer.querySelectorAll('[data-bell-tab]').forEach(btn => btn.addEventListener('click', () => {
+      tab = btn.dataset.bellTab;
+      modalLayer.querySelectorAll('[data-bell-tab]').forEach(x => x.setAttribute('aria-pressed', String(x === btn)));
+      modalLayer.querySelectorAll('.bell-sec').forEach(s => { s.hidden = s.dataset.sec !== tab; });
+    }));
     modalLayer.querySelectorAll('[data-answer]').forEach(btn => btn.addEventListener('click', () => answerInvite(btn.dataset.id, btn.dataset.answer === '1')));
     modalLayer.querySelectorAll('[data-block]').forEach(btn => btn.addEventListener('click', () => blockOwner(btn.dataset.block, btn.dataset.owner)));
   };
