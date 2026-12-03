@@ -1342,9 +1342,11 @@ function bellHTML() {
 }
 
 function updateBell() {
-  const el = $('.bell-btn');
-  if (!el || S.screen !== 'app') return;
-  el.outerHTML = bellHTML();
+  if (S.screen !== 'app') return;
+  const el = $('.bell-btn'), html = bellHTML();
+  // Ist das Konto erst nach dem Aufbau der Seite bereit, fehlt die Glocke noch: dann vor dem Profilbild einsetzen
+  if (el) el.outerHTML = html || '';
+  else if (html) $('.topbar .avatar-btn')?.insertAdjacentHTML('beforebegin', html);
 }
 
 const NOTICE_TXT = {

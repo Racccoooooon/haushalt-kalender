@@ -2003,7 +2003,7 @@ body:has(#modal-layer:not([hidden])) #toast { bottom: auto; top: calc(var(--safe
 .wg-col { position: relative; border-left: 1px solid var(--line); background-image: repeating-linear-gradient(to bottom, var(--line) 0 1px, transparent 1px var(--hpx)); }
 .wg-now { position: absolute; left: 0; right: 0; height: 2px; background: var(--danger); z-index: 3; pointer-events: none; }
 .wg-now::before { content: ""; position: absolute; left: -4px; top: -3px; width: 8px; height: 8px; border-radius: 50%; background: var(--danger); }
-.wg-ev { position: absolute; z-index: 1; display: flex; flex-direction: column; gap: 1px; padding: 2px 6px; overflow: hidden; border-radius: 6px; text-align: left; font-size: 12px; line-height: 1.15; color: var(--ink); background: color-mix(in srgb, var(--c) 20%, var(--surface)); box-shadow: inset 3px 0 0 var(--c), inset 0 0 0 1px color-mix(in srgb, var(--c) 55%, transparent); margin-left: 2px; }
+.wg-ev { position: absolute; z-index: 1; display: flex; flex-direction: column; gap: 1px; padding: 2px 6px; overflow: hidden; border-radius: 6px; text-align: left; font-size: 12px; line-height: 1.15; color: var(--ink); background: color-mix(in srgb, var(--c) 20%, var(--surface)); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--c) 70%, transparent); margin-left: 2px; }
 .wg-ev:hover { background: color-mix(in srgb, var(--c) 30%, var(--surface)); z-index: 2; }
 .wg-ev b { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .wg-ev small { font-size: 11px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
