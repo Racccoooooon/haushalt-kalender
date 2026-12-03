@@ -586,6 +586,11 @@ function sharedEntryLocked(id) {
   return sharedLocked(n);
 }
 const shareBtn = id => (typeof shareBtnHTML === 'function' ? shareBtnHTML(id) : '');
+const PLANNED_AGAIN = {
+  task: 'Der Eintrag wird entfernt. Weil sich „{n}“ wiederholt, steht an diesem Tag danach wieder die geplante Aufgabe{t}.',
+  event: 'Der Eintrag wird entfernt. Weil sich „{n}“ wiederholt, steht an diesem Tag danach wieder der geplante Termin{t}.',
+  note: 'Der Eintrag wird entfernt. Weil sich „{n}“ wiederholt, steht an diesem Tag danach wieder die geplante Notiz{t}.',
+};
 const DEL_LABEL = { task: 'Aufgabe löschen', event: 'Termin löschen', special: 'Besonderen Tag löschen', note: 'Notiz löschen' };
 const delNoteLabel = n => T(n.shared ? 'Austreten' : DEL_LABEL[typeOf(n)]);
 const hasAcct = () => typeof acct === 'function' && !!S.profile && !!acct(S.profile.id);
@@ -2293,11 +2298,12 @@ async function deleteEntry(id) {
   const when = T('am {a}', { a: fmtShort(e.date) }) + (timeOf(e) ? T(' um {t}', { t: timeOf(e).from }) : '');
   const ok = await confirmDialog({
     title: isRange(e) ? T('{n}, {s} löschen?', { n: n.title, s: fmtSpan(e) }) : T('{n} {w} entfernen?', { n: n.title, w: when }),
-    text: isRange(e) ? T('Der ganze Zeitraum ({n} Tage) verschwindet aus dem Kalender und aus der Notiz. Die Notiz selbst bleibt erhalten.', { n: spanDays(e) }) : skipToo
+    // Jede Art heißt mit ihrem eigenen Namen, nicht pauschal „Notiz“
+    text: isRange(e) ? T('Der ganze Zeitraum ({n} Tage) verschwindet aus dem Kalender. „{t}“ selbst bleibt erhalten.', { n: spanDays(e), t: n.title }) : skipToo
       ? T('„{n}“ fällt an diesem Tag aus. Die anderen Termine der Wiederholung bleiben.', { n: n.title })
       : back
-      ? T('Der Eintrag wird entfernt. Weil die Notiz sich wiederholt, steht an diesem Tag danach wieder der geplante Termin{t}.', { t: timeOf(back) ? T(' um {t}', { t: timeOf(back).from }) : '' })
-      : 'Der Eintrag verschwindet aus dem Kalender und aus der Notiz. Die Notiz selbst bleibt erhalten.',
+      ? T(PLANNED_AGAIN[typeOf(n)] || PLANNED_AGAIN.note, { n: n.title, t: timeOf(back) ? T(' um {t}', { t: timeOf(back).from }) : '' })
+      : T('Das Datum verschwindet aus dem Kalender. „{n}“ selbst bleibt erhalten.', { n: n.title }),
     ok: isRange(e) ? 'Zeitraum löschen' : 'Eintrag entfernen',
   });
   if (!ok) return;
@@ -2894,7 +2900,7 @@ async function saveNotePageNow(f) {
   if (hasTime) { const te = timeError(from, to); if (te) return fail(te, from ? '[name=eto]' : '[name=efrom]'); }
   if (!n) {
     if (NP.pendingLoc && !fd.get('date')) return fail('Der Ort gehört zu einem Termin: Trag unter „Erstes Datum“ ein Datum ein.', '[name=date]');
-    if (NP.pendingShare && !fd.get('date') && !readRecur(fd) && newType !== 'note') return fail('Zum Teilen braucht die Notiz ein Datum oder eine Wiederholung.', '[name=date]');
+    if (NP.pendingShare && !fd.get('date') && !readRecur(fd) && newType !== 'note') return fail('Zum Teilen braucht der Eintrag ein Datum oder eine Wiederholung.', '[name=date]');
     const { pendingLoc, pendingShare, tpl } = NP;
     let first = null;
     if (newType === 'special') {
@@ -2971,7 +2977,7 @@ async function saveNotePageNow(f) {
     const ok = cur && await setEntryTime(cur.id, validTime({ from, to }), { quiet: true });
     if (!ok) {
       renderNotePage();
-      return fail(noteChanged ? 'Die Notiz ist gespeichert, die Uhrzeit aber nicht. Prüf sie bitte und tipp noch einmal auf Speichern.' : 'Die Uhrzeit konnte nicht gespeichert werden. Prüf sie bitte und versuch es noch einmal.', '[name=efrom]');
+      return fail(noteChanged ? 'Die Änderungen sind gespeichert, die Uhrzeit aber nicht. Prüf sie bitte und tipp noch einmal auf Speichern.' : 'Die Uhrzeit konnte nicht gespeichert werden. Prüf sie bitte und versuch es noch einmal.', '[name=efrom]');
     }
   }
   if (dateChanged) {
@@ -6079,7 +6085,7 @@ const submits = {
   },
   'day-new-note': form => onceAdding(async () => {
     const title = new FormData(form).get('title').trim();
-    if (!title) { toast('Gib einen Namen für die neue Notiz ein, zum Beispiel „Wäsche gemacht“.'); $('#day-new-title')?.focus(); return; }
+    if (!title) { toast('Gib einen Namen für den neuen Eintrag ein, zum Beispiel „Wäsche gemacht“.'); $('#day-new-title')?.focus(); return; }
     if (S.addRecur) {
       const r = dayRecurInput();
       if (!r) return;

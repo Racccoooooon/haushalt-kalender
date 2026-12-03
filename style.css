@@ -1043,7 +1043,8 @@ form:has(input[name=kind][value=recur]:checked) .st-seg { display: none; }
 .bell-list li { background: var(--surface-2); border-radius: 14px; padding: 12px 14px; }
 .bell-list p { margin: 0; line-height: 1.4; }
 .bell-list small { display: block; color: var(--muted); font-size: 13px; margin-top: 3px; }
-.bell-news.new { box-shadow: inset 3px 0 0 var(--accent); }
+.bell-list .bell-news.new { background: var(--accent-soft); }
+.bell-news.new p { font-weight: 600; }
 .bell-act { display: flex; gap: 8px; justify-content: flex-end; margin-top: 10px; }
 .bell-menu .help { margin: 0 2px 8px; }
 .acct-id {
