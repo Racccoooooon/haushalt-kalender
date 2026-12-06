@@ -486,3 +486,420 @@ create policy "media own select" on storage.objects for select to authenticated 
 create policy "media own insert" on storage.objects for insert to authenticated with check (bucket_id = 'media' and (storage.foldername(name))[1] = auth.uid()::text);
 create policy "media own update" on storage.objects for update to authenticated using (bucket_id = 'media' and (storage.foldername(name))[1] = auth.uid()::text);
 create policy "media own delete" on storage.objects for delete to authenticated using (bucket_id = 'media' and (storage.foldername(name))[1] = auth.uid()::text);
+
+/* ---------- Gemeinsam: geteilte Tagebücher und Seiten in Gruppen ----------
+   Eine Gruppe hat bis zu 10 Personen (Konten). Die Gruppe legt eine Person an und lädt Freunde ein.
+   Beiträge (Text, Fotos, Sprachmemos) gehören ihrer Person; freie Seiten dürfen alle bearbeiten.
+   Version 1 ohne Ende-zu-Ende-Verschlüsselung (vor dem Start Pflicht). */
+
+create table if not exists public.groups (
+  id uuid primary key,
+  owner uuid references public.accounts (id) on delete set null,
+  name text not null default '',
+  color text not null default '',
+  emoji text not null default '',
+  deleted boolean not null default false,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.group_members (
+  group_id uuid not null references public.groups on delete cascade,
+  user_id uuid not null references public.accounts (id) on delete cascade,
+  status text not null default 'pending' check (status in ('pending', 'accepted', 'declined', 'left', 'removed')),
+  invited_at timestamptz not null default now(),
+  joined_at timestamptz,
+  updated_at timestamptz not null default now(),
+  primary key (group_id, user_id)
+);
+create index if not exists group_members_user on public.group_members (user_id);
+
+create table if not exists public.group_posts (
+  id uuid primary key,
+  group_id uuid not null references public.groups on delete cascade,
+  author uuid references public.accounts (id) on delete set null,
+  day date not null,
+  text text not null default '',
+  media jsonb not null default '[]'::jsonb,
+  deleted boolean not null default false,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index if not exists group_posts_group on public.group_posts (group_id, updated_at);
+
+create table if not exists public.group_reactions (
+  post_id uuid not null references public.group_posts on delete cascade,
+  user_id uuid not null references public.accounts (id) on delete cascade,
+  emoji text not null,
+  created_at timestamptz not null default now(),
+  primary key (post_id, user_id, emoji)
+);
+
+create table if not exists public.group_pages (
+  id uuid primary key,
+  group_id uuid not null references public.groups on delete cascade,
+  author uuid references public.accounts (id) on delete set null,
+  title text not null default '',
+  text text not null default '',
+  rev bigint not null default 1,
+  edited_by uuid references public.accounts (id) on delete set null,
+  deleted boolean not null default false,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index if not exists group_pages_group on public.group_pages (group_id, updated_at);
+
+-- Jede Datei im Gruppenspeicher wird vorher angemeldet: So zählt sie zum Platz der Gruppe (höchstens 200 MB)
+create table if not exists public.group_files (
+  path text primary key,
+  group_id uuid not null references public.groups on delete cascade,
+  author uuid references public.accounts (id) on delete set null,
+  post_id uuid,
+  bytes bigint not null,
+  created_at timestamptz not null default now()
+);
+create index if not exists group_files_group on public.group_files (group_id);
+
+alter table public.groups enable row level security;
+alter table public.group_members enable row level security;
+alter table public.group_posts enable row level security;
+alter table public.group_reactions enable row level security;
+alter table public.group_pages enable row level security;
+alter table public.group_files enable row level security;
+revoke all on public.groups, public.group_members, public.group_posts, public.group_reactions, public.group_pages, public.group_files from anon, authenticated;
+
+-- Bin ich angenommenes Mitglied dieser (nicht gelöschten) Gruppe?
+create or replace function public.g_member(p_group uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from group_members m join groups g on g.id = m.group_id
+    where m.group_id = p_group and m.user_id = auth.uid() and m.status = 'accepted' and not g.deleted)
+$$;
+
+-- Platz, den die Dateien einer Gruppe belegen. Die tatsächliche Größe im Speicher zählt, wenn sie größer ist als angemeldet.
+create or replace function public.g_used(p_group uuid) returns bigint
+language sql stable security definer set search_path = public as $$
+  select coalesce(sum(greatest(f.bytes, coalesce((select (o.metadata->>'size')::bigint from storage.objects o where o.bucket_id = 'gmedia' and o.name = f.path limit 1), 0))), 0)::bigint
+  from group_files f where f.group_id = p_group
+$$;
+
+-- Wer eine Gruppe angelegt hat, ist ihr Ersteller. Fehlt er (Konto gelöscht), übernimmt das längste Mitglied.
+create or replace function public.g_fix_owner(p_group uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare nxt uuid;
+begin
+  if exists (select 1 from groups g where g.id = p_group and g.owner is not null
+    and exists (select 1 from group_members m where m.group_id = g.id and m.user_id = g.owner and m.status = 'accepted')) then return; end if;
+  select user_id into nxt from group_members where group_id = p_group and status = 'accepted' order by joined_at nulls last, invited_at limit 1;
+  if nxt is null then update groups set deleted = true, updated_at = now() where id = p_group and not deleted;
+  else update groups set owner = nxt, updated_at = now() where id = p_group; end if;
+end $$;
+
+create or replace function public.g_create(p_id uuid, p_name text, p_color text, p_emoji text) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := me();
+begin
+  if length(trim(coalesce(p_name, ''))) = 0 then return jsonb_build_object('error', 'name'); end if;
+  if (select count(*) from groups where owner = uid and not deleted) >= 30 then return jsonb_build_object('error', 'many'); end if;
+  insert into groups (id, owner, name, color, emoji) values (p_id, uid, left(trim(p_name), 40), left(coalesce(p_color, ''), 20), left(coalesce(p_emoji, ''), 16));
+  insert into group_members (group_id, user_id, status, joined_at) values (p_id, uid, 'accepted', now());
+  return jsonb_build_object('ok', true);
+exception when unique_violation then
+  if exists (select 1 from groups where id = p_id and owner = uid) then return jsonb_build_object('ok', true); end if;
+  return jsonb_build_object('error', 'exists');
+end $$;
+
+create or replace function public.g_update(p_group uuid, p_name text, p_color text, p_emoji text) returns jsonb
+language plpgsql security definer set search_path = public as $$
+begin
+  if length(trim(coalesce(p_name, ''))) = 0 then return jsonb_build_object('error', 'name'); end if;
+  update groups set name = left(trim(p_name), 40), color = left(coalesce(p_color, ''), 20), emoji = left(coalesce(p_emoji, ''), 16), updated_at = now()
+  where id = p_group and owner = me() and not deleted;
+  if not found then return jsonb_build_object('error', 'forbidden'); end if;
+  return jsonb_build_object('ok', true);
+end $$;
+
+-- Einladen: nur der Ersteller, nur Konten, höchstens 10 Personen (Eingeladene zählen mit)
+create or replace function public.g_invite(p_group uuid, p_user uuid) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare a accounts; uid uuid := me();
+begin
+  if not exists (select 1 from groups where id = p_group and owner = uid and not deleted) then return jsonb_build_object('error', 'forbidden'); end if;
+  select * into a from accounts where id = p_user;
+  if a.id is null or exists (select 1 from blocks where blocker = a.id and blocked = uid) then return jsonb_build_object('error', 'not_found'); end if;
+  if a.id = uid then return jsonb_build_object('error', 'self'); end if;
+  if exists (select 1 from blocks where blocker = uid and blocked = a.id) then return jsonb_build_object('error', 'blocked', 'name', a.name); end if;
+  if exists (select 1 from group_members where group_id = p_group and user_id = a.id and status in ('pending', 'accepted')) then return jsonb_build_object('ok', true, 'name', a.name); end if;
+  if (select count(*) from group_members where group_id = p_group and status in ('pending', 'accepted')) >= 10 then return jsonb_build_object('error', 'full'); end if;
+  insert into group_members (group_id, user_id) values (p_group, a.id)
+  on conflict (group_id, user_id) do update set status = 'pending', invited_at = now(), joined_at = null, updated_at = now();
+  update groups set updated_at = now() where id = p_group;
+  return jsonb_build_object('ok', true, 'name', a.name);
+end $$;
+
+-- Annehmen (true) oder Ablehnen (false) nur bei offener Einladung; Antwort zurücknehmen (null = wieder offen) nur kurz danach
+create or replace function public.g_respond(p_group uuid, p_accept boolean) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := me();
+begin
+  if p_accept and (select count(*) from group_members where group_id = p_group and status = 'accepted') >= 10 then return jsonb_build_object('error', 'full'); end if;
+  update group_members set status = case when p_accept is null then 'pending' when p_accept then 'accepted' else 'declined' end,
+    joined_at = case when p_accept then now() else null end, updated_at = now()
+  where group_id = p_group and user_id = uid and not (p_accept is not null and status <> 'pending')
+    and (p_accept is not null or (status in ('accepted', 'declined') and updated_at > now() - interval '15 minutes'))
+    and exists (select 1 from groups where id = p_group and not deleted);
+  if not found then return jsonb_build_object('error', 'gone'); end if;
+  update groups set updated_at = now() where id = p_group;
+  return jsonb_build_object('ok', true);
+end $$;
+
+-- Austreten: Eigene Beiträge bleiben in der Gruppe. Der Ersteller gibt die Rolle an das längste Mitglied ab.
+-- Wäre danach niemand mehr da, meldet die Funktion „last“: Die App fragt dann, ob die Gruppe gelöscht werden soll.
+create or replace function public.g_leave(p_group uuid) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := me();
+begin
+  if not exists (select 1 from group_members where group_id = p_group and user_id = uid and status = 'accepted') then return jsonb_build_object('error', 'gone'); end if;
+  if not exists (select 1 from group_members where group_id = p_group and user_id <> uid and status = 'accepted') then return jsonb_build_object('error', 'last'); end if;
+  update group_members set status = 'left', updated_at = now() where group_id = p_group and user_id = uid;
+  perform public.g_fix_owner(p_group);
+  update groups set updated_at = now() where id = p_group;
+  return jsonb_build_object('ok', true);
+end $$;
+
+-- Rückgängig nach dem Austreten (nur kurz danach): wieder dabei (die Ersteller-Rolle bleibt beim neuen Ersteller)
+create or replace function public.g_rejoin(p_group uuid) returns jsonb
+language plpgsql security definer set search_path = public as $$
+begin
+  update group_members set status = 'accepted', joined_at = coalesce(joined_at, now()), updated_at = now()
+  where group_id = p_group and user_id = me() and status = 'left' and updated_at > now() - interval '15 minutes' and exists (select 1 from groups where id = p_group and not deleted);
+  if not found then return jsonb_build_object('error', 'gone'); end if;
+  update groups set updated_at = now() where id = p_group;
+  return jsonb_build_object('ok', true);
+end $$;
+
+-- Nur der Ersteller entfernt Personen (auch offene Einladungen) und holt sie per „Rückgängig“ zurück
+create or replace function public.g_remove(p_group uuid, p_user uuid, p_undo boolean) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := me();
+begin
+  if p_user = uid or not exists (select 1 from groups where id = p_group and owner = uid and not deleted) then return jsonb_build_object('error', 'forbidden'); end if;
+  if coalesce(p_undo, false) then
+    update group_members set status = case when joined_at is null then 'pending' else 'accepted' end, updated_at = now()
+    where group_id = p_group and user_id = p_user and status = 'removed';
+  else
+    update group_members set status = 'removed', updated_at = now()
+    where group_id = p_group and user_id = p_user and status in ('pending', 'accepted');
+  end if;
+  update groups set updated_at = now() where id = p_group;
+  return jsonb_build_object('ok', true);
+end $$;
+
+-- Gruppe löschen (nur der Ersteller; als letzte Person auch, wer übrig ist). Gibt die Dateien zurück, die die App aus dem Speicher löscht.
+create or replace function public.g_delete(p_group uuid) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := me(); paths jsonb;
+begin
+  if not exists (select 1 from groups where id = p_group and not deleted and (owner = uid or
+    (exists (select 1 from group_members where group_id = p_group and user_id = uid and status = 'accepted')
+     and not exists (select 1 from group_members where group_id = p_group and user_id <> uid and status = 'accepted')))) then
+    return jsonb_build_object('error', 'forbidden');
+  end if;
+  update groups set deleted = true, owner = uid, updated_at = now() where id = p_group;
+  update group_pages set deleted = true, title = '', text = '', updated_at = now() where group_id = p_group;
+  update group_posts set deleted = true, text = '', media = '[]'::jsonb, updated_at = now() where group_id = p_group;
+  delete from group_reactions where post_id in (select id from group_posts where group_id = p_group);
+  select coalesce(jsonb_agg(path), '[]'::jsonb) into paths from group_files where group_id = p_group;
+  return jsonb_build_object('ok', true, 'paths', paths);
+end $$;
+
+-- Erst nachdem die App die Dateien gelöscht hat: Anmeldungen der Dateien entfernen (gibt den Platz frei)
+create or replace function public.g_files_gone(p_group uuid, p_paths text[]) returns void
+language sql security definer set search_path = public as $$
+  delete from group_files f where f.group_id = p_group and f.path = any(p_paths)
+    and not exists (select 1 from storage.objects o where o.bucket_id = 'gmedia' and o.name = f.path)
+    and (f.post_id is null or exists (select 1 from groups g where g.id = p_group and g.deleted) or not exists (select 1 from group_posts p where p.id = f.post_id and not p.deleted))
+$$;
+
+-- Datei vor dem Hochladen anmelden: höchstens 10 MB pro Datei, 200 MB pro Gruppe
+create or replace function public.g_file_add(p_group uuid, p_path text, p_bytes bigint) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := me(); used bigint;
+begin
+  if not public.g_member(p_group) then return jsonb_build_object('error', 'forbidden'); end if;
+  if p_path is null or split_part(p_path, '/', 1) <> p_group::text or p_path !~ '^[0-9a-f-]{36}/[A-Za-z0-9-]{8,64}$' then return jsonb_build_object('error', 'path'); end if;
+  if p_bytes is null or p_bytes <= 0 or p_bytes > 10485760 then return jsonb_build_object('error', 'big'); end if;
+  if exists (select 1 from group_files where path = p_path) then
+    if exists (select 1 from group_files where path = p_path and author = uid) then return jsonb_build_object('ok', true, 'used', public.g_used(p_group)); end if;
+    return jsonb_build_object('error', 'path');
+  end if;
+  perform pg_advisory_xact_lock(hashtext(p_group::text));
+  used := public.g_used(p_group);
+  if used + p_bytes > 209715200 then return jsonb_build_object('error', 'full', 'used', used); end if;
+  insert into group_files (path, group_id, author, bytes) values (p_path, p_group, uid, p_bytes);
+  return jsonb_build_object('ok', true, 'used', used + p_bytes);
+end $$;
+
+-- Beitrag anlegen oder ändern (nur die eigene Person). Gibt Dateien zurück, die nicht mehr gebraucht werden.
+create or replace function public.g_post_put(p_id uuid, p_group uuid, p_day date, p_text text, p_media jsonb) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := me(); p group_posts; ids text[]; gone jsonb;
+begin
+  if not public.g_member(p_group) then return jsonb_build_object('error', 'forbidden'); end if;
+  if p_day is null or p_day > current_date + 1 or p_day < date '1900-01-01' then return jsonb_build_object('error', 'day'); end if;
+  if length(coalesce(p_text, '')) > 20000 or jsonb_typeof(coalesce(p_media, '[]'::jsonb)) <> 'array' or jsonb_array_length(coalesce(p_media, '[]'::jsonb)) > 12
+    or pg_column_size(coalesce(p_media, '[]'::jsonb)) > 8000 then return jsonb_build_object('error', 'big'); end if;
+  select * into p from group_posts where id = p_id for update;
+  if p.id is not null and (p.author is distinct from uid or p.group_id <> p_group) then return jsonb_build_object('error', 'forbidden'); end if;
+  if p.id is not null and p.deleted then return jsonb_build_object('error', 'gone'); end if;
+  select coalesce(array_agg(p_group::text || '/' || (m->>'id')), '{}') into ids from jsonb_array_elements(coalesce(p_media, '[]'::jsonb)) m;
+  -- Nur eigene, angemeldete Dateien dieser Gruppe dürfen im Beitrag stehen
+  if exists (select 1 from unnest(ids) x where not exists (select 1 from group_files f where f.path = x and f.author = uid and f.group_id = p_group and (f.post_id is null or f.post_id = p_id))) then
+    return jsonb_build_object('error', 'media');
+  end if;
+  if p.id is null then
+    insert into group_posts (id, group_id, author, day, text, media) values (p_id, p_group, uid, p_day, coalesce(p_text, ''), coalesce(p_media, '[]'::jsonb));
+  else
+    update group_posts set day = p_day, text = coalesce(p_text, ''), media = coalesce(p_media, '[]'::jsonb), updated_at = now() where id = p_id;
+  end if;
+  update group_files set post_id = p_id where path = any(ids);
+  select coalesce(jsonb_agg(path), '[]'::jsonb) into gone from group_files where post_id = p_id and not (path = any(ids));
+  return jsonb_build_object('ok', true, 'gone', gone);
+end $$;
+
+-- Beitrag löschen (nur die eigene Person). Rückgängig läuft in der App vor dem Löschen.
+create or replace function public.g_post_delete(p_id uuid) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := me(); paths jsonb;
+begin
+  update group_posts set deleted = true, text = '', media = '[]'::jsonb, updated_at = now() where id = p_id and author = uid and not deleted;
+  if not found then return jsonb_build_object('error', 'forbidden'); end if;
+  delete from group_reactions where post_id = p_id;
+  select coalesce(jsonb_agg(path), '[]'::jsonb) into paths from group_files where post_id = p_id;
+  return jsonb_build_object('ok', true, 'paths', paths);
+end $$;
+
+-- Reaktion setzen oder wegnehmen; mehrere Emojis pro Person und Beitrag sind erlaubt
+create or replace function public.g_react(p_post uuid, p_emoji text, p_on boolean) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := me(); g uuid;
+begin
+  if p_emoji is null or not (p_emoji = any(array['❤️', '😂', '😮', '😢', '👍', '🙏'])) then return jsonb_build_object('error', 'emoji'); end if;
+  select group_id into g from group_posts where id = p_post and not deleted;
+  if g is null or not public.g_member(g) then return jsonb_build_object('error', 'forbidden'); end if;
+  if p_on then insert into group_reactions (post_id, user_id, emoji) values (p_post, uid, p_emoji) on conflict do nothing;
+  else delete from group_reactions where post_id = p_post and user_id = uid and emoji = p_emoji; end if;
+  update group_posts set updated_at = now() where id = p_post;
+  return jsonb_build_object('ok', true);
+end $$;
+
+-- Freie Seite anlegen oder ändern: alle Mitglieder dürfen. Bei einer neueren Fassung kommt sie zurück, die App führt zusammen.
+create or replace function public.g_page_put(p_id uuid, p_group uuid, p_title text, p_text text, p_rev bigint) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := me(); p group_pages;
+begin
+  if not public.g_member(p_group) then return jsonb_build_object('error', 'forbidden'); end if;
+  if length(coalesce(p_title, '')) > 80 or length(coalesce(p_text, '')) > 50000 then return jsonb_build_object('error', 'big'); end if;
+  select * into p from group_pages where id = p_id for update;
+  if p.id is null then
+    if (select count(*) from group_pages where group_id = p_group and not deleted) >= 200 then return jsonb_build_object('error', 'many'); end if;
+    insert into group_pages (id, group_id, author, title, text, edited_by) values (p_id, p_group, uid, coalesce(p_title, ''), coalesce(p_text, ''), uid);
+    return jsonb_build_object('rev', 1);
+  end if;
+  if p.group_id <> p_group then return jsonb_build_object('error', 'forbidden'); end if;
+  if p.deleted then return jsonb_build_object('error', 'gone'); end if;
+  if p.rev <> p_rev then return jsonb_build_object('conflict', true, 'rev', p.rev, 'title', p.title, 'text', p.text); end if;
+  update group_pages set title = coalesce(p_title, ''), text = coalesce(p_text, ''), rev = p.rev + 1, edited_by = uid, updated_at = now() where id = p_id;
+  return jsonb_build_object('rev', p.rev + 1);
+end $$;
+
+-- Freie Seite löschen: wer sie angelegt hat oder der Ersteller der Gruppe. p_undo holt sie zurück.
+create or replace function public.g_page_delete(p_id uuid, p_undo boolean) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := me();
+begin
+  update group_pages p set deleted = not coalesce(p_undo, false), rev = p.rev + 1, updated_at = now()
+  where p.id = p_id and p.deleted = coalesce(p_undo, false) and public.g_member(p.group_id)
+    and (p.author = uid or exists (select 1 from groups g where g.id = p.group_id and g.owner = uid));
+  if not found then return jsonb_build_object('error', 'forbidden'); end if;
+  return jsonb_build_object('ok', true);
+end $$;
+
+-- Alles Neue seit p_since in einem Aufruf. Für Gruppen, die die App noch nicht kennt (p_known), kommt alles.
+create or replace function public.g_sync(p_since timestamptz, p_known uuid[]) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := me(); t timestamptz := now(); since timestamptz := coalesce(p_since, '-infinity'::timestamptz) - interval '10 seconds';
+  known uuid[] := coalesce(p_known, '{}'); acc uuid[];
+begin
+  -- Gruppen ohne Ersteller (Konto gelöscht) bekommen einen neuen
+  perform public.g_fix_owner(g.id) from groups g join group_members m on m.group_id = g.id and m.user_id = uid
+    where not g.deleted and (g.owner is null or not exists (select 1 from group_members o where o.group_id = g.id and o.user_id = g.owner and o.status = 'accepted'));
+  select coalesce(array_agg(m.group_id), '{}') into acc from group_members m join groups g on g.id = m.group_id
+    where m.user_id = uid and m.status = 'accepted' and not g.deleted;
+  return jsonb_build_object(
+    'now', t,
+    'groups', coalesce((select jsonb_agg(jsonb_build_object(
+        'id', g.id, 'name', case when m.status in ('pending', 'accepted') and not g.deleted then g.name else '' end,
+        'color', g.color, 'emoji', g.emoji, 'owner', g.owner, 'deleted', g.deleted, 'status', m.status, 'invited_at', m.invited_at,
+        'created_at', g.created_at, 'updated_at', g.updated_at,
+        'owner_name', (select a.name from accounts a where a.id = g.owner),
+        'used', case when m.status = 'accepted' then public.g_used(g.id) else 0 end,
+        'members', case when m.status in ('pending', 'accepted') and not g.deleted then coalesce((select jsonb_agg(jsonb_build_object(
+            'uid', a.id, 'handle', case when m.status = 'accepted' then a.handle else null end, 'name', a.name, 'color', a.color, 'status', o.status, 'joined_at', o.joined_at) order by o.joined_at nulls last, o.invited_at)
+          from group_members o join accounts a on a.id = o.user_id where o.group_id = g.id and o.status in ('pending', 'accepted', 'left')), '[]'::jsonb) else '[]'::jsonb end))
+      from group_members m join groups g on g.id = m.group_id where m.user_id = uid), '[]'::jsonb),
+    'posts', coalesce((select jsonb_agg(jsonb_build_object(
+        'id', p.id, 'group', p.group_id, 'author', p.author, 'author_name', (select a.name from accounts a where a.id = p.author),
+        'author_color', (select a.color from accounts a where a.id = p.author),
+        'day', p.day, 'text', p.text, 'media', p.media, 'deleted', p.deleted, 'created_at', p.created_at, 'updated_at', p.updated_at,
+        'reactions', coalesce((select jsonb_object_agg(e.emoji, e.who) from (select r.emoji, jsonb_agg(r.user_id order by r.created_at) who from group_reactions r where r.post_id = p.id group by r.emoji) e), '{}'::jsonb)))
+      from group_posts p where p.group_id = any(acc) and (p.updated_at > since or not (p.group_id = any(known)))
+        and not (p.deleted and not (p.group_id = any(known)))), '[]'::jsonb),
+    'pages', coalesce((select jsonb_agg(jsonb_build_object(
+        'id', p.id, 'group', p.group_id, 'author', p.author, 'title', p.title, 'text', p.text, 'rev', p.rev, 'deleted', p.deleted,
+        'edited_by', p.edited_by, 'created_at', p.created_at, 'updated_at', p.updated_at))
+      from group_pages p where p.group_id = any(acc) and (p.updated_at > since or not (p.group_id = any(known)))
+        and not (p.deleted and not (p.group_id = any(known)))), '[]'::jsonb)
+  );
+end $$;
+
+-- Speicher-Regeln: lesen dürfen alle Mitglieder, hochladen nur angemeldete eigene Dateien,
+-- löschen die Person, der die Datei gehört, der Ersteller, oder alle, wenn die Datei nicht mehr angemeldet ist
+create or replace function public.g_can_read(p_name text) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from group_members m join groups g on g.id = m.group_id
+    where m.group_id::text = split_part(p_name, '/', 1) and m.user_id = auth.uid() and m.status = 'accepted' and not g.deleted)
+$$;
+create or replace function public.g_can_write(p_name text) returns boolean
+language sql stable security definer set search_path = public as $$
+  select public.g_can_read(p_name) and exists (select 1 from group_files f where f.path = p_name and f.author = auth.uid())
+$$;
+create or replace function public.g_can_delete(p_name text) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from group_members m join groups g on g.id = m.group_id
+      where m.group_id::text = split_part(p_name, '/', 1) and m.user_id = auth.uid() and (m.status = 'accepted' or g.owner = auth.uid()))
+    and (not exists (select 1 from group_files f where f.path = p_name)
+      or exists (select 1 from group_files f where f.path = p_name and f.author = auth.uid())
+      or exists (select 1 from groups g where g.id::text = split_part(p_name, '/', 1) and g.owner = auth.uid()))
+$$;
+
+revoke execute on function public.g_member(uuid), public.g_used(uuid), public.g_fix_owner(uuid) from public, anon, authenticated;
+revoke execute on function public.g_create(uuid, text, text, text), public.g_update(uuid, text, text, text), public.g_invite(uuid, uuid), public.g_respond(uuid, boolean),
+  public.g_leave(uuid), public.g_rejoin(uuid), public.g_remove(uuid, uuid, boolean), public.g_delete(uuid), public.g_files_gone(uuid, text[]), public.g_file_add(uuid, text, bigint),
+  public.g_post_put(uuid, uuid, date, text, jsonb), public.g_post_delete(uuid), public.g_react(uuid, text, boolean), public.g_page_put(uuid, uuid, text, text, bigint),
+  public.g_page_delete(uuid, boolean), public.g_sync(timestamptz, uuid[]), public.g_can_read(text), public.g_can_write(text), public.g_can_delete(text) from public, anon;
+grant execute on function public.g_create(uuid, text, text, text), public.g_update(uuid, text, text, text), public.g_invite(uuid, uuid), public.g_respond(uuid, boolean),
+  public.g_leave(uuid), public.g_rejoin(uuid), public.g_remove(uuid, uuid, boolean), public.g_delete(uuid), public.g_files_gone(uuid, text[]), public.g_file_add(uuid, text, bigint),
+  public.g_post_put(uuid, uuid, date, text, jsonb), public.g_post_delete(uuid), public.g_react(uuid, text, boolean), public.g_page_put(uuid, uuid, text, text, bigint),
+  public.g_page_delete(uuid, boolean), public.g_sync(timestamptz, uuid[]), public.g_can_read(text), public.g_can_write(text), public.g_can_delete(text) to authenticated;
+
+insert into storage.buckets (id, name, public, file_size_limit) values ('gmedia', 'gmedia', false, 10485760)
+on conflict (id) do nothing;
+
+drop policy if exists "gmedia select" on storage.objects;
+drop policy if exists "gmedia insert" on storage.objects;
+drop policy if exists "gmedia update" on storage.objects;
+drop policy if exists "gmedia delete" on storage.objects;
+create policy "gmedia select" on storage.objects for select to authenticated using (bucket_id = 'gmedia' and public.g_can_read(name));
+create policy "gmedia insert" on storage.objects for insert to authenticated with check (bucket_id = 'gmedia' and public.g_can_write(name));
+create policy "gmedia update" on storage.objects for update to authenticated using (bucket_id = 'gmedia' and public.g_can_write(name));
+create policy "gmedia delete" on storage.objects for delete to authenticated using (bucket_id = 'gmedia' and public.g_can_delete(name));

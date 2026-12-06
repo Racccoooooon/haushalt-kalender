@@ -183,6 +183,7 @@ async function acctSync(pid, depth = 0) {
       patchAcct(pid, { name: profile.name, color: profile.color });
     }
     await sharesSync(pid);
+    if (typeof gmSync === 'function' && pid === S.profile?.id) await gmSync(pid).catch(e => console.warn(e));
     patchAcct(pid, { lastSyncAt: Date.now(), lastError: null });
     updateAcctStatus();
     return true;
@@ -682,7 +683,7 @@ async function acctSignOut() {
     for (const [k, v] of Object.entries(saved)) if (v !== null) store.set(k, v);
     await loadProfiles();
     if (S.screen === 'profiles') render();
-  });
+  }, () => (typeof gmWipe === 'function' ? gmWipe(pid) : null));
 }
 
 // Konto endgültig löschen: Server-Daten weg, das Profil bleibt nur auf diesem Gerät (mit Rückgängig, solange die Meldung steht)
@@ -733,6 +734,7 @@ async function acctDeleteDialog() {
     await rawBulk('notes', { put: notes.filter(n => n.share && !n.shared).map(un) });
     await rawBulk('entries', { put: entries.filter(e => e.share && !e.shared).map(un) });
     [acctKey(pid), tombKey(pid), shareKey(pid), bellKey(pid), contactsKey(pid)].forEach(k => store.del(k));
+    if (typeof gmWipe === 'function') await gmWipe(pid);
     leaving.delete(pid);
     await loadProfiles();
     if (S.profile?.id === pid) { S.profile = S.profiles.find(x => x.id === pid) || S.profile; await loadProfileData(); }
@@ -1336,7 +1338,7 @@ function pendingInvites(pid = S.profile?.id) {
 function bellCount(pid = S.profile?.id) {
   if (!acct(pid)) return 0;
   const b = store.get(bellKey(pid), { seen: 0, items: [] });
-  return pendingInvites(pid).length + b.items.filter(n => n.at > b.seen).length;
+  return pendingInvites(pid).length + (typeof gmInviteList === 'function' ? gmInviteList(pid).length : 0) + b.items.filter(n => n.at > b.seen).length;
 }
 
 function bellHTML() {
@@ -1359,7 +1361,13 @@ const NOTICE_TXT = {
   left: '{w} ist aus „{t}“ ausgetreten.',
   deleted: '{w} hat „{t}“ abgesagt.',
   removed: '{w} hat dich aus „{t}“ ausgeladen.',
+  gpost: '{w} hat einen Beitrag zu „{t}“ hinzugefügt ({d}).',
+  gposts: '{w} hat {n} Beiträge zu „{t}“ hinzugefügt ({d}).',
+  gremoved: '{w} hat dich aus der Gruppe „{t}“ entfernt.',
+  gdeleted: '{w} hat die Gruppe „{t}“ gelöscht.',
+  gjoined: '{w} ist der Gruppe „{t}“ beigetreten.',
 };
+const noticeText = n => T(NOTICE_TXT[n.kind === 'gposts' && n.n === 1 ? 'gpost' : n.kind] || '', { w: n.who || '', t: n.title || '', n: n.n || 0, d: n.day ? fmtShort(n.day) : '' });
 
 function inviteWhen(s) {
   const d = s.data || {};
@@ -1376,16 +1384,17 @@ async function bellDialog() {
   const seenBefore = b.seen;
   store.set(bellKey(pid), { ...b, seen: Date.now() });
   // Zwei Bereiche: offene Einladungen und sonstige Benachrichtigungen (Platz für weitere Arten später)
-  let tab = pendingInvites(pid).length || !b.items.some(n => n.at > seenBefore) ? 'inv' : 'news';
+  const ginv = () => (typeof gmInviteList === 'function' ? gmInviteList(pid) : []);
+  let tab = pendingInvites(pid).length || ginv().length || !b.items.some(n => n.at > seenBefore) ? 'inv' : 'news';
   const render = () => {
-    const inv = pendingInvites(pid);
+    const inv = pendingInvites(pid), gi = ginv();
     const items = store.get(bellKey(pid), { items: [] }).items;
     const fresh = items.filter(n => n.at > seenBefore).length;
     const tabBtn = (k, label, n) => `<button type="button" data-bell-tab="${k}" aria-pressed="${tab === k}">${T(label)}${n ? ` <b class="bell-tn">${n}</b>` : ''}</button>`;
     return `
       <div class="menu bell-menu">
         <h2 class="m-title">${T('Mitteilungen')}</h2>
-        <div class="seg sm bell-tabs">${tabBtn('inv', 'Einladungen', inv.length)}${tabBtn('news', 'Benachrichtigungen', fresh)}</div>
+        <div class="seg sm bell-tabs">${tabBtn('inv', 'Einladungen', inv.length + gi.length)}${tabBtn('news', 'Benachrichtigungen', fresh)}</div>
         <section class="bell-sec" data-sec="inv" ${tab === 'inv' ? '' : 'hidden'}>
         ${inv.length ? `<ul class="bell-list">${inv.map(s => `
           <li class="bell-inv">
@@ -1396,11 +1405,21 @@ async function bellDialog() {
               <button class="btn soft sm" data-answer="0" data-id="${s.id}">${T('Ablehnen')}</button>
               <button class="btn primary sm" data-answer="1" data-id="${s.id}">${T('Annehmen')}</button>
             </div>
-          </li>`).join('')}</ul>` : `<p class="help">${T('Keine offenen Einladungen.')}</p>`}
+          </li>`).join('')}</ul>` : ''}
+        ${gi.length ? `<ul class="bell-list">${gi.map(g => `
+          <li class="bell-inv">
+            <p><b>${esc(g.owner_name || '')}</b> ${T('lädt dich in die Gruppe ein:')} „${esc(g.emoji ? `${g.emoji} ${g.name}` : g.name)}“</p>
+            <small>${T('Gemeinsames Tagebuch und Seiten')} · ${T('nicht Ende-zu-Ende-verschlüsselt')}</small>
+            <div class="bell-act">
+              <button class="btn soft sm" data-ganswer="0" data-id="${g.id}">${T('Ablehnen')}</button>
+              <button class="btn primary sm" data-ganswer="1" data-id="${g.id}">${T('Annehmen')}</button>
+            </div>
+          </li>`).join('')}</ul>` : ''}
+        ${inv.length || gi.length ? '' : `<p class="help">${T('Keine offenen Einladungen.')}</p>`}
         </section>
         <section class="bell-sec" data-sec="news" ${tab === 'news' ? '' : 'hidden'}>
         ${items.length ? `<ul class="bell-list">${items.map(n => `
-          <li class="bell-news ${n.at > seenBefore ? 'new' : ''}"><p>${esc(T(NOTICE_TXT[n.kind] || '', { w: n.who || '', t: n.title || '' }))}</p><small>${new Date(n.at).toLocaleString(LOC(), { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' })}</small></li>`).join('')}</ul>` : `<p class="help">${T('Noch keine Benachrichtigungen. Hier erscheint z. B., wenn jemand deine Einladung annimmt.')}</p>`}
+          <li class="bell-news ${n.at > seenBefore ? 'new' : ''}">${n.gid ? `<button type="button" class="bell-go" data-gopen="${n.gid}" data-day="${n.day || ''}">` : ''}<p>${esc(noticeText(n))}</p><small>${new Date(n.at).toLocaleString(LOC(), { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' })}</small>${n.gid ? '</button>' : ''}</li>`).join('')}</ul>` : `<p class="help">${T('Noch keine Benachrichtigungen. Hier erscheint z. B., wenn jemand deine Einladung annimmt.')}</p>`}
         </section>
         <button class="btn soft wide" data-action="close-modal">${T('Schließen')}</button>
       </div>`;
@@ -1412,12 +1431,14 @@ async function bellDialog() {
       modalLayer.querySelectorAll('.bell-sec').forEach(s => { s.hidden = s.dataset.sec !== tab; });
     }));
     modalLayer.querySelectorAll('[data-answer]').forEach(btn => btn.addEventListener('click', () => answerInvite(btn.dataset.id, btn.dataset.answer === '1')));
+    modalLayer.querySelectorAll('[data-ganswer]').forEach(btn => btn.addEventListener('click', () => { closeModal(); gmAnswer(btn.dataset.id, btn.dataset.ganswer === '1'); }));
+    modalLayer.querySelectorAll('[data-gopen]').forEach(btn => btn.addEventListener('click', () => { closeModal(); gmOpenFromBell(btn.dataset.gopen, btn.dataset.day); }));
     modalLayer.querySelectorAll('[data-block]').forEach(btn => btn.addEventListener('click', () => blockOwner(btn.dataset.block, btn.dataset.owner)));
   };
   openModal(render());
   wire();
   updateBell();
-  if (navigator.onLine) sharesSync(pid).then(() => { if ($('.bell-menu')) { openModal(render()); wire(); } }).catch(() => {});
+  if (navigator.onLine) Promise.all([sharesSync(pid), typeof gmSync === 'function' ? gmSync(pid) : null]).then(() => { if ($('.bell-menu')) { openModal(render()); wire(); } }).catch(() => {});
 }
 
 async function answerInvite(sid, accept) {

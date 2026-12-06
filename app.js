@@ -350,6 +350,9 @@ const ICON = {
   note: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 3.5h8l4 4v11.5a1.5 1.5 0 0 1-1.5 1.5h-10.5a1.5 1.5 0 0 1-1.5-1.5v-14a1.5 1.5 0 0 1 1.5-1.5z"/><path d="M14 3.5V8h4.5M8.5 12.5h7M8.5 16h5"/></svg>',
   book: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4.5A1.5 1.5 0 0 1 6.5 3H19v15.5H6.5A1.5 1.5 0 0 0 5 20z"/><path d="M5 20a1.5 1.5 0 0 0 1.5 1.5H19M9 7.5h6"/></svg>',
   pin: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-6.5-6-6.5-11a6.5 6.5 0 0 1 13 0c0 5-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.3"/></svg>',
+  people: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8.5" r="3.3"/><path d="M3 19.5c.6-3.3 3-5.2 6-5.2s5.4 1.9 6 5.2"/><path d="M15.2 5.6a3.1 3.1 0 1 1 1.3 5.9M17.2 14.5c2 .5 3.4 2.2 3.8 5"/></svg>',
+  dots: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5.5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="18.5" cy="12" r="1.4"/></svg>',
+  smile: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M8.5 14c.8 1.4 2 2.1 3.5 2.1s2.7-.7 3.5-2.1M9.3 9.6h.01M14.7 9.6h.01"/></svg>',
 };
 
 const ICON_GIFT = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="9" width="16" height="11" rx="1.5"/><path d="M3.5 9h17v3.5h-17zM12 9v11M12 9C10.5 5.5 6.5 5 6.8 7.4 7 8.8 10 9 12 9zm0 0c1.5-3.5 5.5-4 5.2-1.6C17 8.8 14 9 12 9z"/></svg>';
@@ -567,7 +570,7 @@ function renderApp() {
   const p = S.profile;
   appEl.innerHTML = `
     <header class="topbar">
-      <span class="topbar-title">${T({ calendar: 'Kalender', diary: 'Tagebuch', notes: 'Notizen', map: 'Karte' }[S.view])}</span>
+      <span class="topbar-title">${T({ calendar: 'Kalender', diary: 'Tagebuch', shared: 'Gemeinsam', notes: 'Notizen', map: 'Karte' }[S.view])}</span>
       ${typeof bellHTML === 'function' ? bellHTML() : ''}
       <button class="avatar-btn" data-action="profile-menu" aria-label="${T('Profil {n}: Einstellungen und Backup', { n: esc(p.name) })}${backupDue() ? T(', Backup empfohlen') : ''}">${avatar(p)}${backupDue() ? '<i class="due-dot" aria-hidden="true"></i>' : ''}</button>
     </header>
@@ -577,9 +580,11 @@ function renderApp() {
     <nav class="tabbar" aria-label="${T('Bereiche')}">
       <button class="tab" data-action="tab" data-tab="calendar" aria-label="${T('Kalender')}" aria-current="${S.view === 'calendar' ? 'page' : 'false'}">${ICON.cal}<span>${T('Kalender')}</span></button>
       <button class="tab" data-action="tab" data-tab="diary" aria-label="${T('Tagebuch')}" aria-current="${S.view === 'diary' ? 'page' : 'false'}">${ICON.book}<span>${T('Tagebuch')}</span></button>
+      <button class="tab" data-action="tab" data-tab="shared" aria-label="${T('Gemeinsam')}" aria-current="${S.view === 'shared' ? 'page' : 'false'}">${ICON.people}<span>${T('Gemeinsam')}</span></button>
       <button class="tab" data-action="tab" data-tab="notes" aria-label="${T('Notizen')}" aria-current="${S.view === 'notes' ? 'page' : 'false'}">${ICON.list}<span>${T('Notizen')}</span></button>
       <button class="tab" data-action="tab" data-tab="map" aria-label="${T('Karte')}" aria-current="${S.view === 'map' ? 'page' : 'false'}">${ICON.map}<span>${T('Karte')}</span></button>
     </nav>`;
+  if (typeof gmTabBadge === 'function') gmTabBadge();
   renderView();
 }
 
@@ -622,6 +627,7 @@ function renderView() {
   if (fs) fs.innerHTML = fabHTML();
   if (S.view === 'map') { renderMap(el); return; }
   if (S.view === 'diary') { if (!sheetOpen) renderDiaryView(el); return; }
+  if (S.view === 'shared') { renderGm(el); return; }
   const y = window.scrollY;
   const tx = $('.ntabs', el)?.scrollLeft || 0;
   el.innerHTML = S.view === 'calendar' ? calendarHTML() : notesHTML();
@@ -998,6 +1004,7 @@ function fabHTML() {
   if (S.view === 'calendar') return `<button class="fab round cal-fab" data-action="fab-add" aria-label="${T('Neu anlegen für {d}', { d: esc(fmtLong(calSel())) })}">${ICON.plus}</button>`;
   if (S.view === 'diary') return `<button class="fab round" data-action="fab-diary" aria-label="${T('Heute ins Tagebuch schreiben')}">${ICON.plus}</button>`;
   if (S.view === 'notes') return `<button class="fab round" data-action="new-note" aria-label="${T('Neu anlegen')}">${ICON.plus}</button>`;
+  if (S.view === 'shared' && typeof GM !== 'undefined' && GM.gid && GM.tab === 'diary') return `<button class="fab round" data-action="gm-write" aria-label="${T('Beitrag schreiben')}">${ICON.plus}</button>`;
   return '';
 }
 
@@ -3350,12 +3357,14 @@ async function removeProfile(p, { undo }) {
   await loadProfiles();
   S.screen = 'profiles';
   render();
+  const gmGone = () => (typeof gmWipe === 'function' ? gmWipe(p.id) : null);
   toast(T('Profil „{n}“ gelöscht', { n: p.name }), snap && (async () => {
     await DB.put('profiles', p);
     await DB.replaceProfileData(p.id, snap);
     await loadProfiles();
     if (S.screen === 'profiles') render();
-  }));
+  }), gmGone);
+  if (!snap) gmGone();
 }
 
 async function deleteProfile() {
@@ -5815,6 +5824,7 @@ const actions = {
     // Der Tag als Fenster gehört zum Kalender: beim Wechsel in einen anderen Bereich schließen
     if (sheetOpen) closeSheet();
     if (S.view === 'diary') leaveDiaryView();
+    if (S.view === 'shared' && typeof gmRecStop === 'function') gmRecStop(true);
     // Der Tagebuch-Reiter öffnet immer mit heute
     if (el.dataset.tab === 'diary') S.diaryDay = S.diaryOpenedFor = todayIso();
     S.view = el.dataset.tab;
