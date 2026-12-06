@@ -2087,7 +2087,7 @@ body:has(#modal-layer:not([hidden])) #toast { bottom: auto; top: calc(var(--safe
 .gm-dayh small { margin-left: 6px; color: var(--accent); font-weight: 600; }
 .gm-none { color: var(--muted); margin: 6px 2px; }
 .gm-post { background: var(--surface); border-radius: 18px; box-shadow: var(--shadow); padding: 12px 14px; display: grid; gap: 8px; }
-.gm-post.fresh { box-shadow: var(--shadow), inset 3px 0 0 var(--accent-pop); }
+.gm-post.fresh { background: color-mix(in srgb, var(--accent-pop) 10%, var(--surface)); }
 .gm-ph { display: flex; align-items: center; gap: 8px; min-height: 36px; }
 .gm-ph b { font-size: 15px; }
 .gm-ph small { color: var(--muted); font-size: 13px; flex: 1; }
