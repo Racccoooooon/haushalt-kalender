@@ -38,10 +38,19 @@ const gmDel = (name, k) => gmTx(name, 'readwrite', s => s.delete(k));
 const gmBadgeKey = pid => `hk.gm.badge.${pid}`;
 // Stumm geschaltete Gruppen gelten nur auf diesem Gerät: keine Glocke, keine Zahl am Reiter
 const gmMuteKey = pid => `hk.gm.mute.${pid}`;
-const gmMuted = (gid, pid = GM.pid || S.profile?.id) => !!pid && store.get(gmMuteKey(pid), []).includes(gid);
-function gmSetMute(gid, on) {
-  const pid = GM.pid, l = store.get(gmMuteKey(pid), []).filter(x => x !== gid);
-  if (on) l.push(gid);
+// Einträge: Gruppen-ID (für immer) oder { gid, until } (bis zu diesem Zeitpunkt)
+const gmMuteUntil = (gid, pid = GM.pid || S.profile?.id) => {
+  if (!pid) return 0;
+  const e = store.get(gmMuteKey(pid), []).find(x => (x?.gid || x) === gid);
+  const u = !e ? 0 : typeof e === 'string' ? Infinity : e.until;
+  return u > Date.now() ? u : 0;
+};
+const gmMuted = (gid, pid) => !!gmMuteUntil(gid, pid);
+// ms: Dauer (Infinity = immer), 0 = aufheben
+function gmSetMute(gid, ms) {
+  const on = !!ms;
+  const pid = GM.pid, l = store.get(gmMuteKey(pid), []).filter(x => (x?.gid || x) !== gid && (typeof x === 'string' || x.until > Date.now()));
+  if (on) l.push(ms === Infinity ? gid : { gid, until: Date.now() + ms });
   store.set(gmMuteKey(pid), l);
   if (on) {
     const b = store.get(bellKey(pid), null);
@@ -388,13 +397,7 @@ async function renderGm(el) {
   const fs = $('#fab-slot');
   if (fs) fs.innerHTML = fabHTML();
   gmHydrate(el);
-  const pick = $('#gm-pick', el);
-  if (pick) {
-    const go = () => { if (pick.value && pick.value !== gmCurDay(GM.gid)) gmGoDay(pick.value); };
-    pick.addEventListener('keydown', ev => { pick._kb = true; if (ev.key === 'Enter') { ev.preventDefault(); go(); } });
-    pick.addEventListener('change', () => { if (!pick._kb) go(); });
-    pick.addEventListener('blur', () => { if (pick._kb) go(); });
-  }
+  $('#gm-pick', el)?.addEventListener('click', () => gmCal(GM.gid));
   const day = $('.gm-day', el);
   if (day) {
     // Wischen nach links oder rechts blättert zum nächsten oder vorigen Tag mit Beiträgen
@@ -513,7 +516,7 @@ function gmDiaryHTML(g) {
     newer && newer !== today && `<button type="button" class="btn soft sm" data-action="gm-day" data-day="${newer}">${T('Späterer Eintrag ({d})', { d: short(newer) })}${ICON.right}</button>`].filter(Boolean).join('');
   return `<nav class="diary-nav gm-dnav-in" aria-label="${T('Tage im Gruppentagebuch')}">
       <button type="button" class="icon-btn" data-action="gm-day" data-day="${older || ''}" aria-label="${T('Vorheriger Tag mit Beiträgen')}" ${older ? '' : 'disabled'}>${ICON.left}${older && freshOlder ? '<i class="gm-dot"></i>' : ''}</button>
-      <label class="diary-date"><span class="diary-rel">${relLabel(day)}</span><b>${esc(fmtLong(day))}<span class="gm-pickic">${ICON.down}</span></b><input id="gm-pick" type="date" value="${day}" max="${today}" aria-label="${T('Tag wählen')}"></label>
+      <button type="button" class="diary-date" id="gm-pick" data-day="${day}" aria-haspopup="dialog" aria-label="${esc(T('Tag wählen, gerade {d}', { d: fmtLong(day) }))}"><span class="diary-rel">${relLabel(day)}</span><b>${esc(fmtLong(day))}<span class="gm-pickic">${ICON.cal || ICON.down}</span></b></button>
       <button type="button" class="icon-btn" data-action="gm-day" data-day="${newer}" aria-label="${T(newer === today && !days.includes(today) ? 'Zu heute' : 'Nächster Tag mit Beiträgen')}" ${newer ? '' : 'disabled'}>${ICON.right}${newer && freshNewer ? '<i class="gm-dot"></i>' : ''}</button>
     </nav>
     <p class="sr" id="gm-ann" aria-live="polite"></p>
@@ -697,10 +700,7 @@ function gmMenu() {
       </li>`).join('')}</ul>
     ${own && gmSlots(g) > 0 ? `<button type="button" class="btn soft wide" data-gm-act="invite">${ICON.plus}${T('Personen einladen')}</button>` : ''}
     ${gmPrivacy(true)}
-    <div class="gm-mute">
-      <button type="button" class="btn soft wide" data-gm-mute>${gmMuted(g.id) ? ICON.bell : ICON.bellOff}<span>${T(gmMuted(g.id) ? 'Stummschaltung aufheben' : 'Stumm schalten')}</span></button>
-      <p class="help">${T(gmMuted(g.id) ? 'Neue Beiträge erscheinen hier nicht in der Glocke und nicht als Zahl am Reiter. Gilt nur auf diesem Gerät.' : 'Keine Hinweise in der Glocke und keine Zahl am Reiter für diese Gruppe. Gilt nur auf diesem Gerät.')}</p>
-    </div>
+    <div class="gm-mute">${gmMuteHTML(g)}</div>
     <p class="help gm-space">${T('Speicher der Gruppe: {u} von {m} MB belegt', { u: gmMB(g.used || 0), m: 200 })}</p>
     <div class="gm-macts">
       ${own ? `<button type="button" class="btn soft" data-gm-act="edit">${T('Name, Emoji und Farbe ändern')}</button>` : ''}
@@ -712,16 +712,33 @@ function gmMenu() {
       ${own ? `<button type="button" class="btn danger" data-gm-act="delete">${ICON.trash}${T('Gruppe löschen')}</button>` : ''}
     </div>`;
   openModal(render(), { label: 'gm-m-title' });
-  const muteBtn = $('[data-gm-mute]', modalLayer);
-  muteBtn?.addEventListener('click', () => {
-    const on = !gmMuted(g.id);
-    gmSetMute(g.id, on);
-    muteBtn.innerHTML = `${on ? ICON.bell : ICON.bellOff}<span>${T(on ? 'Stummschaltung aufheben' : 'Stumm schalten')}</span>`;
-    muteBtn.nextElementSibling.textContent = T(on ? 'Neue Beiträge erscheinen hier nicht in der Glocke und nicht als Zahl am Reiter. Gilt nur auf diesem Gerät.' : 'Keine Hinweise in der Glocke und keine Zahl am Reiter für diese Gruppe. Gilt nur auf diesem Gerät.');
-    toast(T(on ? '„{g}“ stumm geschaltet' : 'Hinweise für „{g}“ wieder an', { g: g.name }));
+  const muteBox = $('.gm-mute', modalLayer);
+  muteBox?.addEventListener('click', ev => {
+    const b = ev.target.closest('[data-gm-mute]');
+    if (!b) return;
+    const ms = Number(b.dataset.gmMute);
+    gmSetMute(g.id, ms);
+    muteBox.innerHTML = gmMuteHTML(g);
+    $('button', muteBox)?.focus();
+    toast(T(ms ? '„{g}“ stumm geschaltet' : 'Hinweise für „{g}“ wieder an', { g: g.name }));
   });
   modalLayer.querySelectorAll('[data-gm-remove]').forEach(b => b.addEventListener('click', () => gmRemove(g.id, b.dataset.gmRemove)));
   modalLayer.querySelectorAll('[data-gm-act]').forEach(b => b.addEventListener('click', () => ({ invite: gmInvite, edit: gmEdit, leave: gmLeave, delete: gmDeleteGroup, export: gmExport })[b.dataset.gmAct](g.id)));
+}
+
+// Stumm schalten für 8 Stunden, 1 Woche oder immer; ist es an, steht dort bis wann
+function gmMuteHTML(g) {
+  const u = gmMuteUntil(g.id);
+  if (u) return `<p class="gm-mute-st">${ICON.bellOff}<span>${u === Infinity ? T('Stumm geschaltet') : esc(T('Stumm bis {d}', { d: new Date(u).toLocaleString(LOC(), { weekday: 'short', day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) }))}</span></p>
+    <button type="button" class="btn soft wide" data-gm-mute="0">${ICON.bell}<span>${T('Stummschaltung aufheben')}</span></button>
+    <p class="help">${T('Neue Beiträge erscheinen hier nicht in der Glocke und nicht als Zahl am Reiter. Gilt nur auf diesem Gerät.')}</p>`;
+  return `<p class="gm-mute-h" id="gm-mute-h">${ICON.bellOff}<span>${T('Stumm schalten')}</span></p>
+    <div class="gm-mute-opts" role="group" aria-labelledby="gm-mute-h">
+      <button type="button" class="btn soft" data-gm-mute="${8 * 3600e3}">${T('8 Stunden')}</button>
+      <button type="button" class="btn soft" data-gm-mute="${7 * 864e5}">${T('1 Woche')}</button>
+      <button type="button" class="btn soft" data-gm-mute="Infinity">${T('Immer')}</button>
+    </div>
+    <p class="help">${T('Keine Hinweise in der Glocke und keine Zahl am Reiter für diese Gruppe. Gilt nur auf diesem Gerät.')}</p>`;
 }
 
 async function gmInvite(gid) {
@@ -1249,8 +1266,9 @@ function gmPage(id = null) {
   let base = { title: pg.title, text: pg.text, rev: pg.rev };
   openModal(`
     <header class="page-head">
-      <button class="page-back" data-action="close-modal">${ICON.left}<span>${T('Fertig')}</span></button>
-      <h2 id="page-title">${esc(g.name)}</h2>
+      <button class="page-back" data-action="close-modal" aria-label="${esc(T('Zurück zu {g}', { g: g.name }))}">${ICON.left}<span class="page-back-tx">${esc(g.name)}</span></button>
+      <h2 id="page-title">${esc(pg.title || T('Neue Seite'))}</h2>
+      <button class="page-done" data-action="close-modal">${T('Fertig')}</button>
     </header>
     <form class="menu gm-pageed" novalidate>
       <div class="gm-pe-head">
@@ -1278,12 +1296,15 @@ function gmPage(id = null) {
     const meta = $('.gm-pe-meta', modalLayer);
     if (meta) meta.textContent = T('Zuletzt geändert von {w}', { w: T('Du') });
     gmSync(S.profile.id).then(() => {
-      if (GM.merged === id && $('.gm-pageed', modalLayer) && document.activeElement !== x) { GM.merged = null; const p2 = GM.st.pages[id]; if (p2) { x.value = p2.text; t.value = p2.title; ltShow(x); base = { title: p2.title, text: p2.text, rev: p2.rev }; saved.textContent = T('Mit den Änderungen der anderen zusammengeführt'); } }
+      if (GM.merged === id && $('.gm-pageed', modalLayer) && document.activeElement !== x && !x._live?.contains(document.activeElement)) { GM.merged = null; const p2 = GM.st.pages[id]; if (p2) { x.value = p2.text; t.value = p2.title; ltShow(x); base = { title: p2.title, text: p2.text, rev: p2.rev }; saved.textContent = T('Mit den Änderungen der anderen zusammengeführt'); } }
     });
   };
   const soon = () => { saved.textContent = ''; clearTimeout(gmPageT); gmPageT = setTimeout(flush, 1500); };
-  t.addEventListener('input', soon);
+  const h2 = $('#page-title', modalLayer);
+  t.addEventListener('input', () => { h2.textContent = t.value.trim() || T('Neue Seite'); soon(); });
   x.addEventListener('input', soon);
+  // Abhaken in der Liste sofort speichern, damit „Zuletzt geändert“ gleich stimmt
+  x.addEventListener('lt-tick', () => { clearTimeout(gmPageT); flush(); });
   // Tippen auf ☐ bzw. ☑ am Zeilenanfang hakt ab (oder wieder auf)
   x.addEventListener('click', () => {
     const v = x.value, s = x.selectionStart;
@@ -1302,7 +1323,7 @@ function gmPage(id = null) {
   // Neue Fassung von anderen übernehmen, solange hier nichts ungespeichert ist
   gmModalRefresh = () => {
     const p2 = GM.st.pages[id];
-    if (!p2 || p2.pending || !$('.gm-pageed', modalLayer) || [t, x].includes(document.activeElement)) return;
+    if (!p2 || p2.pending || !$('.gm-pageed', modalLayer) || [t, x].includes(document.activeElement) || x._live?.contains(document.activeElement)) return;
     if (t.value.trim() !== base.title || x.value !== base.text) return;
     if (p2.rev !== base.rev) { t.value = p2.title; x.value = p2.text; ltShow(x); base = { title: p2.title, text: p2.text, rev: p2.rev }; }
   };
@@ -1357,7 +1378,78 @@ async function gmOpenFromBell(gid, day) {
 }
 
 // Im Tagebuch zu einem Tag springen (mit kurzer Blätter-Bewegung wie im eigenen Tagebuch)
-function gmGoDay(ds) {
+// Monatskalender zum Springen: Punkte zeigen Tage mit Beiträgen, Zukunft ist gesperrt. Pfeiltasten wandern durch die Tage.
+function gmCal(gid) {
+  const g = gmGroup(gid);
+  if (!g) return;
+  const today = todayIso(), cur = gmCurDay(gid);
+  const cnt = new Map(gmDays(gid).map(([d, l]) => [d, l.length]));
+  let ym = cur.slice(0, 7);
+  const wd = [...Array(7)].map((_, i) => new Date(2024, 0, 1 + i)); // 1.1.2024 war ein Montag
+  const grid = (focus = cur) => {
+    const [y, m] = ym.split('-').map(Number);
+    const first = new Date(y, m - 1, 1), n = new Date(y, m, 0).getDate(), lead = (first.getDay() + 6) % 7;
+    const cells = [...Array(lead).fill(''), ...[...Array(n)].map((_, i) => iso(new Date(y, m - 1, i + 1)))];
+    while (cells.length % 7) cells.push('');
+    const tabDay = focus.startsWith(ym) && focus <= today ? focus : cells.find(d => d && d <= today);
+    const rows = [];
+    for (let i = 0; i < cells.length; i += 7) rows.push(`<tr>${cells.slice(i, i + 7).map(d => {
+      if (!d) return '<td></td>';
+      const c = cnt.get(d) || 0, fut = d > today;
+      const lbl = `${fmtLong(d)}${c ? ', ' + T(c === 1 ? '1 Beitrag' : '{n} Beiträge', { n: c }) : ''}`;
+      return `<td><button type="button" class="gmc-d${c ? ' has' : ''}${d === today ? ' today' : ''}${d === cur ? ' sel' : ''}" data-d="${d}" tabindex="${d === tabDay ? 0 : -1}" aria-label="${esc(lbl)}"${d === cur ? ' aria-pressed="true"' : ''}${d === today ? ' aria-current="date"' : ''}${fut ? ' disabled' : ''}>${Number(d.slice(8))}${c ? '<i aria-hidden="true"></i>' : ''}</button></td>`;
+    }).join('')}</tr>`);
+    $('.gmc-m', modalLayer).textContent = first.toLocaleDateString(LOC(), { month: 'long', year: 'numeric' });
+    $('[data-gmc=next]', modalLayer).disabled = ym >= today.slice(0, 7);
+    $('.gmc tbody', modalLayer).innerHTML = rows.join('');
+    return tabDay;
+  };
+  openModal(`
+    <h2 class="m-title" id="gmc-t">${T('Tag wählen')}</h2>
+    <div class="gmc-head">
+      <button type="button" class="icon-btn" data-gmc="prev" aria-label="${T('Voriger Monat')}">${ICON.left}</button>
+      <b class="gmc-m" id="gmc-m" aria-live="polite"></b>
+      <button type="button" class="icon-btn" data-gmc="next" aria-label="${T('Nächster Monat')}">${ICON.right}</button>
+    </div>
+    <table class="gmc" aria-labelledby="gmc-m">
+      <thead><tr>${wd.map(d => `<th scope="col" abbr="${esc(d.toLocaleDateString(LOC(), { weekday: 'long' }))}">${esc(d.toLocaleDateString(LOC(), { weekday: 'short' }).replace('.', '').slice(0, 2))}</th>`).join('')}</tr></thead>
+      <tbody></tbody>
+    </table>
+    <p class="help gmc-key"><i aria-hidden="true"></i>${T('Tage mit Beiträgen')}</p>
+    <div class="m-actions">
+      <button type="button" class="btn soft" data-gmc="today">${T('Heute')}</button>
+      <button type="button" class="btn soft" data-action="close-modal">${T('Abbrechen')}</button>
+    </div>`, { label: 'gmc-t' });
+  const box = $('.modal', modalLayer);
+  const focusDay = d => $(`.gmc-d[data-d="${d}"]`, box)?.focus();
+  focusDay(grid());
+  const pick = d => { closeModal(); gmGoDay(d, true); };
+  const shift = (d, k) => { const x = parse(d); x.setDate(x.getDate() + k); return iso(x); };
+  box.addEventListener('click', ev => {
+    const b = ev.target.closest('.gmc-d, [data-gmc]');
+    if (!b || b.disabled) return;
+    if (b.dataset.d) { pick(b.dataset.d); return; }
+    const a = b.dataset.gmc;
+    if (a === 'today') { pick(today); return; }
+    const [y, m] = ym.split('-').map(Number);
+    ym = iso(new Date(y, m - 1 + (a === 'next' ? 1 : -1), 1)).slice(0, 7);
+    grid();
+    if (b.disabled) $('[data-gmc=prev]', box).focus();
+  });
+  box.addEventListener('keydown', ev => {
+    const b = ev.target.closest('.gmc-d');
+    const k = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }[ev.key];
+    if (!b || !k) return;
+    ev.preventDefault();
+    let d = shift(b.dataset.d, k);
+    if (d > today) d = today;
+    if (!d.startsWith(ym)) { ym = d.slice(0, 7); grid(d); }
+    else box.querySelectorAll('.gmc-d').forEach(x => { x.tabIndex = x.dataset.d === d ? 0 : -1; });
+    focusDay(d);
+  });
+}
+
+function gmGoDay(ds, focusPick = false) {
   const today = todayIso();
   if (ds > today) ds = today;
   const dir = ds < gmCurDay(GM.gid) ? -1 : 1;
@@ -1374,6 +1466,7 @@ function gmGoDay(ds) {
     const nav = $('.gm-dnav-in', el);
     if (nav && nav.getBoundingClientRect().top < 0) nav.scrollIntoView({ block: 'start' });
     if (side) ($(`.gm-dnav-in [data-action=gm-day]:${side}-child:not([disabled])`, el) || $('#gm-pick', el))?.focus({ preventScroll: true });
+    else if (focusPick) $('#gm-pick', el)?.focus({ preventScroll: true });
     const ann = $('#gm-ann', el);
     if (ann) ann.textContent = `${relLabel(gmCurDay(GM.gid))} ${fmtLong(gmCurDay(GM.gid))}`.trim();
   });
