@@ -2628,7 +2628,14 @@ function npDirty(keys = null) {
   return [...names].some(k => (!keys || keys.includes(k)) && (was[k] || []).join('|') !== (now[k] || []).join('|'));
 }
 
-// Abhaken in der Liste einer gespeicherten Notiz gilt sofort (wie in Apple Notizen), ohne „Änderungen speichern“
+// Abhaken und Schreiben im Text einer gespeicherten Notiz gilt sofort (wie in Apple Notizen), ohne „Änderungen speichern“
+let ntextTimer = null;
+document.addEventListener('input', ev => {
+  if (ev.target.id !== 'ntext-ta' || !NP?.noteId || noteById(NP.noteId)?.shared) return;
+  clearTimeout(ntextTimer);
+  const ta = ev.target;
+  ntextTimer = setTimeout(() => { if (ta.isConnected) ta.dispatchEvent(new Event('lt-tick', { bubbles: true })); }, 800);
+});
 document.addEventListener('lt-tick', async ev => {
   const ta = ev.target;
   if (ta.id !== 'ntext-ta' || !NP?.noteId) return;
@@ -2716,6 +2723,7 @@ function npMetaRow(n, e) {
   }
   return `<div class="np-row np-meta">
     ${e ? npLocBtn(e, n) : `<button type="button" class="btn ghost sm np-loc" data-action="np-loc-none">${ICON.pin}<span>${T('Ort hinzufügen')}</span></button>`}
+    ${e?.loc ? routeBtn(e.loc, 'btn ghost sm') : ''}
     ${series ? shareBtn(`n|${n.id}`) : e ? shareBtn(e.id) : typeOf(n) === 'note' ? shareBtn(`n|${n.id}`) : ''}
   </div>`;
 }
@@ -3923,8 +3931,9 @@ const gmapsUrl = l => `https://www.google.com/maps/search/?api=1&query=${l.lat.t
 // Route zum Ort: auf iPhone/iPad in Apple Karten, sonst in Google Maps
 const isApple = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const routeUrl = l => (isApple()
-  ? `https://maps.apple.com/?daddr=${l.lat.toFixed(6)},${l.lon.toFixed(6)}&dirflg=d`
+  ? `https://maps.apple.com/?daddr=${l.lat.toFixed(6)},${l.lon.toFixed(6)}&q=${encodeURIComponent(l.name || '')}`
   : `https://www.google.com/maps/dir/?api=1&destination=${l.lat.toFixed(6)},${l.lon.toFixed(6)}`);
+const mapsUrl = l => (isApple() ? `https://maps.apple.com/?ll=${l.lat.toFixed(6)},${l.lon.toFixed(6)}&q=${encodeURIComponent(l.name || '')}` : gmapsUrl(l));
 const routeBtn = (l, cls = 'btn soft sm') => (l ? `<a class="${cls} route-btn" href="${routeUrl(l)}" target="_blank" rel="noopener noreferrer" aria-label="${esc(T('Route zu {n}', { n: l.name }))}">${ICON.route}<span>${T('Route')}</span></a>` : '');
 const locLine = l => (l ? `<small class="d-loc">${ICON.pin}<span>${esc(l.name)}</span></small>` : '');
 const locBtn = (e, title) => `<button class="icon-btn sm loc-btn ${e.loc ? 'on' : ''}" data-action="entry-loc" data-id="${e.id}" title="${e.loc ? T('Ort: {n}', { n: esc(e.loc.name) }) : T('Ort hinzufügen')}" aria-label="${esc(title)}: ${e.loc ? T('Standort {n} ändern', { n: esc(e.loc.name) }) : T('Standort hinzufügen')}">${ICON.pin}</button>`;
@@ -4036,7 +4045,7 @@ function renderDiaryLoc() {
   el.innerHTML = l ? `
     <div class="loc-row">
       <button class="loc-name" data-action="diary-loc" aria-label="${T('Standort {n} ändern', { n: esc(l.name) })}">${ICON.pin}<span>${esc(l.name)}</span></button>
-      <a class="btn link sm" href="${gmapsUrl(l)}" target="_blank" rel="noopener">Google Maps</a>
+      <a class="btn link sm" href="${mapsUrl(l)}" target="_blank" rel="noopener">${isApple() ? T('Karten') : 'Google Maps'}</a>
       <button class="icon-btn sm" data-action="diary-loc-remove" aria-label="${T('Standort entfernen')}">${ICON.x}</button>
     </div>` : `<button class="btn soft loc-add" data-action="diary-loc">${ICON.pin}${T('Standort hinzufügen')}</button>`;
 }
@@ -4182,13 +4191,13 @@ function mapPopup(g) {
       return `<li><button class="mpop-i" data-date="${it.date}"><i class="mk-dot diary"></i><span><b>${fmt(it.date, { weekday: 'short' })} ${fmtShort(it.date)}</b><small>${t ? esc(t.slice(0, 60)) + (t.length > 60 ? '…' : '') : it.d.mediaCount ? T('Tagebuch mit Fotos oder Sprachmemos') : T('Tagebuch, nur Ort')}</small></span></button></li>`;
     }
     const note = noteById(it.e.noteId);
-    return `<li><button class="mpop-i" data-date="${it.date}"><i class="mk-dot note" style="--c:${colorOf(note.color)}"></i><span><b>${esc(note.title)}</b><small>${isRange(it.e) ? fmtSpan(it.e) : `${fmt(it.date, { weekday: 'short' })} ${fmtShort(it.date)}`}, ${statusLabel(it.e)}</small></span></button></li>`;
+    return `<li><button class="mpop-i" data-date="${it.date}"><i class="mk-dot note" style="--c:${colorOf(note.color)}"></i><span><b>${esc(note.title)}</b><small>${esc([isRange(it.e) ? fmtSpan(it.e) : `${fmt(it.date, { weekday: 'short' })} ${fmtShort(it.date)}${timeOf(it.e) ? `, ${fmtTime(timeOf(it.e))}` : ''}`, statusLabel(it.e)].filter(Boolean).join(' · '))}</small></span></button></li>`;
   }).join('');
   return `<div class="mpop">
     <p class="mpop-t">${esc(g.loc.name)}</p>
-    <p class="mpop-k">${g.type === 'diary' ? (n === 1 ? T('1 Tagebucheintrag') : T('{n} Tagebucheinträge', { n })) : (n === 1 ? T('1 Notiz-Eintrag') : T('{n} Notiz-Einträge', { n }))}</p>
+    <p class="mpop-k">${g.type === 'diary' ? (n === 1 ? T('1 Tagebucheintrag') : T('{n} Tagebucheinträge', { n })) : (n === 1 ? T('1 Termin oder Aufgabe') : T('{n} Termine und Aufgaben', { n }))}</p>
     <ul class="mpop-l">${rows}</ul>
-    <a class="btn primary sm mpop-g" href="${gmapsUrl(g.loc)}" target="_blank" rel="noopener">${T('In Google Maps öffnen')}</a>
+    <a class="btn primary sm mpop-g" href="${mapsUrl(g.loc)}" target="_blank" rel="noopener">${T(isApple() ? 'In Karten öffnen' : 'In Google Maps öffnen')}</a>
     ${routeBtn(g.loc)}
   </div>`;
 }
@@ -5011,7 +5020,9 @@ function formDialog({ title, body, ok, validate }) {
     $('[data-cancel]', form).addEventListener('click', () => closeModal());
     // Fehler direkt unter dem Feld zeigen; allgemeine Fehler unten, aber ins Bild geholt
     const clearErr = () => { $('.m-error', form).textContent = ''; form.querySelectorAll('.f-err').forEach(e => e.remove()); form.querySelectorAll('[aria-invalid]').forEach(e => e.removeAttribute('aria-invalid')); };
-    form.addEventListener('input', e => { if (e.target.matches('input:not([type=radio]):not([type=checkbox]), textarea')) clearErr(); });
+    // Beim Tippen verschwindet der Hinweis, behält aber seinen Platz – sonst rutscht alles darunter nach oben
+    const fadeErr = () => { $('.m-error', form).textContent = ''; form.querySelectorAll('.f-err').forEach(e => { e.style.visibility = 'hidden'; e.removeAttribute('role'); }); form.querySelectorAll('[aria-invalid]').forEach(e => e.removeAttribute('aria-invalid')); };
+    form.addEventListener('input', e => { if (e.target.matches('input:not([type=radio]):not([type=checkbox]), textarea')) fadeErr(); });
     form.addEventListener('submit', async ev => {
       ev.preventDefault();
       const fd = new FormData(form);
@@ -5391,12 +5402,12 @@ function listProgress(text) {
 }
 
 // Abhaken einer Zeile: Abgehakte rutschen innerhalb ihrer Liste nach unten, offene wieder nach oben
-function toggleLineText(text, i) {
+function toggleLineText(text, i, sort = true) {
   const lines = text.split('\n');
   const k = lineKind(lines[i] || '');
   if (!isChk(k)) return text;
   lines[i] = (k === 'c0' ? LT.c1 : LT.c0) + lines[i].slice(2);
-  return sortLists(lines.join('\n'));
+  return sort ? sortLists(lines.join('\n')) : lines.join('\n');
 }
 
 // In jeder zusammenhängenden Liste: offene Punkte oben, abgehakte unten (Reihenfolge sonst unverändert)
@@ -5498,14 +5509,26 @@ document.addEventListener('mousedown', ev => { if (ev.target.closest?.('.lt-bar 
 /* ---------- Abhaken wie in Apple Notizen ---------- */
 // Textfelder mit data-live zeigen eine Liste mit großen runden Haken, solange man nicht schreibt.
 // Tipp auf den Haken: abhaken, ohne dass die Tastatur aufgeht. Tipp auf den Text: Textfeld an dieser Zeile öffnen.
-function liveHTML(text) {
+function liveHTML(text, hold = null) {
   const lines = text.split('\n');
   while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
-  return lines.map((l, i) => {
+  const order = lines.map((l, i) => i);
+  for (let a = 0; a < lines.length; a++) {
+    if (!isChk(lineKind(lines[a]))) continue;
+    let b = a;
+    while (b < lines.length - 1 && isChk(lineKind(lines[b + 1]))) b++;
+    const blk = order.slice(a, b + 1), kd = i => hold?.get(i) || lineKind(lines[i]);
+    order.splice(a, blk.length, ...blk.filter(i => kd(i) === 'c0'), ...blk.filter(i => kd(i) === 'c1'));
+    a = b;
+  }
+  // Gerade abgehakte Punkte (hold) bleiben kurz an ihrer Stelle, damit der nächste Tipp nicht danebengeht.
+  // Text ist per Tastatur erreichbar: Enter öffnet das Textfeld an dieser Zeile.
+  const ed = t => `<span class="lt-t" tabindex="0" role="button" aria-label="${esc(T('{t} bearbeiten', { t: t || T('Leerer Punkt') }))}">${esc(t) || '&nbsp;'}</span>`;
+  return order.map(i => [lines[i], i]).map(([l, i]) => {
     const k = lineKind(l);
-    if (isChk(k)) return `<div class="lt-row lt-c${k === 'c1' ? ' on' : ''}" data-line="${i}"><button type="button" class="lt-box" data-live-tick="${i}" aria-pressed="${k === 'c1'}" aria-label="${esc(l.slice(2) || T('Leerer Punkt'))}">${k === 'c1' ? ICON.check : ''}</button><span class="lt-t">${esc(l.slice(2)) || '&nbsp;'}</span></div>`;
-    if (k === 'b') return `<div class="lt-row lt-b" data-line="${i}"><span class="lt-dot" aria-hidden="true">•</span><span class="lt-t">${esc(l.slice(2))}</span></div>`;
-    return l.trim() ? `<p class="lt-row lt-p" data-line="${i}">${esc(l)}</p>` : `<div class="lt-gap" data-line="${i}"></div>`;
+    if (isChk(k)) return `<div class="lt-row lt-c${k === 'c1' ? ' on' : ''}" data-line="${i}"><button type="button" class="lt-box" data-live-tick="${i}" aria-pressed="${k === 'c1'}" aria-label="${esc(l.slice(2) || T('Leerer Punkt'))}">${k === 'c1' ? ICON.check : ''}</button>${ed(l.slice(2))}</div>`;
+    if (k === 'b') return `<div class="lt-row lt-b" data-line="${i}"><span class="lt-dot" aria-hidden="true">•</span>${ed(l.slice(2))}</div>`;
+    return l.trim() ? `<p class="lt-row lt-p" data-line="${i}">${ed(l)}</p>` : `<div class="lt-gap" data-line="${i}"></div>`;
   }).join('');
 }
 function ltShow(ta) {
@@ -5514,7 +5537,16 @@ function ltShow(ta) {
   const on = !!listProgress(ta.value).total && document.activeElement !== ta;
   v.hidden = !on;
   ta.classList.toggle('lt-off', on);
-  if (on) v.innerHTML = liveHTML(ta.value);
+  if (on) v.innerHTML = liveHTML(ta.value, ta._hold) + `<button type="button" class="lt-add" data-live-add>${ICON.plus}<span>${T('Neuer Punkt')}</span></button>`;
+}
+// Neuen Punkt am Ende der Liste anfangen
+function ltAddItem(ta) {
+  ltEdit(ta);
+  const v = ta.value.replace(/\n+$/, '');
+  ta.value = v + (v ? '\n' : '') + LT.c0;
+  ta.setSelectionRange(ta.value.length, ta.value.length);
+  fireInput(ta);
+  growTa(ta);
 }
 // Textfeld öffnen, Cursor ans Ende der angetippten Zeile
 function ltEdit(ta, line = null) {
@@ -5540,17 +5572,41 @@ function ltLive(ta) {
   v.addEventListener('click', ev => {
     const b = ev.target.closest('[data-live-tick]');
     if (b) {
-      ta.value = toggleLineText(ta.value, Number(b.dataset.liveTick));
+      // Erst an Ort und Stelle abhaken; nach unten rutschen erst nach einer kurzen Pause (sonst trifft der nächste Tipp den falschen Punkt)
+      const li = Number(b.dataset.liveTick);
+      ta._hold = ta._hold || new Map();
+      if (!ta._hold.has(li)) ta._hold.set(li, lineKind(ta.value.split('\n')[li]));
+      ta.value = toggleLineText(ta.value, li, false);
       fireInput(ta);
       ta.dispatchEvent(new Event('lt-tick', { bubbles: true }));
       const label = b.getAttribute('aria-label');
       ltShow(ta);
-      // Mit der Tastatur: Fokus bleibt auf demselben Punkt, auch wenn er nach unten gerutscht ist
-      if (ev.detail === 0) [...v.querySelectorAll('[data-live-tick]')].find(x => x.getAttribute('aria-label') === label)?.focus({ preventScroll: true });
+      const refocus = () => { if (ev.detail === 0) [...v.querySelectorAll('[data-live-tick]')].find(x => x.getAttribute('aria-label') === label)?.focus({ preventScroll: true }); };
+      refocus();
+      clearTimeout(ta._sortT);
+      ta._sortT = setTimeout(() => {
+        ta._hold = null;
+        if (!ta.isConnected || v.hidden) return;
+        const sorted = sortLists(ta.value);
+        if (sorted === ta.value) { const had = v.contains(document.activeElement); ltShow(ta); if (had) [...v.querySelectorAll('[data-live-tick]')].find(x => x.getAttribute('aria-label') === label)?.focus({ preventScroll: true }); return; }
+        ta.value = sorted;
+        fireInput(ta);
+        ta.dispatchEvent(new Event('lt-tick', { bubbles: true }));
+        const had = v.contains(document.activeElement);
+        ltShow(ta);
+        if (had) [...v.querySelectorAll('[data-live-tick]')].find(x => x.getAttribute('aria-label') === label)?.focus({ preventScroll: true });
+      }, 1500);
       return;
     }
+    if (ev.target.closest('[data-live-add]')) { ltAddItem(ta); return; }
     const row = ev.target.closest('[data-line]');
     ltEdit(ta, row ? Number(row.dataset.line) : null);
+  });
+  v.addEventListener('keydown', ev => {
+    const t = ev.target.closest('.lt-t[tabindex]');
+    if (!t || (ev.key !== 'Enter' && ev.key !== ' ')) return;
+    ev.preventDefault();
+    ltEdit(ta, Number(t.closest('[data-line]').dataset.line));
   });
   ta.addEventListener('focusout', () => setTimeout(() => ltShow(ta), 0));
   ltShow(ta);
@@ -5781,7 +5837,7 @@ function flushDetails() {
   for (const [k, p] of detailsPending) {
     clearTimeout(p.timer);
     detailsPending.delete(k);
-    queueDetails(() => saveDetails(p.id, p.text, p.field));
+    queueDetails(async () => { const e = await saveDetails(p.id, p.text, p.field); if (p.ind?.isConnected) p.ind.innerHTML = e ? `${ICON.check}${T('Gespeichert')}` : ''; });
   }
 }
 
@@ -5794,11 +5850,12 @@ document.addEventListener('input', ev => {
   const p = { id: ta.dataset.id, text: ta.value, field };
   const ind = ta.nextElementSibling?.classList.contains('dt-saved') ? ta.nextElementSibling : null;
   if (ind) ind.textContent = T('Wird gespeichert …');
+  p.ind = ind;
   p.timer = setTimeout(() => queueDetails(async () => {
     if (detailsPending.get(key) !== p) return;
     detailsPending.delete(key);
     const e = await saveDetails(p.id, p.text, p.field);
-    if (!e) return;
+    if (!e) { if (ind) ind.textContent = ''; return; }
     // Aus einem wiederkehrenden Termin wurde ein echter: Feld und Bearbeiten zeigen ab jetzt auf ihn
     if (p.id !== e.id) {
       document.querySelectorAll(`[data-id="${CSS.escape(p.id)}"]`).forEach(x => { x.dataset.id = e.id; });
@@ -5931,7 +5988,14 @@ const actions = {
     const b = document.querySelector(`.more-toggle[data-k="${el.dataset.k}"]`);
     b?.focus({ preventScroll: true });
   },
-  'list-ins': el => { const ta = document.getElementById(el.dataset.for); if (ta) { ltEdit(ta); listInsert(ta, el.dataset.k); } },
+  'list-ins': el => {
+    const ta = document.getElementById(el.dataset.for);
+    if (!ta) return;
+    // Aus der Haken-Ansicht heraus: neuen Punkt anhängen statt die letzte Zeile umzuwandeln
+    if (ta._live && !ta._live.hidden && el.dataset.k === 'c') { ltAddItem(ta); return; }
+    ltEdit(ta);
+    listInsert(ta, el.dataset.k);
+  },
   'list-check': el => listCheck(el),
   dictate: el => { const ta = document.getElementById(el.dataset.for); if (ta) ltEdit(ta); dictate(el); },
   'diary-day': el => diaryGo(el.dataset.date, el.dataset.date < S.diaryDay ? -1 : el.dataset.date > S.diaryDay ? 1 : 0),
