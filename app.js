@@ -333,6 +333,7 @@ const ICON_REPEAT = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 3.
 const ICON = {
   video: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6.5" width="12.5" height="11" rx="2.5"/><path d="m15.5 10.5 5-3v9l-5-3"/></svg>',
   bell: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 16.5V11a5.5 5.5 0 0 1 11 0v5.5l1.5 2H5l1.5-2ZM10 20.5a2.2 2.2 0 0 0 4 0"/></svg>',
+  bellOff: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.2 6.3A5.5 5.5 0 0 1 17.5 11v4M6.5 11v5.5l-1.5 2h12M10 20.5a2.2 2.2 0 0 0 4 0M4 4l16 16"/></svg>',
   trash: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 7h15M9.5 7V4.75h5V7M6.5 7l.9 12.25c.07.98.9 1.75 1.88 1.75h5.44c.98 0 1.8-.77 1.88-1.75L17.5 7M10 11v6M14 11v6"/></svg>',
   cal: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>',
   list: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6.5h11M9 12h11M9 17.5h11"/><circle cx="4.75" cy="6.5" r="1.25"/><circle cx="4.75" cy="12" r="1.25"/><circle cx="4.75" cy="17.5" r="1.25"/></svg>',
@@ -350,6 +351,7 @@ const ICON = {
   note: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 3.5h8l4 4v11.5a1.5 1.5 0 0 1-1.5 1.5h-10.5a1.5 1.5 0 0 1-1.5-1.5v-14a1.5 1.5 0 0 1 1.5-1.5z"/><path d="M14 3.5V8h4.5M8.5 12.5h7M8.5 16h5"/></svg>',
   book: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4.5A1.5 1.5 0 0 1 6.5 3H19v15.5H6.5A1.5 1.5 0 0 0 5 20z"/><path d="M5 20a1.5 1.5 0 0 0 1.5 1.5H19M9 7.5h6"/></svg>',
   pin: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-6.5-6-6.5-11a6.5 6.5 0 0 1 13 0c0 5-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.3"/></svg>',
+  route: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5 20.5 12 12 20.5 3.5 12z"/><path d="M9.5 14.5V12a1.5 1.5 0 0 1 1.5-1.5h4M13 8.5l2 2-2 2"/></svg>',
   people: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8.5" r="3.3"/><path d="M3 19.5c.6-3.3 3-5.2 6-5.2s5.4 1.9 6 5.2"/><path d="M15.2 5.6a3.1 3.1 0 1 1 1.3 5.9M17.2 14.5c2 .5 3.4 2.2 3.8 5"/></svg>',
   dots: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5.5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="18.5" cy="12" r="1.4"/></svg>',
   smile: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M8.5 14c.8 1.4 2 2.1 3.5 2.1s2.7-.7 3.5-2.1M9.3 9.6h.01M14.7 9.6h.01"/></svg>',
@@ -2379,7 +2381,7 @@ function noteForm(n, { pause = true, below = '', type = null } = {}) {
     </fieldset>`;
   return `
     <div class="field"><label for="np-name">${T('Name')}</label><input id="np-name" name="title" maxlength="60" required autocomplete="off" value="${esc(n?.title || '')}" placeholder="${esc(T(TYPE_PH[ty]))}"></div>
-    <div class="field only-note nt-field"><label for="ntext-ta">${T('Text')}</label>${listBar('ntext-ta')}<textarea id="ntext-ta" class="lt-ta" name="ntext" rows="5" maxlength="${DETAILS_MAX}" placeholder="${esc(T('Text oder Liste, z. B. was in den Koffer muss'))}">${esc(n?.text || '')}</textarea></div>
+    <div class="field only-note nt-field"><label for="ntext-ta">${T('Text')}</label>${listBar('ntext-ta')}<textarea id="ntext-ta" class="lt-ta" data-live name="ntext" rows="5" maxlength="${DETAILS_MAX}" placeholder="${esc(T('Text oder Liste, z. B. was in den Koffer muss'))}">${esc(n?.text || '')}</textarea></div>
     ${typeSeg(ty, !n)}
     ${firstDate}
     ${below}
@@ -2625,6 +2627,21 @@ function npDirty(keys = null) {
   const was = byKey(JSON.parse(NP.snap || '[]')), now = byKey([...new FormData(f)]);
   return [...names].some(k => (!keys || keys.includes(k)) && (was[k] || []).join('|') !== (now[k] || []).join('|'));
 }
+
+// Abhaken in der Liste einer gespeicherten Notiz gilt sofort (wie in Apple Notizen), ohne „Änderungen speichern“
+document.addEventListener('lt-tick', async ev => {
+  const ta = ev.target;
+  if (ta.id !== 'ntext-ta' || !NP?.noteId) return;
+  const n = noteById(NP.noteId);
+  if (!n || n.shared) return; // geteilte Kopie: wie bisher über „Änderungen speichern“
+  const tx = ta.value.slice(0, DETAILS_MAX);
+  if (tx.trim()) n.text = tx; else delete n.text;
+  n.updatedAt = Date.now();
+  await DB.put('notes', n);
+  sharePush();
+  // Stand beim Öffnen mitziehen, sonst gälte das Abhaken als ungespeicherte Änderung
+  NP.snap = JSON.stringify(JSON.parse(NP.snap || '[]').map(([k, v]) => [k, k === 'ntext' ? ta.value : v]));
+});
 
 function openNotePage({ noteId = null, entryId = null, date = null, type = null, time = null, tpl = null } = {}) {
   flushDetails();
@@ -3903,6 +3920,12 @@ const joinBtn = n => (n?.link ? `<a class="icon-btn sm join-btn" href="${esc(n.l
 const validLoc = l => (l && typeof l.name === 'string' && Number.isFinite(+l.lat) && Number.isFinite(+l.lon) && Math.abs(l.lat) <= 90 && Math.abs(l.lon) <= 180
   ? { name: l.name.trim().slice(0, 120) || 'Standort', lat: Math.round(l.lat * 1e4) / 1e4, lon: Math.round(l.lon * 1e4) / 1e4, ...(/^[a-z]{2}$/.test(l.cc) ? { cc: l.cc } : {}) } : null);
 const gmapsUrl = l => `https://www.google.com/maps/search/?api=1&query=${l.lat.toFixed(6)},${l.lon.toFixed(6)}`;
+// Route zum Ort: auf iPhone/iPad in Apple Karten, sonst in Google Maps
+const isApple = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const routeUrl = l => (isApple()
+  ? `https://maps.apple.com/?daddr=${l.lat.toFixed(6)},${l.lon.toFixed(6)}&dirflg=d`
+  : `https://www.google.com/maps/dir/?api=1&destination=${l.lat.toFixed(6)},${l.lon.toFixed(6)}`);
+const routeBtn = (l, cls = 'btn soft sm') => (l ? `<a class="${cls} route-btn" href="${routeUrl(l)}" target="_blank" rel="noopener noreferrer" aria-label="${esc(T('Route zu {n}', { n: l.name }))}">${ICON.route}<span>${T('Route')}</span></a>` : '');
 const locLine = l => (l ? `<small class="d-loc">${ICON.pin}<span>${esc(l.name)}</span></small>` : '');
 const locBtn = (e, title) => `<button class="icon-btn sm loc-btn ${e.loc ? 'on' : ''}" data-action="entry-loc" data-id="${e.id}" title="${e.loc ? T('Ort: {n}', { n: esc(e.loc.name) }) : T('Ort hinzufügen')}" aria-label="${esc(title)}: ${e.loc ? T('Standort {n} ändern', { n: esc(e.loc.name) }) : T('Standort hinzufügen')}">${ICON.pin}</button>`;
 
@@ -3939,7 +3962,7 @@ function pickLocation({ title, current }) {
   return new Promise(resolve => {
     openModal(`
       <h2 class="m-title">${esc(T(title))}</h2>
-      ${current ? `<p class="loc-now">${ICON.pin}<span>${T('Jetzt:')} <b>${esc(current.name)}</b></span></p>` : ''}
+      ${current ? `<p class="loc-now">${ICON.pin}<span>${T('Jetzt:')} <b>${esc(current.name)}</b></span>${routeBtn(current)}</p>` : ''}
       <form class="loc-search" novalidate>
         <label class="sr" for="loc-q">${T('Ort oder Adresse')}</label>
         <input id="loc-q" name="q" type="search" enterkeyhint="search" autocomplete="off" maxlength="120" placeholder="${T('z. B. Gardasee')}">
@@ -4166,6 +4189,7 @@ function mapPopup(g) {
     <p class="mpop-k">${g.type === 'diary' ? (n === 1 ? T('1 Tagebucheintrag') : T('{n} Tagebucheinträge', { n })) : (n === 1 ? T('1 Notiz-Eintrag') : T('{n} Notiz-Einträge', { n }))}</p>
     <ul class="mpop-l">${rows}</ul>
     <a class="btn primary sm mpop-g" href="${gmapsUrl(g.loc)}" target="_blank" rel="noopener">${T('In Google Maps öffnen')}</a>
+    ${routeBtn(g.loc)}
   </div>`;
 }
 
@@ -5471,6 +5495,74 @@ document.addEventListener('focusin', ev => { if (ev.target.classList?.contains('
 // Leisten-Knöpfe nehmen dem Textfeld nicht den Fokus (sonst wäre die Cursorposition weg)
 document.addEventListener('mousedown', ev => { if (ev.target.closest?.('.lt-bar button')) ev.preventDefault(); });
 
+/* ---------- Abhaken wie in Apple Notizen ---------- */
+// Textfelder mit data-live zeigen eine Liste mit großen runden Haken, solange man nicht schreibt.
+// Tipp auf den Haken: abhaken, ohne dass die Tastatur aufgeht. Tipp auf den Text: Textfeld an dieser Zeile öffnen.
+function liveHTML(text) {
+  const lines = text.split('\n');
+  while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
+  return lines.map((l, i) => {
+    const k = lineKind(l);
+    if (isChk(k)) return `<div class="lt-row lt-c${k === 'c1' ? ' on' : ''}" data-line="${i}"><button type="button" class="lt-box" data-live-tick="${i}" aria-pressed="${k === 'c1'}" aria-label="${esc(l.slice(2) || T('Leerer Punkt'))}">${k === 'c1' ? ICON.check : ''}</button><span class="lt-t">${esc(l.slice(2)) || '&nbsp;'}</span></div>`;
+    if (k === 'b') return `<div class="lt-row lt-b" data-line="${i}"><span class="lt-dot" aria-hidden="true">•</span><span class="lt-t">${esc(l.slice(2))}</span></div>`;
+    return l.trim() ? `<p class="lt-row lt-p" data-line="${i}">${esc(l)}</p>` : `<div class="lt-gap" data-line="${i}"></div>`;
+  }).join('');
+}
+function ltShow(ta) {
+  const v = ta._live;
+  if (!v || !ta.isConnected) return;
+  const on = !!listProgress(ta.value).total && document.activeElement !== ta;
+  v.hidden = !on;
+  ta.classList.toggle('lt-off', on);
+  if (on) v.innerHTML = liveHTML(ta.value);
+}
+// Textfeld öffnen, Cursor ans Ende der angetippten Zeile
+function ltEdit(ta, line = null) {
+  if (!ta._live || ta._live.hidden) return;
+  ta._live.hidden = true;
+  ta.classList.remove('lt-off');
+  growTa(ta);
+  ta.focus({ preventScroll: true });
+  const lines = ta.value.split('\n');
+  const pos = line == null ? ta.value.length : lines.slice(0, line + 1).join('\n').length;
+  ta.setSelectionRange(pos, pos);
+}
+function ltLive(ta) {
+  if (ta._live) return;
+  const v = document.createElement('div');
+  v.className = 'lt-view lt-live';
+  v.setAttribute('role', 'group');
+  v.setAttribute('aria-label', T('Liste, Text antippen zum Bearbeiten'));
+  ta.before(v);
+  ta._live = v;
+  // Kein Fokuswechsel beim Antippen eines Hakens (sonst ginge die Tastatur kurz auf)
+  v.addEventListener('mousedown', ev => { if (ev.target.closest('[data-live-tick]')) ev.preventDefault(); });
+  v.addEventListener('click', ev => {
+    const b = ev.target.closest('[data-live-tick]');
+    if (b) {
+      ta.value = toggleLineText(ta.value, Number(b.dataset.liveTick));
+      fireInput(ta);
+      ta.dispatchEvent(new Event('lt-tick', { bubbles: true }));
+      const label = b.getAttribute('aria-label');
+      ltShow(ta);
+      // Mit der Tastatur: Fokus bleibt auf demselben Punkt, auch wenn er nach unten gerutscht ist
+      if (ev.detail === 0) [...v.querySelectorAll('[data-live-tick]')].find(x => x.getAttribute('aria-label') === label)?.focus({ preventScroll: true });
+      return;
+    }
+    const row = ev.target.closest('[data-line]');
+    ltEdit(ta, row ? Number(row.dataset.line) : null);
+  });
+  ta.addEventListener('focusout', () => setTimeout(() => ltShow(ta), 0));
+  ltShow(ta);
+}
+new MutationObserver(ms => {
+  for (const m of ms) for (const n of m.addedNodes) {
+    if (n.nodeType !== 1) continue;
+    if (n.matches('textarea[data-live]')) ltLive(n);
+    n.querySelectorAll('textarea[data-live]').forEach(ltLive);
+  }
+}).observe(document.documentElement, { childList: true, subtree: true });
+
 /* ---------- Diktieren ---------- */
 // Spracherkennung des Browsers (Safari: Apple, Chrome: Google). Ohne sie hilft das Mikrofon der Tastatur.
 const DICT = { rec: null, ta: null, btn: null };
@@ -5733,12 +5825,12 @@ function detailsEditor(e, n) {
   return `<div class="dt-edit">
     ${copy && sh !== null ? `
       <p class="dt-h">${T('Geteilte Details von {n}', { n: esc(n.shared.owner || '') })}</p>
-      ${canEditShared ? `${listBar(`dts-${id}`)}<textarea id="dts-${id}" class="lt-ta dt-ta" data-id="${id}" data-field="sdetails" rows="4" maxlength="${DETAILS_MAX}">${esc(sh)}</textarea><p class="saved dt-saved" aria-live="polite"></p>`
+      ${canEditShared ? `${listBar(`dts-${id}`)}<textarea id="dts-${id}" class="lt-ta dt-ta" data-live data-id="${id}" data-field="sdetails" rows="4" maxlength="${DETAILS_MAX}">${esc(sh)}</textarea><p class="saved dt-saved" aria-live="polite"></p>`
         : `${listHTML(sh, 'sdetails', id, { ro: true })}<p class="help">${T('Ändern und Abhaken darf nur, wem „Darf ändern“ erlaubt wurde.')}</p>`}
       <p class="dt-h">${T('Deine privaten Details')}</p>` : `<p class="dt-h">${T('Details')}</p>`}
     ${listBar(`dt-${id}`)}
     <label class="sr" for="dt-${id}">${T('Details zu {n}', { n: esc(n.title) })}</label>
-    <textarea id="dt-${id}" class="lt-ta dt-ta" data-id="${id}" data-field="details" rows="4" maxlength="${DETAILS_MAX}" placeholder="${T(isSpecialE(e) ? 'z. B. Geschenkideen' : 'z. B. Tagesordnung, Fragen oder eine Einkaufsliste')}">${esc(detailsOf(e))}</textarea>
+    <textarea id="dt-${id}" class="lt-ta dt-ta" data-live data-id="${id}" data-field="details" rows="4" maxlength="${DETAILS_MAX}" placeholder="${T(isSpecialE(e) ? 'z. B. Geschenkideen' : 'z. B. Tagesordnung, Fragen oder eine Einkaufsliste')}">${esc(detailsOf(e))}</textarea>
     <p class="saved dt-saved" aria-live="polite"></p>
     ${owner ? `<label class="share-edit dt-share"><input type="checkbox" data-action="details-share" data-id="${id}" ${e.dShare ? 'checked' : ''}><span>${T('Details mit Eingeladenen teilen')}</span></label>
       <p class="help">${T(e.dShare ? 'Alle Eingeladenen sehen diese Details. Wer „Darf ändern“ hat, kann sie auch bearbeiten und abhaken.' : 'Aus: Nur du siehst diese Details.')}</p>` : ''}
@@ -5839,9 +5931,9 @@ const actions = {
     const b = document.querySelector(`.more-toggle[data-k="${el.dataset.k}"]`);
     b?.focus({ preventScroll: true });
   },
-  'list-ins': el => { const ta = document.getElementById(el.dataset.for); if (ta) listInsert(ta, el.dataset.k); },
+  'list-ins': el => { const ta = document.getElementById(el.dataset.for); if (ta) { ltEdit(ta); listInsert(ta, el.dataset.k); } },
   'list-check': el => listCheck(el),
-  dictate: el => dictate(el),
+  dictate: el => { const ta = document.getElementById(el.dataset.for); if (ta) ltEdit(ta); dictate(el); },
   'diary-day': el => diaryGo(el.dataset.date, el.dataset.date < S.diaryDay ? -1 : el.dataset.date > S.diaryDay ? 1 : 0),
   'diary-shift': el => diaryGo(iso(addDays(parse(S.diaryDay), Number(el.dataset.d))), Number(el.dataset.d)),
   'details-share': el => setDetailsShare(el.dataset.id, el.checked),

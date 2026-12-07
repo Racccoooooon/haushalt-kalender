@@ -666,6 +666,11 @@ form:has(input[name=kind][value=range]:checked) .st-seg { display: none; }
 .loc-name span { overflow-wrap: anywhere; }
 .loc-now { display: flex; align-items: center; gap: 8px; color: var(--ink-2); font-size: 14.5px; margin: -4px 0 12px; }
 .loc-now svg { width: 16px; height: 16px; flex: none; color: var(--accent); }
+.loc-now > span { flex: 1; min-width: 0; }
+.route-btn { display: inline-flex; align-items: center; gap: 6px; flex: none; text-decoration: none; }
+.route-btn svg { width: 16px; height: 16px; }
+.loc-now .route-btn svg { color: currentColor; }
+.leaflet-container a.route-btn { width: 100%; justify-content: center; margin-top: 6px; color: var(--ink); text-decoration: none; }
 .loc-search { display: flex; gap: 8px; }
 .loc-search input { flex: 1; min-width: 0; }
 .loc-gps { width: 100%; margin-top: 10px; }
@@ -1385,7 +1390,17 @@ input:focus, textarea:focus, select:focus { background-color: var(--surface); bo
 @keyframes check-pop { 0% { transform: scale(.6); } 60% { transform: scale(1.18); } 100% { transform: scale(1); } }
 @keyframes check-draw { from { stroke-dashoffset: 20; } to { stroke-dashoffset: 0; } }
 .orow.overdue .check svg, .drow.overdue .check svg { box-shadow: inset 0 0 0 2px var(--danger); }
-.lt-box { border-radius: 7px; border-color: var(--line-strong); transition: background-color .2s, border-color .2s, transform .4s var(--spring); }
+.lt-box { width: 26px; height: 26px; border-radius: 50%; border-color: var(--line-strong); transition: background-color .2s, border-color .2s, transform .4s var(--spring); }
+.lt-box svg { width: 16px; height: 16px; }
+.lt-c { align-items: center; padding: 5px 0; }
+.lt-c .lt-t { padding-top: 1px; }
+.lt-dot { width: 26px; }
+/* Liste zum Abhaken über dem Textfeld (wie in Apple Notizen): sieht aus wie das Feld, Tipp auf Text öffnet es */
+.lt-live { padding: 10px 12px; border: 1.5px solid transparent; border-radius: 12px; background: var(--surface-2); cursor: text; gap: 0; min-height: 96px; align-content: start; }
+.lt-live .lt-row { font-size: 16px; line-height: 1.5; }
+.lt-live .lt-c { min-height: 44px; }
+.lt-live .lt-gap { height: 12px; }
+textarea.lt-off { display: none; }
 .lt-c.on .lt-box { background: var(--accent-fill); border-color: var(--accent-fill); }
 .lt-box:active { transform: scale(.85); }
 
@@ -2086,6 +2101,20 @@ body:has(#modal-layer:not([hidden])) #toast { bottom: auto; top: calc(var(--safe
 .gm-dayh { display: flex; align-items: center; margin: 8px 2px 0; font-size: 15px; font-weight: 700; color: var(--ink-2); }
 .gm-dayh small { margin-left: 6px; color: var(--accent); font-weight: 600; }
 .gm-none { color: var(--muted); margin: 6px 2px; }
+.gm-dnav-in { margin: 2px 0 0; }
+.gm-muted { display: inline-flex; align-items: center; gap: 3px; color: var(--muted); font-weight: 600; }
+.gm-muted svg { width: 13px; height: 13px; }
+.gm-new.quiet { background: var(--surface-2); color: var(--muted); }
+.gm-mute { display: grid; gap: 6px; margin-top: 12px; }
+.gm-mute .help { margin: 0; }
+.gm-dnav-in .icon-btn { position: relative; }
+.gm-dnav-in .icon-btn .gm-dot { position: absolute; top: 8px; right: 6px; margin: 0; width: 8px; height: 8px; }
+.gm-totoday { margin: -6px 0 0; text-align: center; }
+.gm-newnote { display: flex; align-items: center; gap: 8px; margin: 0 2px; font-size: 13px; font-weight: 600; color: var(--ink-2); }
+.gm-newnote .gm-dot { margin: 0; }
+.gm-day .gm-none { display: grid; justify-items: center; gap: 10px; padding: 22px 12px; text-align: center; border-radius: 14px; background: var(--surface-2); margin: 0; }
+.gm-day .gm-none p { margin: 0; }
+.gm-dwrite { justify-self: center; margin-top: 4px; }
 .gm-post { background: var(--surface); border-radius: 18px; box-shadow: var(--shadow); padding: 12px 14px; display: grid; gap: 8px; }
 .gm-post.fresh { background: color-mix(in srgb, var(--accent-pop) 10%, var(--surface)); }
 .gm-ph { display: flex; align-items: center; gap: 8px; min-height: 36px; }

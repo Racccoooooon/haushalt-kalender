@@ -36,6 +36,16 @@ const gmPut = (name, k, v) => gmTx(name, 'readwrite', s => s.put(v, k));
 const gmDel = (name, k) => gmTx(name, 'readwrite', s => s.delete(k));
 
 const gmBadgeKey = pid => `hk.gm.badge.${pid}`;
+// Stumm geschaltete Gruppen gelten nur auf diesem Gerät: keine Glocke, keine Zahl am Reiter
+const gmMuteKey = pid => `hk.gm.mute.${pid}`;
+const gmMuted = (gid, pid = GM.pid || S.profile?.id) => !!pid && store.get(gmMuteKey(pid), []).includes(gid);
+function gmSetMute(gid, on) {
+  const pid = GM.pid, l = store.get(gmMuteKey(pid), []).filter(x => x !== gid);
+  if (on) l.push(gid);
+  store.set(gmMuteKey(pid), l);
+  gmBadgeSave();
+  gmRefresh();
+}
 const gmEmpty = () => ({ since: null, groups: {}, posts: {}, pages: {}, queue: [], seen: {}, init: {}, dels: {} });
 
 async function gmLoad(pid) {
@@ -54,6 +64,7 @@ async function gmWipe(pid) {
   for (const p of Object.values(st?.posts || {})) for (const m of p.media || []) await gmDel('blobs', `${p.group}/${m.id}`).catch(() => {});
   await gmDel('state', pid).catch(() => {});
   store.del(gmBadgeKey(pid));
+  store.del(gmMuteKey(pid));
   if (GM.pid === pid) { GM.pid = null; GM.st = null; GM.gid = null; }
 }
 
@@ -85,7 +96,7 @@ const gmOnline = () => navigator.onLine;
 function gmBadgeSave() {
   if (!GM.pid || !GM.st) return;
   const inv = gmInvites().map(g => ({ id: g.id, name: g.name, emoji: g.emoji, color: g.color, owner_name: g.owner_name, invited_at: g.invited_at }));
-  const n = gmGroups().reduce((s, g) => s + gmNewCount(g.id), 0);
+  const n = gmGroups().filter(g => !gmMuted(g.id)).reduce((s, g) => s + gmNewCount(g.id), 0);
   store.set(gmBadgeKey(GM.pid), { inv, n });
 }
 const gmBadge = (pid = S.profile?.id) => (pid && acct(pid) ? store.get(gmBadgeKey(pid), { inv: [], n: 0 }) : { inv: [], n: 0 });
@@ -174,7 +185,7 @@ function gmApply(pid, r, known) {
     // Jemand hat meine Einladung angenommen
     if (old && g.owner === me) for (const m of g.members || []) {
       const was = gmMember(old, m.uid);
-      if (was?.status === 'pending' && m.status === 'accepted') notes.push({ kind: 'gjoined', key: `gj:${g.id}:${m.uid}:${m.joined_at}`, who: m.name, title: g.name, gid: g.id, at: Date.now() });
+      if (was?.status === 'pending' && m.status === 'accepted' && !gmMuted(g.id, pid)) notes.push({ kind: 'gjoined', key: `gj:${g.id}:${m.uid}:${m.joined_at}`, who: m.name, title: g.name, gid: g.id, at: Date.now() });
     }
     st.groups[g.id] = { ...g, hidden: !!st.dels[`g:${g.id}`] || (old?.hidden && old.status === g.status ? old.hidden : false) };
     if (g.status === 'accepted' && !known.has(g.id)) {
@@ -200,6 +211,7 @@ function gmApply(pid, r, known) {
   for (const [k, n] of added) {
     const [gid, author, day] = k.split('|');
     const g = st.groups[gid];
+    if (gmMuted(gid, pid)) continue;
     notes.push({ kind: 'gposts', key: `gp:${k}`, who: gmName(g, author), title: g.name, n, day, gid, bundle: true, at: Date.now() });
   }
   for (const p of r.pages || []) {
@@ -372,6 +384,20 @@ async function renderGm(el) {
   const fs = $('#fab-slot');
   if (fs) fs.innerHTML = fabHTML();
   gmHydrate(el);
+  $('#gm-pick', el)?.addEventListener('change', ev => { if (ev.target.value) gmGoDay(ev.target.value); });
+  const day = $('.gm-day', el);
+  if (day) {
+    // Wischen nach links oder rechts blättert zum nächsten oder vorigen Tag mit Beiträgen
+    let sx = null, sy = null;
+    day.addEventListener('touchstart', e => { sx = e.touches[0].clientX; sy = e.touches[0].clientY; }, { passive: true });
+    day.addEventListener('touchend', e => {
+      if (sx == null) return;
+      const dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy;
+      sx = null;
+      if (Math.abs(dx) < 70 || Math.abs(dx) < Math.abs(dy) * 1.5 || e.target.closest('textarea, input, audio, .photos')) return;
+      $(`.gm-dnav-in [data-action=gm-day]:${dx < 0 ? 'last' : 'first'}-child:not([disabled])`, el)?.click();
+    }, { passive: true });
+  }
   // Beim Öffnen abgleichen (höchstens alle 20 Sekunden)
   if (Date.now() - GM.lastSync > 20000 && !gmSyncing && gmOnline()) { GM.lastSync = Date.now(); gmSync(pid); }
 }
@@ -415,13 +441,13 @@ function gmListHTML() {
         </div>
       </div>`).join('')}</section>` : ''}
     ${groups.length ? `<ul class="gm-list">${groups.map(g => {
-      const n = gmNewCount(g.id);
+      const n = gmNewCount(g.id), mute = gmMuted(g.id);
       const who = (g.members || []).filter(m => m.status === 'accepted').map(m => (m.uid === gmMe() ? T('Du') : m.name)).join(', ');
       const inv = (g.members || []).filter(m => m.status === 'pending').length;
-      return `<li><button class="gm-row" data-action="gm-open" data-id="${g.id}" aria-label="${esc(g.name)}${n ? esc(T(', {n} neu', { n })) : ''}">
+      return `<li><button class="gm-row" data-action="gm-open" data-id="${g.id}" aria-label="${esc(g.name)}${mute ? esc(T(', stumm geschaltet')) : ''}${n ? esc(T(', {n} neu', { n })) : ''}">
         ${gmAvatar(g)}
-        <span class="gm-row-tx"><b>${esc(g.name)}</b><small>${esc(who)}${inv ? esc(T(inv === 1 ? ' · 1 eingeladen' : ' · {n} eingeladen', { n: inv })) : ''}</small></span>
-        ${n ? `<span class="gm-new" aria-hidden="true">${n}</span>` : ''}
+        <span class="gm-row-tx"><b>${esc(g.name)}</b><small>${mute ? `<span class="gm-muted">${ICON.bellOff}${T('stumm')}</span> ` : ''}${esc(who)}${inv ? esc(T(inv === 1 ? ' · 1 eingeladen' : ' · {n} eingeladen', { n: inv })) : ''}</small></span>
+        ${n ? `<span class="gm-new${mute ? ' quiet' : ''}" aria-hidden="true">${n}</span>` : ''}
         <span class="gm-chev" aria-hidden="true">${ICON.right}</span>
       </button></li>`;
     }).join('')}</ul>` : `<section class="gm-empty empty-card">
@@ -458,13 +484,28 @@ const gmDays = gid => {
   return [...m.entries()].sort((a, b) => (a[0] < b[0] ? 1 : -1));
 };
 
+// Tagebuch Tag für Tag: Pfeile springen zum vorigen/nächsten Tag mit Beiträgen, das Datum wählt jeden Tag
 function gmDiaryHTML(g) {
-  const today = todayIso(), days = gmDays(g.id);
-  return `${days.length ? days.map(([day, list]) => `
-      <section class="gm-day" aria-labelledby="gmd-${day}">
-        <h2 id="gmd-${day}" class="gm-dayh">${esc(fmtLong(day))}${day === today ? ` <small>${T('heute')}</small>` : ''}${list.some(p => GM.fresh.has(p.id)) ? `<i class="gm-dot" title="${T('Neu')}"></i><span class="sr">${T('Neu')}</span>` : ''}</h2>
-        ${list.map(p => gmPostHTML(g, p)).join('')}
-      </section>`).join('') : `<section class="gm-none gm-first"><p>${T('Noch keine Beiträge. Schreib den ersten: Was habt ihr heute erlebt?')}</p><button class="btn primary" data-action="gm-write">${ICON.plus}${T('Beitrag schreiben')}</button></section>`}`;
+  const today = todayIso(), all = gmDays(g.id), days = all.map(([x]) => x);
+  if (!all.length) return `<section class="gm-none gm-first"><p>${T('Noch keine Beiträge. Schreib den ersten: Was habt ihr heute erlebt?')}</p><button class="btn primary" data-action="gm-write">${ICON.plus}${T('Beitrag schreiben')}</button></section>`;
+  const day = GM.day && GM.day <= today ? GM.day : today;
+  const list = all.find(([x]) => x === day)?.[1] || [];
+  const older = days.find(x => x < day), newer = [...days].reverse().find(x => x > day) || (day < today ? today : '');
+  const fresh = list.some(p => GM.fresh.has(p.id));
+  const freshDays = new Set(all.filter(([x, l]) => x !== day && l.some(p => GM.fresh.has(p.id))).map(([x]) => x));
+  return `<nav class="diary-nav gm-dnav-in" aria-label="${T('Tage im Gruppentagebuch')}">
+      <button type="button" class="icon-btn" data-action="gm-day" data-day="${older || ''}" aria-label="${T('Vorheriger Tag mit Beiträgen')}" ${older ? '' : 'disabled'}>${ICON.left}${older && freshDays.has(older) ? '<i class="gm-dot"></i>' : ''}</button>
+      <label class="diary-date"><span class="diary-rel">${relLabel(day)}</span><b>${esc(fmtLong(day))}</b><input id="gm-pick" type="date" value="${day}" max="${today}" aria-label="${T('Tag wählen')}"></label>
+      <button type="button" class="icon-btn" data-action="gm-day" data-day="${newer}" aria-label="${T(newer === today && !days.includes(today) ? 'Zu heute' : 'Nächster Tag mit Beiträgen')}" ${newer ? '' : 'disabled'}>${ICON.right}${newer && freshDays.has(newer) ? '<i class="gm-dot"></i>' : ''}</button>
+    </nav>
+    ${day !== today ? `<p class="gm-totoday"><button type="button" class="btn link sm" data-action="gm-day" data-day="${today}">${T('Zurück zu heute')}</button></p>` : ''}
+    <section class="gm-day" aria-labelledby="gmd-${day}" data-day="${day}">
+      <h2 id="gmd-${day}" class="gm-dayh sr">${esc(fmtLong(day))}</h2>
+      ${fresh ? `<p class="gm-newnote"><i class="gm-dot"></i>${T('Neue Beiträge an diesem Tag')}</p>` : ''}
+      ${list.length ? list.map(p => gmPostHTML(g, p)).join('') : `<div class="gm-none"><p>${T(day === today ? 'Heute hat noch niemand geschrieben.' : 'An diesem Tag hat niemand geschrieben.')}</p>
+        ${older && day === today ? `<button type="button" class="btn soft sm" data-action="gm-day" data-day="${older}">${T('Zum letzten Eintrag ({d})', { d: fmt(older, { day: 'numeric', month: 'long' }) })}</button>` : ''}</div>`}
+      <button type="button" class="btn soft gm-dwrite" data-action="gm-write" data-day="${day}">${ICON.plus}${T(day === today ? 'Beitrag für heute' : 'Beitrag für diesen Tag')}</button>
+    </section>`;
 }
 
 // Text mit Abhaklisten und Stichpunkten zeigen (wie im eigenen Tagebuch)
@@ -637,6 +678,10 @@ function gmMenu() {
       </li>`).join('')}</ul>
     ${own && gmSlots(g) > 0 ? `<button type="button" class="btn soft wide" data-gm-act="invite">${ICON.plus}${T('Personen einladen')}</button>` : ''}
     ${gmPrivacy(true)}
+    <div class="gm-mute">
+      <button type="button" class="btn soft wide" data-gm-mute aria-pressed="${gmMuted(g.id)}">${gmMuted(g.id) ? ICON.bell : ICON.bellOff}<span>${T(gmMuted(g.id) ? 'Stummschaltung aufheben' : 'Stumm schalten')}</span></button>
+      <p class="help">${T(gmMuted(g.id) ? 'Neue Beiträge erscheinen hier nicht in der Glocke und nicht als Zahl am Reiter. Gilt nur auf diesem Gerät.' : 'Keine Hinweise in der Glocke und keine Zahl am Reiter für diese Gruppe. Gilt nur auf diesem Gerät.')}</p>
+    </div>
     <p class="help gm-space">${T('Speicher der Gruppe: {u} von {m} MB belegt', { u: gmMB(g.used || 0), m: 200 })}</p>
     <div class="gm-macts">
       ${own ? `<button type="button" class="btn soft" data-gm-act="edit">${T('Name, Emoji und Farbe ändern')}</button>` : ''}
@@ -645,6 +690,15 @@ function gmMenu() {
       <button type="button" class="btn primary" data-action="close-modal">${T('Fertig')}</button>
     </div>`;
   openModal(render(), { label: 'gm-m-title' });
+  const muteBtn = $('[data-gm-mute]', modalLayer);
+  muteBtn?.addEventListener('click', () => {
+    const on = !gmMuted(g.id);
+    gmSetMute(g.id, on);
+    muteBtn.setAttribute('aria-pressed', on);
+    muteBtn.innerHTML = `${on ? ICON.bell : ICON.bellOff}<span>${T(on ? 'Stummschaltung aufheben' : 'Stumm schalten')}</span>`;
+    muteBtn.nextElementSibling.textContent = T(on ? 'Neue Beiträge erscheinen hier nicht in der Glocke und nicht als Zahl am Reiter. Gilt nur auf diesem Gerät.' : 'Keine Hinweise in der Glocke und keine Zahl am Reiter für diese Gruppe. Gilt nur auf diesem Gerät.');
+    toast(T(on ? '„{g}“ stumm geschaltet' : 'Hinweise für „{g}“ wieder an', { g: g.name }));
+  });
   modalLayer.querySelectorAll('[data-gm-remove]').forEach(b => b.addEventListener('click', () => gmRemove(g.id, b.dataset.gmRemove)));
   modalLayer.querySelectorAll('[data-gm-act]').forEach(b => b.addEventListener('click', () => ({ invite: gmInvite, edit: gmEdit, leave: gmLeave, delete: gmDeleteGroup })[b.dataset.gmAct](g.id)));
 }
@@ -732,9 +786,12 @@ async function gmDeleteGroup(gid, asked = false) {
   const pid = S.profile.id, name = gmGroup(gid)?.name || '';
   if (!gmGroup(gid)) return;
   if (!gmOnline()) { closeModal(); toast('Dafür brauchst du Internet.'); return; }
-  if (!asked) {
-    const ok = await confirmDialog({ title: T('„{g}“ löschen?', { g: name }), text: T('Die Gruppe verschwindet für alle. Alle Beiträge, Fotos, Sprachmemos und Seiten werden gelöscht.'), ok: 'Gruppe löschen' });
+  // Vor dem Löschen anbieten, alles als ZIP zu sichern
+  for (;;) {
+    const ok = await confirmDialog({ title: T('„{g}“ löschen?', { g: name }), text: T(asked ? 'Vorher kannst du alles als ZIP-Datei sichern: Beiträge, Seiten, Fotos und Sprachmemos.' : 'Die Gruppe verschwindet für alle. Alle Beiträge, Fotos, Sprachmemos und Seiten werden gelöscht. Vorher kannst du alles als ZIP-Datei sichern.'), ok: 'Gruppe löschen', extra: 'Erst sichern' });
+    if (ok === 'extra') { await gmExport(gid); continue; }
     if (!ok) return;
+    break;
   }
   // Während der Rückfrage kann ein Abgleich die Gruppe ersetzt haben: frisch holen
   const g = gmGroup(gid);
@@ -746,6 +803,82 @@ async function gmDeleteGroup(gid, asked = false) {
   await gmSave();
   gmRefresh();
   toast(T('„{g}“ gelöscht', { g: name }), () => gmUndoDel(`g:${gid}`), () => gmDoDel(pid, `g:${gid}`));
+}
+
+// Gruppe als ZIP sichern: Tagebuch und Seiten als Text, Fotos und Sprachmemos als Dateien
+async function gmExport(gid) {
+  const g = gmGroup(gid);
+  if (!g) return;
+  toast('Sicherung wird erstellt …');
+  const files = [], enc = new TextEncoder(), miss = [];
+  const safe = t => String(t || '').replace(/[\\/:*?"<>|\n\r]+/g, ' ').trim().slice(0, 60) || T('Ohne Titel');
+  const ext = m => ({ 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif', 'audio/webm': 'webm', 'audio/ogg': 'ogg', 'audio/mpeg': 'mp3' })[(m || '').split(';')[0]] || ((m || '').startsWith('audio') ? 'm4a' : 'jpg');
+  const who = p => (p.author === gmMe() ? S.profile.name : gmName(g, p.author, p.author_name));
+  const lines = [`${g.name}`, T('Gesichert am {d}', { d: fmtLong(todayIso()) }), ''];
+  for (const [day, list] of [...gmDays(gid)].reverse()) {
+    lines.push(`== ${fmtLong(day)} ==`, '');
+    for (const p of list) {
+      lines.push(`${who(p)}, ${gmWhen(p)}`);
+      if (p.text) lines.push(p.text);
+      let n = 0;
+      for (const m of p.media || []) {
+        const fn = `${T('Medien')}/${day}_${safe(who(p))}_${++n}.${ext(m.mime)}`;
+        const b = await gmBlob(gmPath(gid, m.id));
+        if (b) { files.push([fn, new Uint8Array(await b.arrayBuffer())]); lines.push(`[${fn}]`); } else miss.push(fn);
+      }
+      const rx = Object.entries(p.reactions || {}).filter(([, l]) => l.length).map(([e, l]) => `${e} ${l.length}`).join('  ');
+      if (rx) lines.push(rx);
+      lines.push('');
+    }
+  }
+  files.unshift([`${T('Tagebuch')}.txt`, enc.encode(lines.join('\n'))]);
+  const used = new Set();
+  for (const pg of gmPages(gid)) {
+    let fn = `${T('Seiten')}/${safe(pg.title)}`;
+    for (let i = 2; used.has(fn); i++) fn = `${T('Seiten')}/${safe(pg.title)} (${i})`;
+    used.add(fn);
+    files.push([`${fn}.txt`, enc.encode(`${pg.title || ''}\n\n${pg.text || ''}`)]);
+  }
+  const blob = zipStore(files), name = `${safe(g.name)}.zip`;
+  const file = new File([blob], name, { type: 'application/zip' });
+  if (navigator.canShare?.({ files: [file] }) && matchMedia('(pointer: coarse)').matches) {
+    try { await navigator.share({ files: [file], title: g.name }); toast(miss.length ? T('Gesichert. {n} Fotos oder Memos fehlen, weil sie gerade nicht erreichbar sind.', { n: miss.length }) : 'Gruppe gesichert'); return; } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  toast(miss.length ? T('Gesichert. {n} Fotos oder Memos fehlen, weil sie gerade nicht erreichbar sind.', { n: miss.length }) : 'Gruppe gesichert');
+}
+
+// Einfache ZIP-Datei ohne Komprimierung (Fotos und Memos sind schon komprimiert)
+function zipStore(files) {
+  const crcT = zipStore.t || (zipStore.t = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; }));
+  const crc = d => { let c = 0xffffffff; for (let i = 0; i < d.length; i++) c = crcT[(c ^ d[i]) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+  const enc = new TextEncoder(), parts = [], cen = [];
+  const now = new Date(), dt = ((now.getHours() << 11) | (now.getMinutes() << 5) | (now.getSeconds() >> 1)) & 0xffff, dd = (((now.getFullYear() - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate()) & 0xffff;
+  let off = 0;
+  for (const [path, data] of files) {
+    const nm = enc.encode(path), c = crc(data);
+    const h = new DataView(new ArrayBuffer(30));
+    h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(6, 0x0800, true); h.setUint16(8, 0, true);
+    h.setUint16(10, dt, true); h.setUint16(12, dd, true); h.setUint32(14, c, true); h.setUint32(18, data.length, true); h.setUint32(22, data.length, true);
+    h.setUint16(26, nm.length, true); h.setUint16(28, 0, true);
+    parts.push(h, nm, data);
+    const e = new DataView(new ArrayBuffer(46));
+    e.setUint32(0, 0x02014b50, true); e.setUint16(4, 20, true); e.setUint16(6, 20, true); e.setUint16(8, 0x0800, true); e.setUint16(10, 0, true);
+    e.setUint16(12, dt, true); e.setUint16(14, dd, true); e.setUint32(16, c, true); e.setUint32(20, data.length, true); e.setUint32(24, data.length, true);
+    e.setUint16(28, nm.length, true); e.setUint32(42, off, true);
+    cen.push(e, nm);
+    off += 30 + nm.length + data.length;
+  }
+  const size = cen.reduce((s, x) => s + x.byteLength, 0);
+  const end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true); end.setUint16(8, files.length, true); end.setUint16(10, files.length, true); end.setUint32(12, size, true); end.setUint32(16, off, true);
+  return new Blob([...parts, ...cen, end], { type: 'application/zip' });
 }
 
 // Ausstehende Löschung (gespeichert, damit sie auch nach dem Schließen der App ausgeführt wird)
@@ -849,6 +982,7 @@ async function gmWrite(postId = null, day = null, ret = gmDpDay()) {
     modalClose = null;
     closeModal();
     await gmSavePost(g, p, dday, text);
+    if (!ret) GM.day = dday; // das Tagebuch zeigt danach den Tag des Beitrags
     gmBackTo(ret ? dday : null); // zur Tagesseite des (evtl. neuen) Tages
   });
 }
@@ -1092,7 +1226,7 @@ function gmPage(id = null) {
       <p class="help gm-pe-meta">${isNew ? T('Neue Seite: Alle in der Gruppe können sie bearbeiten.') : esc(T('Zuletzt geändert von {w}', { w: gmName(g, pg.edited_by || pg.author) }))}</p>
       ${listBar('gm-ptx')}
       <label class="sr" for="gm-ptx">${T('Text')}</label>
-      <textarea id="gm-ptx" class="lt-ta gm-ptx" rows="12" maxlength="50000" placeholder="${T('Schreib los. Kästchen zum Abhaken fügst du über die Leiste oben ein.')}">${esc(pg.text)}</textarea>
+      <textarea id="gm-ptx" class="lt-ta gm-ptx" data-live rows="12" maxlength="50000" placeholder="${T('Schreib los. Kästchen zum Abhaken fügst du über die Leiste oben ein.')}">${esc(pg.text)}</textarea>
       <p class="saved" id="gm-psaved" aria-live="polite"></p>
       ${canDel ? `<button type="button" class="btn danger" data-pg-del>${ICON.trash}${T('Seite löschen')}</button>` : ''}
     </form>`, { page: true, onClose: () => { clearTimeout(gmPageT); flush(); gmModalRefresh = null; } });
@@ -1110,7 +1244,7 @@ function gmPage(id = null) {
     const meta = $('.gm-pe-meta', modalLayer);
     if (meta) meta.textContent = T('Zuletzt geändert von {w}', { w: T('Du') });
     gmSync(S.profile.id).then(() => {
-      if (GM.merged === id && $('.gm-pageed', modalLayer) && document.activeElement !== x) { GM.merged = null; const p2 = GM.st.pages[id]; if (p2) { x.value = p2.text; t.value = p2.title; base = { title: p2.title, text: p2.text, rev: p2.rev }; saved.textContent = T('Mit den Änderungen der anderen zusammengeführt'); } }
+      if (GM.merged === id && $('.gm-pageed', modalLayer) && document.activeElement !== x) { GM.merged = null; const p2 = GM.st.pages[id]; if (p2) { x.value = p2.text; t.value = p2.title; ltShow(x); base = { title: p2.title, text: p2.text, rev: p2.rev }; saved.textContent = T('Mit den Änderungen der anderen zusammengeführt'); } }
     });
   };
   const soon = () => { saved.textContent = ''; clearTimeout(gmPageT); gmPageT = setTimeout(flush, 1500); };
@@ -1136,7 +1270,7 @@ function gmPage(id = null) {
     const p2 = GM.st.pages[id];
     if (!p2 || p2.pending || !$('.gm-pageed', modalLayer) || [t, x].includes(document.activeElement)) return;
     if (t.value.trim() !== base.title || x.value !== base.text) return;
-    if (p2.rev !== base.rev) { t.value = p2.title; x.value = p2.text; base = { title: p2.title, text: p2.text, rev: p2.rev }; }
+    if (p2.rev !== base.rev) { t.value = p2.title; x.value = p2.text; ltShow(x); base = { title: p2.title, text: p2.text, rev: p2.rev }; }
   };
   if (isNew) t.focus();
 }
@@ -1166,6 +1300,8 @@ async function gmDeletePage(id) {
 function gmOpen(gid) {
   GM.gid = gid;
   GM.tab = 'diary';
+  // Start: der neueste Tag mit neuen Beiträgen, sonst heute (oder der letzte Tag mit Beiträgen)
+  GM.day = gmPosts(gid).filter(gmIsNew).map(p => p.day).sort().pop() || todayIso();
   // Neu ist, was seit dem letzten Öffnen von anderen kam. Die Markierung bleibt sichtbar, bis man die Gruppe verlässt.
   GM.fresh = new Set(gmPosts(gid).filter(gmIsNew).map(p => p.id));
   GM.st.seen[gid] = Math.max(GM.st.seen[gid] || 0, gmAt(GM.st.since) || Date.now(), ...gmPosts(gid).map(p => gmAt(p.created_at)));
@@ -1182,7 +1318,23 @@ async function gmOpenFromBell(gid, day) {
   if (S.view !== 'shared') { if (sheetOpen) closeSheet(); if (S.view === 'diary') leaveDiaryView(); S.view = 'shared'; store.set('hk.view', S.view); renderApp(); }
   if (!gmGroup(gid) || gmGroup(gid).status !== 'accepted') { toast('Diese Gruppe gibt es für dich nicht mehr.'); return; }
   gmOpen(gid);
-  if (day && gmPosts(gid).some(p => p.day === day)) gmDayPage(day);
+  if (day && gmPosts(gid).some(p => p.day === day)) gmGoDay(day);
+}
+
+// Im Tagebuch zu einem Tag springen (mit kurzer Blätter-Bewegung wie im eigenen Tagebuch)
+function gmGoDay(ds) {
+  const today = todayIso();
+  if (ds > today) ds = today;
+  const dir = ds < (GM.day || today) ? -1 : 1;
+  GM.day = ds;
+  GM.tab = 'diary';
+  const el = $('#view');
+  renderGm(el).then(() => {
+    const sec = $('.gm-day', el);
+    if (sec && typeof slideIn === 'function') slideIn(sec, dir);
+    const nav = $('.gm-dnav-in', el);
+    if (nav && nav.getBoundingClientRect().top < 0) nav.scrollIntoView({ block: 'start' });
+  });
 }
 
 setInterval(() => {
@@ -1232,7 +1384,8 @@ Object.assign(actions, {
   'gm-back': () => { GM.gid = null; GM.fresh = new Set(); renderGm($('#view')); window.scrollTo(0, 0); },
   'gm-tab': el => { GM.tab = el.dataset.t; renderGm($('#view')); $(`[data-action="gm-tab"][data-t="${GM.tab}"]`)?.focus({ preventScroll: true }); },
   'gm-menu': gmMenu,
-  'gm-write': () => gmWrite(),
+  'gm-write': el => gmWrite(null, el.dataset.day || (GM.tab === 'diary' ? GM.day : null) || null),
+  'gm-day': el => { if (el.dataset.day) gmGoDay(el.dataset.day); },
   'gm-post-menu': el => gmPostMenu(el.dataset.id),
   'gm-react': el => gmReact(el.dataset.id, el.dataset.e),
   'gm-react-pick': el => gmReactPick(el.dataset.id),
