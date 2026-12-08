@@ -3249,6 +3249,7 @@ function profileMenu() {
       <div class="menu-group">
         <button class="mitem" data-action="export">${T('Backup als Datei speichern')}</button>
         <button class="mitem" data-action="import">${T('Backup-Datei wiederherstellen')}</button>
+        <button class="mitem" data-action="ics-export"><span>${T('Termine als Kalender-Datei speichern')}<small class="msub">${T('Für Google- oder Apple-Kalender (.ics)')}</small></span></button>
         <button class="mitem" data-action="ics-guide"><span>${T('Aus Google- oder Apple-Kalender übernehmen')}<small class="msub">${T('Termine aus einer Kalender-Datei (.ics) holen')}</small></span></button>
         <p class="help">${hasAcct() ? T('Deine Daten liegen schon in deinem Konto. Zusätzlich kannst du eine Datei speichern, zum Beispiel in iCloud Drive.') : cloudState().on ? T('Zusätzlich zur Online-Sicherung kannst du eine Datei speichern, zum Beispiel in iCloud Drive.') : `${p.lastBackupAt ? T('Letztes Backup am {d}.', { d: new Date(p.lastBackupAt).toLocaleDateString(LOC()) }) : T('Noch kein Backup gespeichert.')} ${T('Ohne Online-Sicherung liegen deine Daten nur auf diesem Gerät. Speichere dann etwa einmal im Monat ein Backup.')}`}</p>
       </div>
@@ -3416,6 +3417,84 @@ async function forgotPin() {
   });
   if (!ok) return;
   await removeProfile(p, { undo: true });
+}
+
+/* ---------- Export als Kalender-Datei (.ics) ---------- */
+// Termine, Aufgaben und besondere Tage (auch Wiederholungen) als einzelne Einträge, die Google und Apple Kalender importieren
+const icsEsc = t => String(t || '').replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n');
+// Zeilen höchstens 75 Bytes lang (Regel des Formats), Fortsetzung mit Leerzeichen
+function icsFold(line) {
+  const enc = new TextEncoder(), out = [];
+  let cur = '', n = 0;
+  for (const ch of line) {
+    const b = enc.encode(ch).length;
+    if (n + b > (out.length ? 74 : 75)) { out.push(cur); cur = ''; n = 0; }
+    cur += ch; n += b;
+  }
+  out.push(cur);
+  return out.join('\r\n ');
+}
+const icsDay = ds => ds.replace(/-/g, '');
+function icsBuild(from, to) {
+  const seen = new Map();
+  for (let d = parse(from); iso(d) <= to; d.setDate(d.getDate() + 1)) {
+    for (const e of entriesForDay(iso(d))) if (!seen.has(e.id)) seen.set(e.id, e);
+  }
+  const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
+  const L = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Haushalt-Kalender//DE', 'CALSCALE:GREGORIAN', `X-WR-CALNAME:${icsEsc(T('Haushalt-Kalender von {n}', { n: S.profile.name }))}`];
+  let count = 0;
+  for (const e of seen.values()) {
+    const n = noteById(e.noteId);
+    if (!n) continue;
+    count++;
+    const t = timeOf(e), end = isRange(e) ? e.end : e.date;
+    L.push('BEGIN:VEVENT', `UID:${e.id.replace(/[^\w-]/g, '-')}@haushalt-kalender`, `DTSTAMP:${stamp}`);
+    if (t && !isRange(e)) {
+      const hm = x => x.replace(':', '') + '00';
+      let te = t.to;
+      if (!te) { const [h, m] = t.from.split(':').map(Number); te = `${String(Math.min(23, h + 1)).padStart(2, '0')}:${String(h >= 23 ? 59 : m).padStart(2, '0')}`; }
+      L.push(`DTSTART:${icsDay(e.date)}T${hm(t.from)}`, `DTEND:${icsDay(e.date)}T${hm(te)}`);
+    } else {
+      L.push(`DTSTART;VALUE=DATE:${icsDay(e.date)}`, `DTEND;VALUE=DATE:${icsDay(iso(addDays(parse(end), 1)))}`);
+    }
+    L.push(`SUMMARY:${icsEsc(n.title)}`);
+    const det = [detailsOf(e) || n.text || ''].join('').trim();
+    if (det) L.push(`DESCRIPTION:${icsEsc(det)}`);
+    if (e.loc?.name) L.push(`LOCATION:${icsEsc(e.loc.name)}`, `GEO:${e.loc.lat.toFixed(6)};${e.loc.lon.toFixed(6)}`);
+    L.push('END:VEVENT');
+  }
+  L.push('END:VCALENDAR');
+  return { text: L.map(icsFold).join('\r\n') + '\r\n', count };
+}
+async function icsExportDialog() {
+  const fd = await formDialog({
+    title: 'Termine als Kalender-Datei speichern',
+    body: `<p class="help">${T('Die Datei enthält Termine, Aufgaben und besondere Tage des Profils „{n}“. Wiederholungen werden einzeln eingetragen. Tagebuch und Fotos sind nicht dabei.', { n: esc(S.profile.name) })}</p>
+      <fieldset class="field choice">
+        <legend class="sr">${T('Zeitraum')}</legend>
+        <label><input type="radio" name="span" value="next" checked><span><b>${T('Ab heute, ein Jahr')}</b><small>${T('Gut, um die Planung in einen anderen Kalender zu übernehmen')}</small></span></label>
+        <label><input type="radio" name="span" value="both"><span><b>${T('Letztes und nächstes Jahr')}</b><small>${T('Mit allem, was schon war')}</small></span></label>
+      </fieldset>`,
+    ok: 'Datei speichern',
+  });
+  if (!fd) return;
+  const today = todayIso(), from = fd.get('span') === 'both' ? iso(addDays(parse(today), -365)) : today;
+  const { text, count } = icsBuild(from, iso(addDays(parse(today), 365)));
+  if (!count) { toast('In diesem Zeitraum gibt es nichts zu speichern.'); return; }
+  const name = `haushalt-kalender-${S.profile.name.replace(/[^\wäöüÄÖÜß-]+/g, '_')}-${today}.ics`;
+  const blob = new Blob([text], { type: 'text/calendar' });
+  const file = new File([blob], name, { type: 'text/calendar' });
+  if (navigator.canShare?.({ files: [file] }) && matchMedia('(pointer: coarse)').matches) {
+    try { await navigator.share({ files: [file], title: T('Kalender-Datei') }); toast(T('{n} Einträge gespeichert', { n: count })); return; } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  toast(T('{n} Einträge gespeichert', { n: count }));
 }
 
 /* ---------- Backup ---------- */
@@ -6440,6 +6519,7 @@ const actions = {
   export: async () => { closeModal(); if (await unlockDiary()) exportDialog(); },
   import: () => { closeModal(); $('#import-input').click(); },
   'ics-guide': () => icsGuide(),
+  'ics-export': () => { closeModal(); icsExportDialog(); },
   'ics-pick': () => { closeModal(); $('#ics-input').click(); },
   'delete-profile': () => { closeModal(); deleteProfile(); },
 };

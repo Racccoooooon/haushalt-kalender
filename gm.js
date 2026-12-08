@@ -1531,6 +1531,45 @@ Object.assign(actions, {
   'gm-page-new': () => gmPage(),
 });
 
+// Doppeltippen auf Text oder Foto eines Beitrags gibt ein ❤️ (wie bei Instagram; nimmt es nie weg).
+// Das Foto öffnet sich beim einfachen Tipp erst nach kurzer Pause, damit ein zweiter Tipp noch zählt.
+(() => {
+  let last = null, photoT = 0;
+  const heart = (post, x, y) => {
+    const id = post.dataset.id, p = GM.st.posts[id];
+    if (!p || p.pending) return;
+    if (!(p.reactions?.['❤️'] || []).includes(gmMe())) gmReact(id, '❤️', true);
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const r = post.getBoundingClientRect(), h = document.createElement('span');
+    h.className = 'gm-heart';
+    h.setAttribute('aria-hidden', 'true');
+    h.textContent = '❤️';
+    h.style.left = `${x - r.left}px`;
+    h.style.top = `${y - r.top}px`;
+    post.append(h);
+    setTimeout(() => h.remove(), 800);
+  };
+  document.addEventListener('click', e => {
+    const post = e.target.closest?.('.gm-post[data-id]');
+    if (!post || e.detail === 0) return;
+    const ph = e.target.closest('.gm-photos .photo');
+    if (e.target.closest('button, a, audio, input, textarea') && !ph) { last = null; return; }
+    const now = Date.now();
+    if (last && last.post === post && now - last.t < 320 && Math.hypot(e.clientX - last.x, e.clientY - last.y) < 40) {
+      e.preventDefault(); e.stopPropagation();
+      clearTimeout(photoT);
+      last = null;
+      heart(post, e.clientX, e.clientY);
+      return;
+    }
+    last = { post, t: now, x: e.clientX, y: e.clientY };
+    if (ph) {
+      e.preventDefault(); e.stopPropagation();
+      photoT = setTimeout(() => gmViewPhoto(ph.dataset.path), 320);
+    }
+  }, true);
+})();
+
 // Lange auf eine Reaktion drücken zeigt, wer reagiert hat
 (() => {
   let t = 0;

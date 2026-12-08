@@ -2250,3 +2250,8 @@ body:has(#modal-layer:not([hidden])) #toast { bottom: auto; top: calc(var(--safe
 .gmc-key { display: flex; align-items: center; gap: 8px; margin: 8px 0 0; }
 .gmc-key i { position: static; margin: 0; flex: none; }
 button.diary-date { font: inherit; color: inherit; background: none; }
+
+/* Doppeltippen = ❤️ */
+.gm-post { position: relative; touch-action: manipulation; }
+.gm-heart { position: absolute; z-index: 3; font-size: 64px; line-height: 1; pointer-events: none; transform: translate(-50%, -50%) scale(.4); opacity: 0; animation: gm-heart .8s var(--spring, ease-out) forwards; filter: drop-shadow(0 4px 10px rgb(0 0 0 / .25)); }
+@keyframes gm-heart { 20% { opacity: 1; transform: translate(-50%, -50%) scale(1.1); } 60% { opacity: 1; transform: translate(-50%, -60%) scale(1); } 100% { opacity: 0; transform: translate(-50%, -90%) scale(.9); } }
