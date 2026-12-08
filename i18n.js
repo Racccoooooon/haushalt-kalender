@@ -1533,7 +1533,7 @@ const EN = {
  "Termine als Kalender-Datei speichern": "Save events as calendar file",
  "Für Google- oder Apple-Kalender (.ics)": "For Google or Apple Calendar (.ics)",
  "Haushalt-Kalender von {n}": "Household calendar of {n}",
- "Die Datei enthält Termine, Aufgaben und besondere Tage des Profils „{n}“. Wiederholungen werden einzeln eingetragen. Tagebuch und Fotos sind nicht dabei.": "The file contains events, tasks and special days of the profile “{n}”. Repeats are listed one by one. Diary and photos are not included.",
+ "Die Datei enthält Termine, Aufgaben und besondere Tage des Profils „{n}“. Wiederholungen kommen als Serie hinein, auch über den Zeitraum hinaus. Tagebuch, Notizen ohne Datum und Fotos sind nicht dabei. Es ist eine einmalige Kopie: Spätere Änderungen hier landen nicht von selbst im anderen Kalender.": "The file contains events, tasks and special days of the profile “{n}”. Repeats are saved as a series, also beyond the period. Diary, notes without a date and photos are not included. It is a one-time copy: later changes here don’t reach the other calendar by themselves.",
  "Ab heute, ein Jahr": "From today, one year",
  "Gut, um die Planung in einen anderen Kalender zu übernehmen": "Good for moving your plans to another calendar",
  "Letztes und nächstes Jahr": "Last and next year",
@@ -1542,4 +1542,9 @@ const EN = {
  "In diesem Zeitraum gibt es nichts zu speichern.": "There is nothing to save in this period.",
  "Kalender-Datei": "Calendar file",
  "{n} Einträge gespeichert": "{n} entries saved",
+ " und {n} weitere": " and {n} more",
+ "Standort {n}, Route und Infos": "Location {n}, route and details",
+ "Tipp: Zweimal schnell auf einen Beitrag tippen gibt ein ❤️.": "Tip: Tap a post twice quickly to give it a ❤️.",
+ "Automatisch: Apple Karten auf Apple-Geräten, sonst Google Maps": "Automatic: Apple Maps on Apple devices, otherwise Google Maps",
+ "Textzeile": "Text line",
 };

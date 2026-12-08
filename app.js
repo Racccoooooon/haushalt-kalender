@@ -656,7 +656,7 @@ function chip(e, { time = false, count = 1, clock = false } = {}) {
   const n = noteById(e.noteId);
   const t = (time || clock) && timeOf(e) ? `<span class="chip-tm">${timeOf(e).from}</span>` : '';
   const sp = typeOf(n) === 'special';
-  return `<span class="chip ${statusClass(e)}${e.virtual ? ' rep' : ''}${sp ? ' special' : ''}" data-eid="${e.id}" style="--c:${colorOf(n.color)}">${sp ? `<span class="chip-ic">${ICON_GIFT}</span>` : ''}${t}<span class="chip-t">${esc(n.title)}</span>${time && e.loc?.name ? `<small class="chip-loc">${ICON.pin}<span><span class="sr">${T('Ort:')} </span>${esc(e.loc.name)}</span></small>` : ''}${time ? detailsBadge(e) : ''}${count > 1 ? `<span class="chip-n">×${count}</span>` : ''}</span>`;
+  return `<span class="chip ${statusClass(e)}${e.virtual ? ' rep' : ''}${sp ? ' special' : ''}${time && e.loc?.name ? ' has-loc' : ''}" data-eid="${e.id}" style="--c:${colorOf(n.color)}">${sp ? `<span class="chip-ic">${ICON_GIFT}</span>` : ''}${t}<span class="chip-t">${esc(n.title)}</span>${time && e.loc?.name ? `<small class="chip-loc">${ICON.pin}<span><span class="sr">${T('Ort:')} </span>${esc(e.loc.name)}</span></small>` : ''}${time ? detailsBadge(e) : ''}${count > 1 ? `<span class="chip-n">×${count}</span>` : ''}</span>`;
 }
 
 function groupSame(list) {
@@ -878,6 +878,9 @@ function calendarHTML() {
     if (hl.length) parts.push(holNames(hl));
     const nn = new Set(list.map(e => e.noteId)).size;
     if (list.length) parts.push(T(list.length === 1 ? '1 Eintrag' : '{n} Einträge', { n: list.length }));
+    // Titel, Uhrzeit und Ort vorlesen (das Label überdeckt den sichtbaren Inhalt)
+    const said = [...list].sort(byTime).slice(0, 6).map(e => [noteById(e.noteId)?.title, timeOf(e) && !isRange(e) ? fmtTime(timeOf(e)) : '', e.loc?.name ? T('Ort: {n}', { n: e.loc.name }) : ''].filter(Boolean).join(', '));
+    if (said.length) parts.push(said.join('; ') + (list.length > 6 ? T(' und {n} weitere', { n: list.length - 6 }) : ''));
     const od = list.filter(isOverdue).length;
     if (od) parts.push(T('{n} überfällig', { n: od }));
     if (hasDiary(ds)) parts.push(T('Tagebucheintrag'));
@@ -977,7 +980,7 @@ function agendaHTML() {
   const rows = list.map(e => {
     const n = noteById(e.noteId);
     const t = timeOf(e);
-    const meta = [t ? fmtTime(t) : '', isRange(e) ? fmtSpan(e) : '', statusLabel(e)].filter(Boolean).join(' · ');
+    const meta = [t ? fmtTime(t) : '', isRange(e) ? fmtSpan(e) : '', e.loc?.name || '', statusLabel(e)].filter(Boolean).join(' · ');
     return `<li class="ag-row ${statusClass(e)}" style="--c:${colorOf(n.color)}">
       ${checkBtn(e, `${esc(n.title)}: `)}
       <button class="ag-main" data-action="ag-edit" data-id="${e.id}" aria-label="${T('{n} bearbeiten', { n: esc(n.title) + (t ? `, ${fmtTime(t)}` : '') })}">
@@ -2709,7 +2712,7 @@ function npRow(e, n) {
 }
 
 // Ort mit Beschriftung; bei einem wiederkehrenden Termin wird er dafür festgehalten
-const npLocBtn = (e, n) => `<button type="button" class="btn ghost sm np-loc${e.loc ? ' on' : ''}" data-action="np-loc" data-id="${e.id}" aria-label="${esc(n.title)}: ${e.loc ? T('Standort {n} ändern', { n: esc(e.loc.name) }) : T('Standort hinzufügen')}">${ICON.pin}<span>${e.loc ? esc(e.loc.name) : T('Ort hinzufügen')}</span></button>`;
+const npLocBtn = (e, n) => `<button type="button" class="btn ghost sm np-loc${e.loc ? ' on' : ''}" data-action="np-loc" data-id="${e.id}" aria-label="${esc(n.title)}: ${e.loc ? T('Standort {n}, Route und Infos', { n: esc(e.loc.name) }) : T('Standort hinzufügen')}">${ICON.pin}<span>${e.loc ? esc(e.loc.name) : T('Ort hinzufügen')}</span></button>`;
 
 // Unter dem Namen: Ort (gehört zum gezeigten Termin) und Teilen. Bei einer neuen Notiz wird beides beim Anlegen übernommen.
 function npMetaRow(n, e) {
@@ -2814,7 +2817,7 @@ function renderNotePage({ fresh = false, newEntry = false } = {}) {
     <div class="np-body">
       <section class="np-sec" aria-labelledby="np-n-h">
         <h3 id="np-n-h" class="np-h${n ? '' : ' sr'}">${T(n ? TYPE_NAME[typeOf(n)] : `Neu: ${TYPE_NAME[NP.type]}`)}</h3>
-        <form id="np-form" class="np-card np-form${slim ? ' slim' : ''}${(n ? n.tpl || n.text : NP.tpl) ? ' tpl-text' : ''}" data-submit="np-save" novalidate data-id="${n?.id || ''}">
+        <form id="np-form" class="np-card np-form${slim ? ' slim' : ''}${(n ? n.tpl || n.text : NP.tpl) ? ' tpl-text' : ''}" data-submit="np-save" novalidate data-id="${n?.id || ''}"${n?.recur ? ' data-rep="1"' : ''}>
           <fieldset class="np-fs"${ro ? ' disabled' : ''}>${noteForm(n, { pause: !n || n.pause || es.some(isRange), below: npMetaRow(n, e), type: n ? null : NP.type })}</fieldset>
           ${ro ? `<p class="help">${T('Diesen Eintrag kann nur {n} ändern.', { n: esc(n.shared.owner || '') })}</p>` : ''}
         </form>
@@ -2881,6 +2884,12 @@ function renderNotePage({ fresh = false, newEntry = false } = {}) {
       if (!f.date.value) f.date.value = todayIso();
       if (f.end && !f.end.value) f.end.value = iso(addDays(parse(f.date.value), 1));
     }
+  }
+  // Bisher ohne Wiederholung: sie würde am Datum des Eintrags beginnen (nicht heute)
+  if (n && !n.recur && f.rstart) {
+    const ds = S.entries.filter(x => x.noteId === n.id && isDay(x.date)).map(x => x.date).sort();
+    const d0 = ds.find(x => x >= todayIso()) || ds[ds.length - 1];
+    if (d0) { f.rstart.value = d0; f.rstart.defaultValue = d0; }
   }
   freqLabels(f);
   NP.snap = formSnap(f);
@@ -3231,9 +3240,9 @@ function profileMenu() {
         ${p.pin ? `<button class="mitem" data-action="lock-now">${T(stays(p.id) ? 'Abmelden (PIN wieder abfragen)' : 'Jetzt sperren')}</button>` : ''}
       </div>
       <div class="menu-group">
-        <div class="mitem lang-row"><span>${T('Darstellung')}</span><div class="seg sm">${[['auto', 'Automatisch'], ['light', 'Hell'], ['dark', 'Dunkel']].map(([k, t]) => `<button type="button" data-action="set-theme" data-theme="${k}" aria-pressed="${themeMode() === k}">${T(t)}</button>`).join('')}</div></div>
-        <div class="mitem lang-row"><span id="maps-l">${T('Karten-App')}</span><div class="seg sm" role="group" aria-labelledby="maps-l">${[['auto', 'Automatisch'], ['apple', 'Apple'], ['google', 'Google']].map(([k, t]) => `<button type="button" data-action="set-maps" data-maps="${k}" aria-pressed="${mapsPref() === k}">${T(t)}</button>`).join('')}</div></div>
-        <div class="mitem lang-row"><span>Sprache / Language</span><div class="seg sm">${['de', 'en'].map(l => `<button type="button" data-action="set-lang" data-lang="${l}" aria-pressed="${lang() === l}">${l === 'de' ? 'Deutsch' : 'English'}</button>`).join('')}</div></div>
+        <div class="mitem lang-row"><span id="theme-l">${T('Darstellung')}</span><div class="seg sm" role="group" aria-labelledby="theme-l">${[['auto', 'Automatisch'], ['light', 'Hell'], ['dark', 'Dunkel']].map(([k, t]) => `<button type="button" data-action="set-theme" data-theme="${k}" aria-pressed="${themeMode() === k}">${T(t)}</button>`).join('')}</div></div>
+        <div class="mitem lang-row"><span id="maps-l">${T('Karten-App')}</span><div class="seg sm" role="group" aria-labelledby="maps-l">${[['auto', 'Automatisch'], ['apple', 'Apple'], ['google', 'Google']].map(([k, t]) => `<button type="button" data-action="set-maps" data-maps="${k}" aria-pressed="${mapsPref() === k}">${T(t)}</button>`).join('')}</div><small class="lang-hint" id="maps-h">${T('Automatisch: Apple Karten auf Apple-Geräten, sonst Google Maps')}</small></div>
+        <div class="mitem lang-row"><span id="lang-l">Sprache / Language</span><div class="seg sm" role="group" aria-labelledby="lang-l">${['de', 'en'].map(l => `<button type="button" data-action="set-lang" data-lang="${l}" aria-pressed="${lang() === l}">${l === 'de' ? 'Deutsch' : 'English'}</button>`).join('')}</div></div>
       </div>
       <div class="menu-group">
         <button class="mitem" data-action="edit-profile">${T('Name und Farbe ändern')}</button>
@@ -3420,8 +3429,9 @@ async function forgotPin() {
 }
 
 /* ---------- Export als Kalender-Datei (.ics) ---------- */
-// Termine, Aufgaben und besondere Tage (auch Wiederholungen) als einzelne Einträge, die Google und Apple Kalender importieren
-const icsEsc = t => String(t || '').replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n');
+// Termine, Aufgaben und besondere Tage für Google und Apple Kalender. Wiederholungen werden als Serie (RRULE) gespeichert,
+// geänderte oder verschobene Vorkommen als eigene Einträge (an ihrem alten Tag ausgenommen).
+const icsEsc = t => String(t || '').replace(/\\/g, '\\\\').replace(/;/g, '\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n');
 // Zeilen höchstens 75 Bytes lang (Regel des Formats), Fortsetzung mit Leerzeichen
 function icsFold(line) {
   const enc = new TextEncoder(), out = [];
@@ -3435,41 +3445,79 @@ function icsFold(line) {
   return out.join('\r\n ');
 }
 const icsDay = ds => ds.replace(/-/g, '');
+// Wiederholregel der App als RRULE; Monatstage über 28 fallen wie in der App auf den letzten Tag kurzer Monate
+function icsRRule(r) {
+  const p = [`FREQ=${{ daily: 'DAILY', weekly: 'WEEKLY', monthly: 'MONTHLY', yearly: 'YEARLY' }[r.freq]}`];
+  if (r.interval > 1) p.push(`INTERVAL=${r.interval}`);
+  const st = parse(r.anchor || r.start), md = st.getDate();
+  const mday = md > 28 ? `BYMONTHDAY=${Array.from({ length: md - 27 }, (_, i) => 28 + i).join(',')};BYSETPOS=-1` : `BYMONTHDAY=${md}`;
+  if (r.freq === 'weekly') p.push(`BYDAY=${[...r.days].sort().map(i => ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'][i]).join(',')}`, 'WKST=MO');
+  if (r.freq === 'monthly') p.push(mday);
+  if (r.freq === 'yearly') p.push(`BYMONTH=${st.getMonth() + 1}`, mday);
+  if (r.until) p.push(`UNTIL=${icsDay(r.until)}T235959Z`);
+  return `RRULE:${p.join(';')}`;
+}
 function icsBuild(from, to) {
   const seen = new Map();
   for (let d = parse(from); iso(d) <= to; d.setDate(d.getDate() + 1)) {
     for (const e of entriesForDay(iso(d))) if (!seen.has(e.id)) seen.set(e.id, e);
   }
-  const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
-  const L = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Haushalt-Kalender//DE', 'CALSCALE:GREGORIAN', `X-WR-CALNAME:${icsEsc(T('Haushalt-Kalender von {n}', { n: S.profile.name }))}`];
-  let count = 0;
+  // Serien: erstes ungeändertes Vorkommen im Zeitraum ist die Vorlage
+  const series = new Map(), single = [];
   for (const e of seen.values()) {
     const n = noteById(e.noteId);
     if (!n) continue;
-    count++;
-    const t = timeOf(e), end = isRange(e) ? e.end : e.date;
-    L.push('BEGIN:VEVENT', `UID:${e.id.replace(/[^\w-]/g, '-')}@haushalt-kalender`, `DTSTAMP:${stamp}`);
-    if (t && !isRange(e)) {
-      const hm = x => x.replace(':', '') + '00';
-      let te = t.to;
-      if (!te) { const [h, m] = t.from.split(':').map(Number); te = `${String(Math.min(23, h + 1)).padStart(2, '0')}:${String(h >= 23 ? 59 : m).padStart(2, '0')}`; }
-      L.push(`DTSTART:${icsDay(e.date)}T${hm(t.from)}`, `DTEND:${icsDay(e.date)}T${hm(te)}`);
-    } else {
-      L.push(`DTSTART;VALUE=DATE:${icsDay(e.date)}`, `DTEND;VALUE=DATE:${icsDay(iso(addDays(parse(end), 1)))}`);
+    if (e.virtual && n.recur && !isRange(e) && ruleFor(n, e.date) === n.recur) { if (!series.has(n.id)) series.set(n.id, e); }
+    else single.push(e);
+  }
+  // Gespeicherte Vorkommen einer Serie stehen einzeln drin (auch nach dem Zeitraum), ihr Tag wird aus der Serie genommen
+  const ex = new Map();
+  for (const [nid, first] of series) {
+    const r = noteById(nid).recur, days = new Set((r.skips || []).filter(d => d >= first.date));
+    for (const e of S.entries) {
+      if (e.noteId !== nid || isRange(e) || e.date < first.date || !occursRaw(r, e.date)) continue;
+      days.add(e.date);
+      if (!seen.has(e.id)) single.push(e);
     }
-    L.push(`SUMMARY:${icsEsc(n.title)}`);
-    const det = [detailsOf(e) || n.text || ''].join('').trim();
+    ex.set(nid, [...days].sort());
+  }
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Europe/Berlin';
+  const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
+  const hm = x => x.replace(':', '') + '00';
+  const endOf = t => {
+    if (t.to) return t.to;
+    const [h, m] = t.from.split(':').map(Number);
+    return `${String(Math.min(23, h + 1)).padStart(2, '0')}:${String(h >= 23 ? 59 : m).padStart(2, '0')}`;
+  };
+  const L = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Haushalt-Kalender//DE', 'CALSCALE:GREGORIAN', `X-WR-CALNAME:${icsEsc(T('Haushalt-Kalender von {n}', { n: S.profile.name }))}`, `X-WR-TIMEZONE:${tz}`];
+  let count = 0;
+  const ev = (e, uid, rule = null, exdates = []) => {
+    const n = noteById(e.noteId), t = timeOf(e);
+    count++;
+    L.push('BEGIN:VEVENT', `UID:${uid.replace(/[^\w-]/g, '-')}@haushalt-kalender`, `DTSTAMP:${stamp}`);
+    const timed = t && !isRange(e);
+    if (timed) L.push(`DTSTART;TZID=${tz}:${icsDay(e.date)}T${hm(t.from)}`, `DTEND;TZID=${tz}:${icsDay(e.date)}T${hm(endOf(t))}`);
+    else L.push(`DTSTART;VALUE=DATE:${icsDay(e.date)}`, `DTEND;VALUE=DATE:${icsDay(iso(addDays(parse(isRange(e) ? e.end : e.date), 1)))}`);
+    if (rule) {
+      L.push(rule);
+      if (exdates.length) L.push(timed ? `EXDATE;TZID=${tz}:${exdates.map(d => `${icsDay(d)}T${hm(t.from)}`).join(',')}` : `EXDATE;VALUE=DATE:${exdates.map(icsDay).join(',')}`);
+    }
+    // Erledigte Aufgaben mit Häkchen im Titel (Kalender kennen kein „erledigt“ für Termine)
+    L.push(`SUMMARY:${icsEsc((!rule && e.status === 'done' ? '✓ ' : '') + n.title)}`);
+    const det = String(detailsOf(e) || n.text || '').trim();
     if (det) L.push(`DESCRIPTION:${icsEsc(det)}`);
     if (e.loc?.name) L.push(`LOCATION:${icsEsc(e.loc.name)}`, `GEO:${e.loc.lat.toFixed(6)};${e.loc.lon.toFixed(6)}`);
     L.push('END:VEVENT');
-  }
+  };
+  for (const [nid, first] of series) ev(first, `serie-${nid}`, icsRRule(noteById(nid).recur), ex.get(nid));
+  for (const e of single) ev(e, e.id);
   L.push('END:VCALENDAR');
   return { text: L.map(icsFold).join('\r\n') + '\r\n', count };
 }
 async function icsExportDialog() {
   const fd = await formDialog({
     title: 'Termine als Kalender-Datei speichern',
-    body: `<p class="help">${T('Die Datei enthält Termine, Aufgaben und besondere Tage des Profils „{n}“. Wiederholungen werden einzeln eingetragen. Tagebuch und Fotos sind nicht dabei.', { n: esc(S.profile.name) })}</p>
+    body: `<p class="help">${T('Die Datei enthält Termine, Aufgaben und besondere Tage des Profils „{n}“. Wiederholungen kommen als Serie hinein, auch über den Zeitraum hinaus. Tagebuch, Notizen ohne Datum und Fotos sind nicht dabei. Es ist eine einmalige Kopie: Spätere Änderungen hier landen nicht von selbst im anderen Kalender.', { n: esc(S.profile.name) })}</p>
       <fieldset class="field choice">
         <legend class="sr">${T('Zeitraum')}</legend>
         <label><input type="radio" name="span" value="next" checked><span><b>${T('Ab heute, ein Jahr')}</b><small>${T('Gut, um die Planung in einen anderen Kalender zu übernehmen')}</small></span></label>
@@ -4010,16 +4058,16 @@ const validLoc = l => (l && typeof l.name === 'string' && Number.isFinite(+l.lat
 const gmapsUrl = l => `https://www.google.com/maps/search/?api=1&query=${l.lat.toFixed(6)},${l.lon.toFixed(6)}`;
 // Route zum Ort: auf iPhone/iPad in Apple Karten, sonst in Google Maps
 const isApple = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-// Karten-App in den Einstellungen wählbar (gilt für dieses Gerät); „Automatisch“ nimmt Apple Karten auf iPhone und iPad
+// Karten-App in den Einstellungen wählbar (gilt für dieses Gerät); „Automatisch“ nimmt Apple Karten auf iPhone, iPad und Mac
 const mapsPref = () => { const v = store.get('hk.maps', 'auto'); return v === 'apple' || v === 'google' ? v : 'auto'; };
-const useApple = () => (mapsPref() === 'auto' ? isApple() : mapsPref() === 'apple');
+const useApple = () => (mapsPref() === 'auto' ? isApple() || /Macintosh/.test(navigator.userAgent) : mapsPref() === 'apple');
 const routeUrl = l => (useApple()
   ? `https://maps.apple.com/?daddr=${l.lat.toFixed(6)},${l.lon.toFixed(6)}&q=${encodeURIComponent(l.name || '')}`
   : `https://www.google.com/maps/dir/?api=1&destination=${l.lat.toFixed(6)},${l.lon.toFixed(6)}`);
 const mapsUrl = l => (useApple() ? `https://maps.apple.com/?ll=${l.lat.toFixed(6)},${l.lon.toFixed(6)}&q=${encodeURIComponent(l.name || '')}` : gmapsUrl(l));
 const routeBtn = (l, cls = 'btn soft sm') => (l ? `<a class="${cls} route-btn" href="${routeUrl(l)}" target="_blank" rel="noopener noreferrer" aria-label="${esc(T('Route zu {n}', { n: l.name }))}">${ICON.route}<span>${T('Route')}</span></a>` : '');
 const locLine = l => (l ? `<small class="d-loc">${ICON.pin}<span>${esc(l.name)}</span></small>` : '');
-const locBtn = (e, title) => `<button class="icon-btn sm loc-btn ${e.loc ? 'on' : ''}" data-action="entry-loc" data-id="${e.id}" title="${e.loc ? T('Ort: {n}', { n: esc(e.loc.name) }) : T('Ort hinzufügen')}" aria-label="${esc(title)}: ${e.loc ? T('Standort {n} ändern', { n: esc(e.loc.name) }) : T('Standort hinzufügen')}">${ICON.pin}</button>`;
+const locBtn = (e, title) => `<button class="icon-btn sm loc-btn ${e.loc ? 'on' : ''}" data-action="entry-loc" data-id="${e.id}" title="${e.loc ? T('Ort: {n}', { n: esc(e.loc.name) }) : T('Ort hinzufügen')}" aria-label="${esc(title)}: ${e.loc ? T('Standort {n}, Route und Infos', { n: esc(e.loc.name) }) : T('Standort hinzufügen')}">${ICON.pin}</button>`;
 
 // Kurzer Name aus einem Treffer der Ortssuche: erster Teil und Land, z. B. „Riva del Garda, Italien“
 function geoName(r) {
@@ -4075,7 +4123,7 @@ function pickLocation({ title, current }) {
       </div>
       <div class="m-actions">
         ${current ? `<button type="button" class="btn danger" data-remove>${T('Standort entfernen')}</button>` : ''}
-        <button type="button" class="btn soft" data-cancel>${T('Abbrechen')}</button>
+        <button type="button" class="btn soft" data-cancel>${T(current ? 'Schließen' : 'Abbrechen')}</button>
       </div>`, { onClose: () => resolve(null) });
     const box = $('.modal', modalLayer);
     const errEl = $('.m-error', box), list = $('.loc-results', box);
@@ -4146,7 +4194,7 @@ function renderDiaryLoc() {
   const l = S.diary.get(S.selected)?.loc;
   el.innerHTML = l ? `
     <div class="loc-row">
-      <button class="loc-name" data-action="diary-loc" aria-label="${T('Standort {n} ändern', { n: esc(l.name) })}">${ICON.pin}<span>${esc(l.name)}</span></button>
+      <button class="loc-name" data-action="diary-loc" aria-label="${T('Standort {n}, Route und Infos', { n: esc(l.name) })}">${ICON.pin}<span>${esc(l.name)}</span></button>
       <a class="btn link sm" href="${mapsUrl(l)}" target="_blank" rel="noopener">${useApple() ? T('Karten') : 'Google Maps'}</a>
       <button class="icon-btn sm" data-action="diary-loc-remove" aria-label="${T('Standort entfernen')}">${ICON.x}</button>
     </div>` : `<button class="btn soft loc-add" data-action="diary-loc">${ICON.pin}${T('Standort hinzufügen')}</button>`;
@@ -5049,6 +5097,8 @@ function openModal(html, { wide = false, page = false, onClose, label = null } =
   behindModal(true);
   modalClose = onClose || null;
   const box = modalLayer.querySelector('.modal');
+  // Jeder Dialog hat einen vorlesbaren Namen: seine Überschrift
+  if (!box.hasAttribute('aria-labelledby')) { const h = box.querySelector('h1, h2, .m-title'); if (h) { h.id ||= 'm-title-auto'; box.setAttribute('aria-labelledby', h.id); } }
   box._snap = modalSnap(box);
   requestAnimationFrame(() => modalLayer.classList.add('in'));
   const f = modalLayer.querySelector('input:not([type=radio]):not([type=hidden]), button.btn.primary, .modal button');
@@ -5299,7 +5349,7 @@ function weekGridHTML(days, byDate, label) {
     const ds = iso(d), list = (byDate.get(ds) || []).filter(e => !isRange(e) && timeOf(e));
     const evs = wgLayout(list).map(({ e, s, en, lane, n: k }) => {
       const n = noteById(e.noteId), t = timeOf(e), h = (en - s) * WG_PX / 60;
-      return `<button class="wg-ev ${statusClass(e)}${e.virtual ? ' rep' : ''}${h < 34 ? ' short' : ''}" data-action="ag-edit" data-id="${e.id}" data-eid="${e.id}" style="--c:${colorOf(n.color)};top:${s * WG_PX / 60}px;height:${Math.max(18, h - 2)}px;left:calc(${lane} * 100% / ${k});width:calc(100% / ${k} - 3px)" aria-label="${esc(n.title)}, ${esc(fmtTime(t))}"><b>${esc(n.title)}</b><small>${esc(fmtTime(t))}</small></button>`;
+      return `<button class="wg-ev ${statusClass(e)}${e.virtual ? ' rep' : ''}${h < 34 ? ' short' : ''}" data-action="ag-edit" data-id="${e.id}" data-eid="${e.id}" style="--c:${colorOf(n.color)};top:${s * WG_PX / 60}px;height:${Math.max(18, h - 2)}px;left:calc(${lane} * 100% / ${k});width:calc(100% / ${k} - 3px)" aria-label="${esc(n.title)}, ${esc(fmtTime(t))}${e.loc?.name ? esc(', ' + T('Ort: {n}', { n: e.loc.name })) : ''}"><b>${esc(n.title)}</b><small>${esc(fmtTime(t))}</small>${e.loc?.name ? `<small class="wg-loc">${esc(e.loc.name)}</small>` : ''}</button>`;
     }).join('');
     return `<div class="wg-col${ds === today ? ' today' : ''}${ds === calSel() ? ' sel' : ''}" data-action="cal-sel" data-date="${ds}">${ds === today ? `<i class="wg-now" style="top:${nowMin * WG_PX / 60}px" aria-hidden="true"></i>` : ''}${evs}</div>`;
   }).join('');
@@ -5496,10 +5546,11 @@ document.addEventListener('keydown', e => {
 const LT = { c0: '☐ ', c1: '☑ ', b: '• ' };
 const lineKind = l => (l.startsWith(LT.c0) ? 'c0' : l.startsWith(LT.c1) ? 'c1' : l.startsWith(LT.b) ? 'b' : 't');
 const isChk = k => k === 'c0' || k === 'c1';
+const hasChk = text => /^[☐☑] /m.test(text || '');
 
 function listProgress(text) {
   let done = 0, total = 0;
-  for (const l of (text || '').split('\n')) { const k = lineKind(l); if (isChk(k)) { total++; if (k === 'c1') done++; } }
+  for (const l of (text || '').split('\n')) { const k = lineKind(l); if (isChk(k) && l.slice(2).trim()) { total++; if (k === 'c1') done++; } }
   return { done, total };
 }
 
@@ -5625,9 +5676,9 @@ document.addEventListener('mousedown', ev => { if (ev.target.closest?.('.lt-bar 
 // Textfelder mit data-live zeigen eine Liste mit großen runden Haken, auch beim Schreiben.
 // Listenpunkte bearbeitet man direkt in der Liste; Tipp auf normalen Text öffnet das Textfeld an dieser Zeile.
 const LT_CE = (() => { try { const d = document.createElement('span'); d.contentEditable = 'plaintext-only'; return d.contentEditable === 'plaintext-only' ? 'plaintext-only' : 'true'; } catch { return 'true'; } })();
-function liveHTML(text, hold = null) {
+function liveHTML(text, hold = null, keepTail = false) {
   const lines = text.split('\n');
-  while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
+  if (!keepTail) while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
   const order = lines.map((l, i) => i);
   for (let a = 0; a < lines.length; a++) {
     if (!isChk(lineKind(lines[a]))) continue;
@@ -5638,14 +5689,13 @@ function liveHTML(text, hold = null) {
     a = b;
   }
   // Gerade abgehakte Punkte (hold) bleiben kurz an ihrer Stelle, damit der nächste Tipp nicht danebengeht.
-  // Normaler Text ist per Tastatur erreichbar: Enter öffnet das Textfeld an dieser Zeile.
-  const ed = t => `<span class="lt-t" tabindex="0" role="button" aria-label="${esc(T('{t} bearbeiten', { t: t || T('Leerer Punkt') }))}">${esc(t) || '&nbsp;'}</span>`;
-  const ie = t => `<span class="lt-t lt-ie" contenteditable="${LT_CE}" role="textbox" aria-label="${esc(T('Listenpunkt'))}" data-ph="${esc(T('Neuer Punkt'))}" enterkeyhint="next">${esc(t)}</span>`;
+  // Jede Zeile, auch normaler Text, wird direkt hier bearbeitet (wie in Apple Notizen).
+  const ie = (t, lbl) => `<span class="lt-t lt-ie" contenteditable="${LT_CE}" role="textbox" aria-label="${esc(T(lbl))}" enterkeyhint="next">${esc(t)}</span>`;
   return order.map(i => [lines[i], i]).map(([l, i]) => {
     const k = lineKind(l);
-    if (isChk(k)) return `<div class="lt-row lt-c${k === 'c1' ? ' on' : ''}" data-line="${i}"><button type="button" class="lt-box" data-live-tick="${i}" aria-pressed="${k === 'c1'}" aria-label="${esc(l.slice(2) || T('Leerer Punkt'))}">${k === 'c1' ? ICON.check : ''}</button>${ie(l.slice(2))}</div>`;
-    if (k === 'b') return `<div class="lt-row lt-b" data-line="${i}"><span class="lt-dot" aria-hidden="true">•</span>${ie(l.slice(2))}</div>`;
-    return l.trim() ? `<p class="lt-row lt-p" data-line="${i}">${ed(l)}</p>` : `<div class="lt-gap" data-line="${i}"></div>`;
+    if (isChk(k)) return `<div class="lt-row lt-c${k === 'c1' ? ' on' : ''}" data-line="${i}"><button type="button" class="lt-box" data-live-tick="${i}" role="checkbox" aria-checked="${k === 'c1'}" aria-label="${esc(l.slice(2) || T('Leerer Punkt'))}">${k === 'c1' ? ICON.check : ''}</button>${ie(l.slice(2), 'Listenpunkt')}</div>`;
+    if (k === 'b') return `<div class="lt-row lt-b" data-line="${i}"><span class="lt-dot" aria-hidden="true">•</span>${ie(l.slice(2), 'Stichpunkt')}</div>`;
+    return `<div class="lt-row lt-p" data-line="${i}">${ie(l, 'Textzeile')}</div>`;
   }).join('');
 }
 // Während ein Finger oder die Maus gedrückt ist, die Ansicht nicht umbauen (sonst trifft der Tipp, z. B. auf „Zurück“, ins Leere)
@@ -5661,10 +5711,10 @@ function ltLater(fn) {
 function ltShow(ta) {
   const v = ta._live;
   if (!v || !ta.isConnected) return;
-  const on = !!listProgress(ta.value).total && document.activeElement !== ta;
+  const on = (hasChk(ta.value) || !!ta._edit) && document.activeElement !== ta;
   v.hidden = !on;
   ta.classList.toggle('lt-off', on);
-  if (on) v.innerHTML = liveHTML(ta.value, ta._hold) + `<button type="button" class="lt-add" data-live-add>${ICON.plus}<span>${T('Neuer Punkt')}</span></button>`;
+  if (on) v.innerHTML = liveHTML(ta.value, ta._hold, !!ta._edit) + `<button type="button" class="lt-add" data-live-add>${ICON.plus}<span>${T('Neuer Punkt')}</span></button>`;
 }
 const ltLineOf = el => Number(el.closest('[data-line]').dataset.line);
 // Cursor in einen Listenpunkt setzen (am Ende oder am Anfang)
@@ -5678,6 +5728,42 @@ function ltFocusLine(ta, i, atEnd = true) {
   const sel = getSelection();
   sel.removeAllRanges();
   sel.addRange(r);
+}
+// Cursorposition (Zeichen ab Zeilenanfang) in einem Listenpunkt lesen bzw. setzen
+function ltCaret(s) {
+  const sel = getSelection();
+  if (!sel.rangeCount || !s.contains(sel.anchorNode)) return s.textContent.length;
+  const r = document.createRange();
+  r.selectNodeContents(s);
+  r.setEnd(sel.anchorNode, sel.anchorOffset);
+  return r.toString().length;
+}
+function ltSetCaret(ta, i, off) {
+  const s = ta._live?.querySelector(`[data-line="${i}"] .lt-ie`);
+  if (!s) return;
+  s.focus({ preventScroll: true });
+  const n = s.firstChild, r = document.createRange();
+  if (n && n.nodeType === 3) { const o = Math.min(off, n.length); r.setStart(n, o); r.setEnd(n, o); }
+  else { r.selectNodeContents(s); r.collapse(off === 0); }
+  const sel = getSelection();
+  sel.removeAllRanges();
+  sel.addRange(r);
+}
+// Ansicht neu aufbauen, Cursor bleibt in seinem Punkt an derselben Stelle
+function ltRedraw(ta) {
+  const a = document.activeElement, s = a?.closest?.('.lt-ie') && ta._live?.contains(a) ? a : null;
+  const i = s ? ltLineOf(s) : null, off = s ? ltCaret(s) : 0;
+  ltShow(ta);
+  if (i != null) ltSetCaret(ta, i, off);
+}
+// Steht der Cursor in der ersten bzw. letzten sichtbaren Zeile des Punkts? (für Pfeil hoch/runter)
+function ltAtEdge(s, up) {
+  const sel = getSelection();
+  if (!sel.rangeCount || !s.textContent) return true;
+  const rr = sel.getRangeAt(0).getClientRects(), r = rr[up ? 0 : rr.length - 1], b = s.getBoundingClientRect();
+  if (!r) return true;
+  const lh = parseFloat(getComputedStyle(s).lineHeight) || 24;
+  return up ? r.top - b.top < lh * 0.8 : b.bottom - r.bottom < lh * 0.8;
 }
 // Gehaltene Anordnung an eingefügte (d = 1) bzw. gelöschte (d = -1) Zeile anpassen
 function ltHoldShift(ta, at, d) {
@@ -5696,19 +5782,33 @@ function ltSettle(ta) {
   ta._edit = false;
   ta._hold = null;
   if (!ta.isConnected) return;
-  const s = sortLists(ta.value);
+  const s = sortLists(ta.value).replace(/\n+$/, '');
   if (s !== ta.value) { ta.value = s; ta._ieChanged = true; fireInput(ta); }
   if (ta._ieChanged) { ta._ieChanged = false; ta.dispatchEvent(new Event('lt-tick', { bubbles: true })); }
   if (document.activeElement !== ta) ltShow(ta);
 }
 // Neuen Punkt am Ende der Liste anfangen, direkt in der Liste
-function ltAddItem(ta) {
+// Er steht in den Daten gleich dort, wo er angezeigt wird: hinter dem letzten offenen Punkt der letzten Liste.
+function ltAddItem(ta, k = 'c') {
   const v = ta.value.replace(/\n+$/, '');
-  const lines = (v ? v + '\n' : '').concat(LT.c0).split('\n');
+  const lines = v ? v.split('\n') : [];
+  let at = lines.length;
+  if (k === 'c') {
+    let last = -1;
+    lines.forEach((l, i) => { if (isChk(lineKind(l))) last = i; });
+    if (last >= 0 && last === lines.length - 1) {
+      let a = last;
+      while (a > 0 && isChk(lineKind(lines[a - 1]))) a--;
+      const done = lines.slice(a, last + 1).findIndex(l => lineKind(l) === 'c1');
+      if (done >= 0 && lines.slice(a + done, last + 1).every(l => lineKind(l) === 'c1')) at = a + done;
+    }
+  }
+  lines.splice(at, 0, k === 'b' ? LT.b : LT.c0);
+  ltHoldShift(ta, at, 1);
   ltSetLines(ta, lines);
   ta._edit = true;
   ltShow(ta);
-  ltFocusLine(ta, lines.length - 1);
+  ltFocusLine(ta, at);
 }
 // Textfeld öffnen, Cursor ans Ende der angetippten Zeile
 function ltEdit(ta, line = null) {
@@ -5720,42 +5820,80 @@ function ltEdit(ta, line = null) {
   const pos = line == null ? ta.value.length : lines.slice(0, line + 1).join('\n').length;
   ta.setSelectionRange(pos, pos);
 }
-// Tasten in einem Listenpunkt: Enter = neuer Punkt (im leeren Punkt: Liste beenden), Rücktaste im leeren Punkt = Punkt weg
+// Tasten in einem Listenpunkt (wie in Apple Notizen):
+// Enter = neuer Punkt, im leeren Punkt wird daraus eine normale Textzeile; Rücktaste am Anfang nimmt erst den Haken weg,
+// dann verbindet sie mit der Zeile darüber; Pfeil hoch/runter wechselt den Punkt; Escape beendet nur das Bearbeiten.
 function ltKey(ta, s, ev) {
-  const i = ltLineOf(s), lines = ta.value.split('\n'), txt = s.textContent;
-  if (ev.key === 'Escape') { ev.preventDefault(); s.blur(); return; }
-  if (ev.key === 'Enter' && !ev.isComposing) {
+  const i = ltLineOf(s), lines = ta.value.split('\n'), txt = s.textContent, k = lineKind(lines[i] || '');
+  const pre = k === 't' ? '' : lines[i].slice(0, 2);
+  const rows = () => [...ta._live.querySelectorAll('.lt-ie')];
+  if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); s.blur(); return; }
+  if ((ev.key === 'ArrowUp' || ev.key === 'ArrowDown') && !ev.shiftKey && !ev.altKey && !ev.metaKey && !ev.ctrlKey) {
+    const up = ev.key === 'ArrowUp';
+    if (!ltAtEdge(s, up)) return;
+    const rr = rows(), nb = rr[rr.indexOf(s) + (up ? -1 : 1)];
+    if (!nb) return;
     ev.preventDefault();
-    if (!txt.trim()) {
-      lines[i] = '';
-      ltSetLines(ta, lines);
-      ta._hold = null;
-      ta._edit = false;
-      ltEdit(ta, i);
-      return;
-    }
-    let at = txt.length;
-    const sel = getSelection();
-    if (sel.rangeCount && s.contains(sel.anchorNode)) { const r = document.createRange(); r.selectNodeContents(s); r.setEnd(sel.anchorNode, sel.anchorOffset); at = r.toString().length; }
-    const hk = ta._hold?.get(i) || lineKind(lines[i]);
-    lines.splice(i, 1, lines[i].slice(0, 2) + txt.slice(0, at), (isChk(lineKind(lines[i])) ? LT.c0 : LT.b) + txt.slice(at));
-    ltHoldShift(ta, i + 1, 1);
-    if (isChk(hk)) (ta._hold ||= new Map()).set(i + 1, hk); // neuer Punkt erscheint direkt darunter
-    ltSetLines(ta, lines);
-    ltShow(ta);
-    ltFocusLine(ta, i + 1, false);
+    ltSetCaret(ta, ltLineOf(nb), up ? Infinity : 0);
     return;
   }
-  if (ev.key === 'Backspace' && !txt) {
+  if (ev.key === 'Enter' && !ev.isComposing) {
     ev.preventDefault();
-    const rows = [...ta._live.querySelectorAll('.lt-ie')], k = rows.indexOf(s);
-    const nb = rows[k - 1] || rows[k + 1], nl = nb ? ltLineOf(nb) : null;
+    if (!txt.trim() && k !== 't') {
+      // Leerer Punkt: Liste beenden, hier geht es als normaler Text weiter
+      lines[i] = '';
+      ta._hold?.delete(i);
+      ltSetLines(ta, lines);
+      ltShow(ta);
+      ltSetCaret(ta, i, 0);
+      return;
+    }
+    const at = ltCaret(s);
+    const hk = ta._hold?.get(i) || k;
+    lines.splice(i, 1, pre + txt.slice(0, at), (k === 't' ? '' : isChk(k) ? LT.c0 : LT.b) + txt.slice(at));
+    ltHoldShift(ta, i + 1, 1);
+    if (isChk(hk)) (ta._hold ||= new Map()).set(i + 1, 'c0'); // neuer Punkt erscheint direkt darunter
+    ltSetLines(ta, lines);
+    ltShow(ta);
+    ltSetCaret(ta, i + 1, 0);
+    return;
+  }
+  if (ev.key === 'Backspace' && !ev.isComposing) {
+    const sel = getSelection();
+    if (sel.rangeCount && !sel.isCollapsed) return;
+    if (!txt) {
+      ev.preventDefault();
+      const rr = rows(), j = rr.indexOf(s);
+      const nb = rr[j - 1] || rr[j + 1], nl = nb ? ltLineOf(nb) : null;
+      lines.splice(i, 1);
+      ltHoldShift(ta, i, -1);
+      ltSetLines(ta, lines);
+      ltShow(ta);
+      if (nl != null && !ta._live.hidden) ltSetCaret(ta, nl > i ? nl - 1 : nl, nl > i ? 0 : Infinity);
+      else ltEdit(ta, Math.max(0, i - 1));
+      return;
+    }
+    if (ltCaret(s) !== 0) return;
+    ev.preventDefault();
+    if (k !== 't') {
+      // Haken bzw. Punkt wegnehmen, Text bleibt
+      lines[i] = txt;
+      ta._hold?.delete(i);
+      ltSetLines(ta, lines);
+      ltShow(ta);
+      ltSetCaret(ta, i, 0);
+      return;
+    }
+    // Mit der Zeile darüber verbinden
+    const rr = rows(), prev = rr[rr.indexOf(s) - 1];
+    if (!prev) return;
+    const pi = ltLineOf(prev), pl = lines[pi], ptxt = lineKind(pl) === 't' ? pl : pl.slice(2);
+    lines[pi] = pl + txt;
     lines.splice(i, 1);
     ltHoldShift(ta, i, -1);
     ltSetLines(ta, lines);
     ltShow(ta);
-    if (nl != null && !ta._live.hidden) ltFocusLine(ta, nl > i ? nl - 1 : nl);
-    else ltEdit(ta, Math.max(0, i - 1));
+    ltSetCaret(ta, pi > i ? pi - 1 : pi, ptxt.length);
   }
 }
 function ltLive(ta) {
@@ -5781,14 +5919,14 @@ function ltLive(ta) {
       ta.dispatchEvent(new Event('lt-tick', { bubbles: true }));
       const label = b.getAttribute('aria-label');
       const refocus = () => [...v.querySelectorAll('[data-live-tick]')].find(x => x.getAttribute('aria-label') === label)?.focus({ preventScroll: true });
-      ltShow(ta);
-      if (edLine != null) ltFocusLine(ta, edLine);
-      else if (ev.detail === 0) refocus();
+      if (edLine != null) ltRedraw(ta);
+      else { ltShow(ta); if (ev.detail === 0) refocus(); }
       clearTimeout(ta._sortT);
       ta._sortT = setTimeout(() => ltLater(() => {
-        if (ta._edit) return; // wird beim Verlassen der Liste sortiert
         ta._hold = null;
         if (!ta.isConnected || v.hidden) return;
+        // Beim Schreiben nur die Anzeige sortieren (die Zeilen in den Daten erst beim Verlassen), Cursor bleibt
+        if (ta._edit) { ltRedraw(ta); return; }
         const had = v.contains(document.activeElement);
         const sorted = sortLists(ta.value);
         if (sorted !== ta.value) {
@@ -5803,24 +5941,20 @@ function ltLive(ta) {
     }
     if (ev.target.closest('[data-live-add]')) { ltAddItem(ta); return; }
     if (ev.target.closest('.lt-ie')) return;
-    const row = ev.target.closest('[data-line]');
+    const row = ev.target.closest('[data-line]') || [...v.querySelectorAll('[data-line]')].pop();
     if (row?.querySelector('.lt-ie')) { ltFocusLine(ta, ltLineOf(row)); return; }
     ltEdit(ta, row ? ltLineOf(row) : null);
   });
   v.addEventListener('keydown', ev => {
     const s = ev.target.closest?.('.lt-ie');
-    if (s) { ltKey(ta, s, ev); return; }
-    const t = ev.target.closest('.lt-t[tabindex]');
-    if (!t || (ev.key !== 'Enter' && ev.key !== ' ')) return;
-    ev.preventDefault();
-    ltEdit(ta, ltLineOf(t));
+    if (s) ltKey(ta, s, ev);
   });
   v.addEventListener('input', ev => {
     const s = ev.target.closest?.('.lt-ie');
     if (!s) return;
     ev.stopPropagation();
     const i = ltLineOf(s), lines = ta.value.split('\n'), t = s.textContent.replace(/\n/g, ' ');
-    lines[i] = lines[i].slice(0, 2) + t;
+    lines[i] = (lineKind(lines[i]) === 't' ? '' : lines[i].slice(0, 2)) + t;
     ltSetLines(ta, lines);
     s.closest('.lt-c')?.querySelector('.lt-box')?.setAttribute('aria-label', t || T('Leerer Punkt'));
   });
@@ -5844,7 +5978,7 @@ function ltLive(ta) {
       ltLater(() => { if (!v.contains(document.activeElement)) ltSettle(ta); });
     }, 0);
   });
-  ta.addEventListener('focusout', () => setTimeout(() => ltLater(() => ltShow(ta)), 0));
+  ta.addEventListener('focusout', () => setTimeout(() => ltLater(() => { if (!ta._live?.contains(document.activeElement)) ltShow(ta); }), 0));
   ltShow(ta);
 }
 new MutationObserver(ms => {
@@ -6234,7 +6368,18 @@ const actions = {
     const ta = document.getElementById(el.dataset.for);
     if (!ta) return;
     // Aus der Haken-Ansicht heraus: neuen Punkt anhängen statt die letzte Zeile umzuwandeln
-    if (ta._live && !ta._live.hidden && el.dataset.k === 'c') { ltAddItem(ta); return; }
+    if (ta._live && el.dataset.k === 'c') {
+      if (document.activeElement !== ta) { ltAddItem(ta); return; }
+      // Beim Schreiben im Textfeld: aktuelle Zeile(n) zur Liste machen und gleich mit runden Haken weiterschreiben
+      const li = ta.value.slice(0, ta.selectionEnd).split('\n').length - 1;
+      listInsert(ta, 'c');
+      if (!hasChk(ta.value)) return;
+      ta._edit = true;
+      ta.blur();
+      ltShow(ta);
+      ltFocusLine(ta, li);
+      return;
+    }
     ltEdit(ta);
     listInsert(ta, el.dataset.k);
   },
@@ -6519,7 +6664,7 @@ const actions = {
   export: async () => { closeModal(); if (await unlockDiary()) exportDialog(); },
   import: () => { closeModal(); $('#import-input').click(); },
   'ics-guide': () => icsGuide(),
-  'ics-export': () => { closeModal(); icsExportDialog(); },
+  'ics-export': () => fromSettings(icsExportDialog),
   'ics-pick': () => { closeModal(); $('#ics-input').click(); },
   'delete-profile': () => { closeModal(); deleteProfile(); },
 };
@@ -6696,7 +6841,7 @@ document.addEventListener('change', e => {
 document.addEventListener('input', e => { if (e.target.name === 'rstart' && e.isTrusted) e.target.dataset.touched = '1'; });
 document.addEventListener('change', e => {
   const t = e.target, f = t.form;
-  if (f?.id !== 'np-form' || f.dataset.id || !['date', 'freq'].includes(t.name)) return;
+  if (f?.id !== 'np-form' || (f.dataset.id && f.dataset.rep) || !['date', 'freq'].includes(t.name)) return;
   const rs = f.querySelector('[name=rstart]'), d = f.querySelector('[name=date]')?.value;
   if (rs && d && !rs.dataset.touched && rs.value !== d) { rs.value = d; rs.dispatchEvent(new Event('change', { bubbles: true })); }
 });

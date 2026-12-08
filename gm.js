@@ -111,6 +111,10 @@ function gmBadgeSave() {
   const inv = gmInvites().map(g => ({ id: g.id, name: g.name, emoji: g.emoji, color: g.color, owner_name: g.owner_name, invited_at: g.invited_at }));
   const n = gmGroups().filter(g => !gmMuted(g.id)).reduce((s, g) => s + gmNewCount(g.id), 0);
   store.set(gmBadgeKey(GM.pid), { inv, n });
+  // Läuft eine Stummschaltung ab, Anzeige zu diesem Zeitpunkt auffrischen
+  clearTimeout(GM.muteT);
+  const next = Math.min(...gmGroups().map(g => gmMuteUntil(g.id)).filter(u => u && u !== Infinity));
+  if (next < Infinity) GM.muteT = setTimeout(() => { gmBadgeSave(); gmRefresh(); if (typeof gmTabBadge === 'function') gmTabBadge(); }, Math.min(2 ** 31 - 1, next - Date.now() + 500));
 }
 const gmBadge = (pid = S.profile?.id) => (pid && acct(pid) ? store.get(gmBadgeKey(pid), { inv: [], n: 0 }) : { inv: [], n: 0 });
 const gmInviteList = pid => gmBadge(pid).inv;
@@ -476,7 +480,7 @@ function gmGroupHTML(g) {
   const used = g.used || 0;
   return `<div class="gm" data-gid="${g.id}">
     <div class="gm-ghead">
-      <button type="button" class="icon-btn" data-action="gm-back" aria-label="${T('Zurück zu allen Gruppen')}">${ICON.back}</button>
+      <button type="button" class="icon-btn" data-action="gm-back" aria-label="${T('Zurück zu allen Gruppen')}">${ICON.left}</button>
       ${gmAvatar(g, 'lg')}
       <h1 class="gm-gname">${esc(g.name)}${gmMuted(g.id) ? `<span class="gm-muted" title="${T('stumm geschaltet')}">${ICON.bellOff}<span class="sr">${T('stumm geschaltet')}</span></span>` : ''}</h1>
       <button type="button" class="icon-btn" data-action="gm-menu" aria-label="${T('Gruppe: Personen und Einstellungen')}">${ICON.dots}</button>
@@ -705,21 +709,23 @@ function gmMenu() {
     <div class="gm-macts">
       ${own ? `<button type="button" class="btn soft" data-gm-act="edit">${T('Name, Emoji und Farbe ändern')}</button>` : ''}
       <button type="button" class="btn soft" data-gm-act="export">${ICON.download || ''}${T('Gruppe als ZIP sichern')}</button>
-      <button type="button" class="btn primary" data-action="close-modal">${T('Fertig')}</button>
     </div>
     <div class="gm-mdanger">
       <button type="button" class="btn soft" data-gm-act="leave">${T('Gruppe verlassen')}</button>
       ${own ? `<button type="button" class="btn danger" data-gm-act="delete">${ICON.trash}${T('Gruppe löschen')}</button>` : ''}
-    </div>`;
+    </div>
+    <div class="m-actions"><button type="button" class="btn primary" data-action="close-modal">${T('Fertig')}</button></div>`;
   openModal(render(), { label: 'gm-m-title' });
   const muteBox = $('.gm-mute', modalLayer);
   muteBox?.addEventListener('click', ev => {
     const b = ev.target.closest('[data-gm-mute]');
     if (!b) return;
     const ms = Number(b.dataset.gmMute);
+    if (!ms && Date.now() - (muteBox._at || 0) < 800) return; // versehentlicher zweiter Tipp
+    muteBox._at = Date.now();
     gmSetMute(g.id, ms);
     muteBox.innerHTML = gmMuteHTML(g);
-    $('button', muteBox)?.focus();
+    (ms ? $('.gm-mute-st', muteBox) : $('button', muteBox))?.focus();
     toast(T(ms ? '„{g}“ stumm geschaltet' : 'Hinweise für „{g}“ wieder an', { g: g.name }));
   });
   modalLayer.querySelectorAll('[data-gm-remove]').forEach(b => b.addEventListener('click', () => gmRemove(g.id, b.dataset.gmRemove)));
@@ -729,9 +735,10 @@ function gmMenu() {
 // Stumm schalten für 8 Stunden, 1 Woche oder immer; ist es an, steht dort bis wann
 function gmMuteHTML(g) {
   const u = gmMuteUntil(g.id);
-  if (u) return `<p class="gm-mute-st">${ICON.bellOff}<span>${u === Infinity ? T('Stumm geschaltet') : esc(T('Stumm bis {d}', { d: new Date(u).toLocaleString(LOC(), { weekday: 'short', day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) }))}</span></p>
-    <button type="button" class="btn soft wide" data-gm-mute="0">${ICON.bell}<span>${T('Stummschaltung aufheben')}</span></button>
-    <p class="help">${T('Neue Beiträge erscheinen hier nicht in der Glocke und nicht als Zahl am Reiter. Gilt nur auf diesem Gerät.')}</p>`;
+  // Aufheben steht unter dem Hinweis, nicht dort, wo eben noch „1 Woche“ war (ein Doppeltipp schaltet sonst gleich wieder laut)
+  if (u) return `<p class="gm-mute-st" tabindex="-1">${ICON.bellOff}<span>${u === Infinity ? T('Stumm geschaltet') : esc(T('Stumm bis {d}', { d: new Date(u).toLocaleString(LOC(), { weekday: 'short', day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) }))}</span></p>
+    <p class="help">${T('Neue Beiträge erscheinen hier nicht in der Glocke und nicht als Zahl am Reiter. Gilt nur auf diesem Gerät.')}</p>
+    <button type="button" class="btn soft wide" data-gm-mute="0">${ICON.bell}<span>${T('Stummschaltung aufheben')}</span></button>`;
   return `<p class="gm-mute-h" id="gm-mute-h">${ICON.bellOff}<span>${T('Stumm schalten')}</span></p>
     <div class="gm-mute-opts" role="group" aria-labelledby="gm-mute-h">
       <button type="button" class="btn soft" data-gm-mute="${8 * 3600e3}">${T('8 Stunden')}</button>
@@ -1180,6 +1187,7 @@ function gmReactPick(id) {
   const render = () => {
     const who = Object.entries(p.reactions || {}).filter(([, l]) => l.length);
     return `<h2 class="m-title" id="gm-r-title">${T('Reagieren')}</h2>
+      <p class="help">${T('Tipp: Zweimal schnell auf einen Beitrag tippen gibt ein ❤️.')}</p>
       <div class="gm-rpick" role="group" aria-label="${T('Reaktionen')}">${GM_EMOJI.map(e => `<button type="button" class="gm-rp" data-e="${e}" aria-pressed="${(p.reactions[e] || []).includes(me)}" aria-label="${esc(T('{e} setzen oder wegnehmen', { e }))}">${e}</button>`).join('')}</div>
       <h3 class="gm-mh">${T('Wer hat reagiert?')}</h3>
       ${who.length ? `<ul class="gm-rwho">${who.map(([e, l]) => `<li><span aria-hidden="true">${e}</span><span>${esc(l.map(u => gmName(g, u)).join(', '))}</span></li>`).join('')}</ul>` : `<p class="help">${T('Noch niemand.')}</p>`}
@@ -1266,8 +1274,8 @@ function gmPage(id = null) {
   let base = { title: pg.title, text: pg.text, rev: pg.rev };
   openModal(`
     <header class="page-head">
-      <button class="page-back" data-action="close-modal" aria-label="${esc(T('Zurück zu {g}', { g: g.name }))}">${ICON.left}<span class="page-back-tx">${esc(g.name)}</span></button>
-      <h2 id="page-title">${esc(pg.title || T('Neue Seite'))}</h2>
+      <button class="page-back" data-action="close-modal" aria-label="${esc(T('Zurück zu {g}', { g: g.name }))}">${ICON.left}<span>${T('Zurück')}</span></button>
+      <h2 id="page-title" class="sr">${esc(pg.title || T('Neue Seite'))}</h2>
       <button class="page-done" data-action="close-modal">${T('Fertig')}</button>
     </header>
     <form class="menu gm-pageed" novalidate>
@@ -1559,14 +1567,21 @@ Object.assign(actions, {
       e.preventDefault(); e.stopPropagation();
       clearTimeout(photoT);
       last = null;
+      const sel = getSelection();
+      if (sel && !sel.isCollapsed && post.contains(sel.anchorNode)) sel.removeAllRanges();
       heart(post, e.clientX, e.clientY);
       return;
     }
     last = { post, t: now, x: e.clientX, y: e.clientY };
-    if (ph) {
+    // Mit der Maus öffnet sich das Foto sofort (Doppelklick auf den Text gibt weiter ein ❤️)
+    if (ph && e.pointerType !== 'mouse') {
       e.preventDefault(); e.stopPropagation();
       photoT = setTimeout(() => gmViewPhoto(ph.dataset.path), 320);
     }
+  }, true);
+  // Doppelklick markiert im Beitrag kein Wort
+  document.addEventListener('mousedown', e => {
+    if (e.detail > 1 && e.target.closest?.('.gm-post[data-id]') && !e.target.closest('input, textarea, [contenteditable]')) e.preventDefault();
   }, true);
 })();
 
