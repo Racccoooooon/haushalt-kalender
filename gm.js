@@ -623,8 +623,8 @@ const gmEmojiOk = e => !e || (/\p{Extended_Pictographic}|\p{Regional_Indicator}/
 
 function gmFriendPicks(g) {
   const taken = new Set((g?.members || []).filter(m => ['pending', 'accepted'].includes(m.status)).map(m => m.uid));
-  const list = (typeof friendList === 'function' ? friendList() : []).filter(f => !taken.has(f.id));
-  if (!list.length) return `<p class="help">${T(taken.size > 1 ? 'Alle aus deiner Freundesliste sind schon in der Gruppe.' : 'In deiner Freundesliste ist noch niemand. Freunde fügst du im Profilmenü unter „Freunde“ hinzu.')}</p>`;
+  const all = typeof friendList === 'function' ? friendList() : [], list = all.filter(f => !taken.has(f.id));
+  if (!list.length) return `<p class="help">${T(all.length ? 'Alle aus deiner Freundesliste sind schon in der Gruppe.' : 'In deiner Freundesliste ist noch niemand. Lade unten mit der öffentlichen ID ein oder trag Freunde unter „Freunde verwalten“ ein.')}</p>`;
   return `<fieldset class="field gm-friends"><legend>${T('Personen einladen')}</legend>${list.map(f => `
     <label class="gm-fr"><input type="checkbox" name="who" value="${f.id}" aria-label="${esc(T('{n} einladen', { n: fname(f) }))}"><i style="--c:${gmColor(f.color)}"></i><span>${esc(fname(f))}</span></label>`).join('')}</fieldset>`;
 }
@@ -645,6 +645,8 @@ async function gmCheckId(pid, fd, box, g) {
   if (r?.error || !r?.uid) return T('Niemand hat die öffentliche ID „{h}“. Die Person findet ihre ID in ihrem Profilmenü.', { h });
   if ((g?.members || []).some(m => m.uid === r.uid && ['pending', 'accepted'].includes(m.status))) return T('{n} ist schon in der Gruppe oder eingeladen.', { n: r.name || r.handle });
   box.uid = r.uid;
+  // Erst zeigen, wer gefunden wurde: ein Tippfehler in der ID soll niemand Fremden einladen
+  if (box.ok !== r.uid) { box.ok = r.uid; return T('Gefunden: {n} ({h}). Stimmt das? Dann tippe noch einmal auf „{b}“.', { n: r.name || r.handle, h: r.handle, b: T(box.btn) }); }
   return '';
 }
 const gmWho = (fd, box) => [...new Set([...fd.getAll('who'), ...(box.uid ? [box.uid] : [])])];
@@ -653,7 +655,7 @@ async function gmNewGroup() {
   const pid = S.profile.id;
   if (!gmOnline()) { toast('Zum Anlegen einer Gruppe brauchst du Internet.'); return; }
   if (typeof friendsSync === 'function') await friendsSync(pid);
-  const box = {};
+  const box = { btn: 'Gruppe anlegen' };
   const dlg = formDialog({
     title: 'Neue Gruppe',
     ok: 'Gruppe anlegen',
@@ -777,7 +779,7 @@ function gmMuteHTML(g) {
 async function gmInvite(gid) {
   const pid = S.profile.id, g = gmGroup(gid);
   if (!gmOnline()) { closeModal(); toast('Zum Einladen brauchst du Internet.'); return; }
-  const box = {};
+  const box = { btn: 'Einladen' };
   const fd = await formDialog({
     title: 'Personen einladen', ok: 'Einladen',
     body: `${gmFriendPicks(g)}${gmIdField()}<p class="help">${T('Noch {n} Plätze frei. Eingeladene sehen die Gruppe, sobald sie annehmen.', { n: gmSlots(g) })}</p>`,

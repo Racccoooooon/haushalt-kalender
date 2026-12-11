@@ -1351,7 +1351,6 @@ const EN = {
  "Emoji (optional)": "Emoji (optional)",
  "Emoji {e} wählen": "Choose emoji {e}",
  "Alle aus deiner Freundesliste sind schon in der Gruppe.": "Everyone from your friends list is already in the group.",
- "In deiner Freundesliste ist noch niemand. Freunde fügst du im Profilmenü unter „Freunde“ hinzu.": "Your friends list is empty. Add friends in the profile menu under “Friends”.",
  "Zum Anlegen einer Gruppe brauchst du Internet.": "You need internet to create a group.",
  "Gruppe anlegen": "Create group",
  "z. B. Urlaub Italien": "e.g. Holiday in Italy",
@@ -1554,4 +1553,6 @@ const EN = {
  "Öffnet Orte und Routen. Automatisch: Apple Karten auf Apple-Geräten, sonst Google Maps": "Opens places and routes. Automatic: Apple Maps on Apple devices, otherwise Google Maps",
  "In {a} öffnen": "Open in {a}",
  "{d} von {t} abgehakt": "{d} of {t} checked",
+ "In deiner Freundesliste ist noch niemand. Lade unten mit der öffentlichen ID ein oder trag Freunde unter „Freunde verwalten“ ein.": "Your friends list is empty. Invite with a public ID below or add friends under “Manage friends”.",
+ "Gefunden: {n} ({h}). Stimmt das? Dann tippe noch einmal auf „{b}“.": "Found: {n} ({h}). Is that right? Then tap “{b}” again.",
 };

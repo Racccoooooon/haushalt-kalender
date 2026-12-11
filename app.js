@@ -3244,7 +3244,7 @@ function profileMenu() {
       </div>
       <div class="menu-group">
         <div class="mitem lang-row"><span id="theme-l">${T('Darstellung')}</span><div class="seg sm" role="group" aria-labelledby="theme-l">${[['auto', 'Automatisch'], ['light', 'Hell'], ['dark', 'Dunkel']].map(([k, t]) => `<button type="button" data-action="set-theme" data-theme="${k}" aria-pressed="${themeMode() === k}">${T(t)}</button>`).join('')}</div></div>
-        <label class="mitem lang-row"><span>${T('Karten-App')}</span><select id="maps-app" class="hol-sel" aria-describedby="maps-h">${MAPS_APPS.map(([k, t]) => `<option value="${k}" ${mapsPref() === k ? 'selected' : ''}>${k === 'auto' || k === 'apple' ? T(t) : t}</option>`).join('')}</select><small class="lang-hint" id="maps-h">${T('Öffnet Orte und Routen. Automatisch: Apple Karten auf Apple-Geräten, sonst Google Maps')}</small></label>
+        <div class="mitem lang-row"><span id="maps-l">${T('Karten-App')}</span><select id="maps-app" class="hol-sel" aria-labelledby="maps-l" aria-describedby="maps-h">${MAPS_APPS.map(([k, t]) => `<option value="${k}" ${mapsPref() === k ? 'selected' : ''}>${k === 'auto' || k === 'apple' ? T(t) : t}</option>`).join('')}</select><small class="lang-hint" id="maps-h">${T('Öffnet Orte und Routen. Automatisch: Apple Karten auf Apple-Geräten, sonst Google Maps')}</small></div>
         <div class="mitem lang-row"><span id="lang-l">Sprache / Language</span><div class="seg sm" role="group" aria-labelledby="lang-l">${['de', 'en'].map(l => `<button type="button" data-action="set-lang" data-lang="${l}" aria-pressed="${lang() === l}">${l === 'de' ? 'Deutsch' : 'English'}</button>`).join('')}</div></div>
       </div>
       <div class="menu-group">
@@ -4293,7 +4293,7 @@ function loadLeaflet() {
 }
 
 // Vektorkarte (MapLibre über OpenFreeMap): Ortsnamen werden in der App-Sprache beschriftet.
-// Die große Bibliothek wird nach dem Start im Hintergrund geladen (preloadMap), sonst beim Öffnen der Karte.
+// Die große Bibliothek wird beim Öffnen der Karte geladen, danach bei jedem Start im Hintergrund (preloadMap).
 const MAP_STYLE = 'https://tiles.openfreemap.org/styles/liberty';
 const loadScript = src => new Promise((resolve, reject) => {
   const js = document.createElement('script');
@@ -4455,6 +4455,7 @@ function mapGoTo(kind, id) {
 }
 
 async function renderMap(el, refit = false) {
+  if (!store.get('hk.mapUsed', false)) store.set('hk.mapUsed', true);
   const f = S.mapFilter;
   if (f === 'visited') { renderTravel(el); return; }
   if (TRAVEL.map) { TRAVEL.map.remove(); TRAVEL.map = null; }
@@ -4492,7 +4493,8 @@ async function renderMap(el, refit = false) {
   if (!box) return;
   if (MAP.map && (MAP.map.getContainer() !== box || MAP.lang !== lang())) { MAP.map.remove(); MAP.map = null; }
   if (!MAP.map) {
-    MAP.map = L.map(box, { worldCopyJump: true, minZoom: 2, maxZoom: 19, zoomControl: true, attributionControl: true }).setView([30, 10], 2);
+    MAP.map = L.map(box, { worldCopyJump: true, minZoom: 2, maxZoom: 19, zoomControl: false, attributionControl: true }).setView([30, 10], 2);
+    L.control.zoom({ zoomInTitle: T('Vergrößern'), zoomOutTitle: T('Verkleinern') }).addTo(MAP.map);
     MAP.map.attributionControl.setPrefix(false);
     MAP.lang = lang();
     L.maplibreGL({
@@ -4519,7 +4521,7 @@ async function renderMap(el, refit = false) {
       html: `<span class="mk ${g.type}"${c ? ` style="--c:${c}"` : ''}>${n}</span>`,
       iconSize: [28, 28], iconAnchor: [shift, 14], popupAnchor: [14 - shift, -14],
     });
-    const mk = L.marker([g.loc.lat, g.loc.lon], { icon, keyboard: true, title: `${g.loc.name}: ${n} ${g.type === 'diary' ? T('Tagebuch') : T('Notizen')}`, riseOnHover: true })
+    const mk = L.marker([g.loc.lat, g.loc.lon], { icon, keyboard: true, title: `${g.loc.name}: ${n} ${g.type === 'diary' ? T('Tagebuch') : T(n === 1 ? 'Notiz' : 'Notizen')}`, riseOnHover: true })
       .bindPopup(mapPopup(g), { maxWidth: 280, minWidth: 220, autoPanPadding: [16, 16] })
       .addTo(MAP.layer);
     MAP.marks.set(`${g.type}|${g.key}`, mk);
@@ -7306,11 +7308,11 @@ async function init() {
   preloadMap();
 }
 
-// Karte schon im Hintergrund vorbereiten, damit der Reiter nicht erst leer bleibt.
-// Nur online und nicht im Datensparmodus; Fehler sind egal, der Reiter lädt dann selbst.
+// Wer die Karte schon einmal geöffnet hat, bekommt die Kartenbibliothek nach dem Start im Hintergrund,
+// damit der Reiter nicht erst leer bleibt. Nur die eigene Bibliothek (kein externer Dienst), online und nicht im Datensparmodus.
 function preloadMap() {
-  if (!navigator.onLine || navigator.connection?.saveData) return;
-  const go = () => loadVector().then(() => mapStyle(lang())).catch(() => {});
+  if (!store.get('hk.mapUsed', false) || !navigator.onLine || navigator.connection?.saveData) return;
+  const go = () => loadVector().catch(() => {});
   if ('requestIdleCallback' in window) requestIdleCallback(go, { timeout: 4000 });
   else setTimeout(go, 1500);
 }

@@ -234,7 +234,7 @@ h1, h2, h3, p { margin: 0; }
 .day:nth-child(7n) { border-right: 0; }
 .day:nth-last-child(-n + 7) { border-bottom: 0; }
 .day:hover { background: color-mix(in srgb, var(--surface-2) 55%, transparent); }
-.day.out .num { color: color-mix(in srgb, var(--muted) 80%, transparent); }
+.day.out .num { color: color-mix(in srgb, var(--muted) 92%, transparent); }
 .day.out .chips { opacity: .75; }
 .day.sel { background: var(--accent-soft); }
 .num {
