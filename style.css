@@ -234,8 +234,8 @@ h1, h2, h3, p { margin: 0; }
 .day:nth-child(7n) { border-right: 0; }
 .day:nth-last-child(-n + 7) { border-bottom: 0; }
 .day:hover { background: color-mix(in srgb, var(--surface-2) 55%, transparent); }
-.day.out .num { color: color-mix(in srgb, var(--muted) 55%, transparent); }
-.day.out .chips { opacity: .55; }
+.day.out .num { color: color-mix(in srgb, var(--muted) 80%, transparent); }
+.day.out .chips { opacity: .75; }
 .day.sel { background: var(--accent-soft); }
 .num {
   display: inline-flex; align-items: center; gap: 3px; align-self: flex-start;
@@ -503,6 +503,8 @@ html { scrollbar-gutter: stable; }
   font-size: 14.5px; font-weight: 500; box-shadow: var(--shadow-lg); transition: opacity .2s, transform .2s;
 }
 #toast:not(:has(button)) { padding-right: 16px; }
+/* Mit Plus-Knopf unten rechts: Meldung darüber, damit sie ihn nicht verdeckt */
+body:not(.sheet-open):has(.fab:not([hidden])) #toast { bottom: calc(var(--tabbar-h) + var(--safe-b) + 84px); }
 #toast.show { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; touch-action: none; user-select: none; -webkit-user-select: none; }
 .toast-undo { color: var(--toast-accent); font-weight: 700; padding: 8px 10px; border-radius: 10px; white-space: nowrap; }
 body.sheet-open #toast { bottom: auto; top: calc(var(--safe-t) + 86px); transform: translate(-50%, -20px); }
@@ -1889,8 +1891,8 @@ form.fd-open .fd-add { display: none !important; }
 /* Überspringen im Tag als Wort statt × */
 .icon-btn.sm:has(.skip-t) { width: auto; padding: 0 10px; border-radius: 999px; }
 .skip-t { font-size: 13px; font-weight: 600; }
-/* Meldung nicht über einem offenen Dialog (z. B. „Abbrechen“ im Plus-Menü) */
-body:has(#modal-layer:not([hidden])) #toast { bottom: auto; top: calc(var(--safe-t) + 16px); }
+/* Meldung nicht über einem offenen Dialog (z. B. „Abbrechen“ im Plus-Menü) und unter der Kopfzeile mit „Zurück“ */
+body:has(#modal-layer:not([hidden])) #toast { bottom: auto; top: calc(var(--safe-t) + 64px); }
 /* Vorbei gegangene Termine treten zurück (wie bei Apple und Google), auch in der Legende */
 .chip.done.past { opacity: .55; }
 
@@ -2074,6 +2076,7 @@ body:has(#modal-layer:not([hidden])) #toast { bottom: auto; top: calc(var(--safe
 @media (max-width: 420px) { .tabbar { gap: 0; padding-left: 4px; padding-right: 4px; } .tab svg { width: 50px; padding: 4px 14px; } .tab { font-size: 10.5px; } }
 .gm { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; padding-bottom: 120px; }
 .gm-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.gm-topb { display: flex; gap: 8px; flex-wrap: wrap; margin-left: auto; }
 .gm-h { font: 800 clamp(30px, 8vw, 40px)/1.05 var(--font); letter-spacing: -.03em; margin: 0; }
 .gm .btn svg, .gm-macts .btn svg, .gm-psh .btn svg { width: 18px; height: 18px; }
 .gm-av {

@@ -1321,10 +1321,13 @@ function noteCard(n, ro) {
   const overdue = es.filter(isOverdue).length;
   const lastDone = done.map(endOf).filter(d => d <= todayIso()).sort().pop();
   const ty = typeOf(n);
-  const metaParts = [lastDone ? T('Zuletzt am {d}', { d: fmtShort(lastDone) }) : n.text?.trim() ? n.text.trim().split('\n')[0].replace(/^[☐☑•] /, '').slice(0, 60) : T(ty === 'note' ? 'Ohne Datum' : ty === 'event' ? 'Noch kein vergangener Termin' : 'Noch nie erledigt')];
+  // Checkliste in der Notiz: Fortschritt schon in der Übersicht statt der ersten Zeile
+  const lp = listProgress(n.text), prog = lp.total ? T('{d} von {t} abgehakt', { d: lp.done, t: lp.total }) : '';
+  const metaParts = [lastDone ? T('Zuletzt am {d}', { d: fmtShort(lastDone) }) : prog || (n.text?.trim() ? n.text.trim().split('\n')[0].replace(/^[☐☑•] /, '').slice(0, 60) : T(ty === 'note' ? 'Ohne Datum' : ty === 'event' ? 'Noch kein vergangener Termin' : 'Noch nie erledigt'))];
+  if (lastDone && prog) metaParts.push(prog);
   if (planned) metaParts.push(T('{n} geplant', { n: planned }));
   if (ty === 'special') { const nx = nextSpecial(n); metaParts.splice(0, metaParts.length, nx ? `${fmtShort(nx)}, ${countdown(nx)}` : T('Jedes Jahr')); }
-  if (ty === 'note' && planned === 0 && lastDone) metaParts.length = 1;
+  if (ty === 'note' && planned === 0 && lastDone) metaParts.length = prog ? 2 : 1;
   const openV = n.recur || n.recurPast?.length ? (ro || recurringOpen()).filter(v => v.noteId === n.id) : [];
   const overdueV = openV.filter(v => isOverdue(v)).length;
   return `
@@ -3241,7 +3244,7 @@ function profileMenu() {
       </div>
       <div class="menu-group">
         <div class="mitem lang-row"><span id="theme-l">${T('Darstellung')}</span><div class="seg sm" role="group" aria-labelledby="theme-l">${[['auto', 'Automatisch'], ['light', 'Hell'], ['dark', 'Dunkel']].map(([k, t]) => `<button type="button" data-action="set-theme" data-theme="${k}" aria-pressed="${themeMode() === k}">${T(t)}</button>`).join('')}</div></div>
-        <div class="mitem lang-row"><span id="maps-l">${T('Karten-App')}</span><div class="seg sm" role="group" aria-labelledby="maps-l">${[['auto', 'Automatisch'], ['apple', 'Apple'], ['google', 'Google']].map(([k, t]) => `<button type="button" data-action="set-maps" data-maps="${k}" aria-pressed="${mapsPref() === k}">${T(t)}</button>`).join('')}</div><small class="lang-hint" id="maps-h">${T('Automatisch: Apple Karten auf Apple-Geräten, sonst Google Maps')}</small></div>
+        <label class="mitem lang-row"><span>${T('Karten-App')}</span><select id="maps-app" class="hol-sel" aria-describedby="maps-h">${MAPS_APPS.map(([k, t]) => `<option value="${k}" ${mapsPref() === k ? 'selected' : ''}>${k === 'auto' || k === 'apple' ? T(t) : t}</option>`).join('')}</select><small class="lang-hint" id="maps-h">${T('Öffnet Orte und Routen. Automatisch: Apple Karten auf Apple-Geräten, sonst Google Maps')}</small></label>
         <div class="mitem lang-row"><span id="lang-l">Sprache / Language</span><div class="seg sm" role="group" aria-labelledby="lang-l">${['de', 'en'].map(l => `<button type="button" data-action="set-lang" data-lang="${l}" aria-pressed="${lang() === l}">${l === 'de' ? 'Deutsch' : 'English'}</button>`).join('')}</div></div>
       </div>
       <div class="menu-group">
@@ -3273,6 +3276,11 @@ function profileMenu() {
   $('#hol-on')?.addEventListener('change', ev => setHol({ off: !ev.target.checked }));
   $('#hol-legal')?.addEventListener('change', ev => setHol({ legal: ev.target.checked }));
   $('#hol-state')?.addEventListener('change', ev => setHol({ s: ev.target.value }));
+  $('#maps-app')?.addEventListener('change', ev => {
+    const m = MAPS_APPS.some(([k]) => k === ev.target.value) ? ev.target.value : 'auto';
+    if (m === 'auto') store.del('hk.maps'); else store.set('hk.maps', m);
+    toast(m === 'auto' ? 'Karten-App: automatisch' : T('Routen öffnen in {a}', { a: mapsName(m) }));
+  });
   // Die Zurück-Geste (Android, Browser) schließt die Einstellungen statt die App
   if (history.state?.hk !== 'page') history.pushState({ hk: 'page' }, '');
 }
@@ -4059,12 +4067,23 @@ const gmapsUrl = l => `https://www.google.com/maps/search/?api=1&query=${l.lat.t
 // Route zum Ort: auf iPhone/iPad in Apple Karten, sonst in Google Maps
 const isApple = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 // Karten-App in den Einstellungen wählbar (gilt für dieses Gerät); „Automatisch“ nimmt Apple Karten auf iPhone, iPad und Mac
-const mapsPref = () => { const v = store.get('hk.maps', 'auto'); return v === 'apple' || v === 'google' ? v : 'auto'; };
-const useApple = () => (mapsPref() === 'auto' ? isApple() || /Macintosh/.test(navigator.userAgent) : mapsPref() === 'apple');
-const routeUrl = l => (useApple()
-  ? `https://maps.apple.com/?daddr=${l.lat.toFixed(6)},${l.lon.toFixed(6)}&q=${encodeURIComponent(l.name || '')}`
-  : `https://www.google.com/maps/dir/?api=1&destination=${l.lat.toFixed(6)},${l.lon.toFixed(6)}`);
-const mapsUrl = l => (useApple() ? `https://maps.apple.com/?ll=${l.lat.toFixed(6)},${l.lon.toFixed(6)}&q=${encodeURIComponent(l.name || '')}` : gmapsUrl(l));
+const MAPS_APPS = [['auto', 'Automatisch'], ['apple', 'Apple Karten'], ['google', 'Google Maps'], ['waze', 'Waze'], ['osm', 'OpenStreetMap']];
+const mapsPref = () => { const v = store.get('hk.maps', 'auto'); return MAPS_APPS.some(([k]) => k === v) ? v : 'auto'; };
+const mapsApp = () => (mapsPref() === 'auto' ? (isApple() || /Macintosh/.test(navigator.userAgent) ? 'apple' : 'google') : mapsPref());
+const useApple = () => mapsApp() === 'apple';
+const mapsName = (a = mapsApp()) => (a === 'apple' ? T('Apple Karten') : MAPS_APPS.find(([k]) => k === a)[1]);
+const ll = l => `${l.lat.toFixed(6)},${l.lon.toFixed(6)}`;
+const routeUrl = l => ({
+  apple: `https://maps.apple.com/?daddr=${ll(l)}&q=${encodeURIComponent(l.name || '')}`,
+  waze: `https://waze.com/ul?ll=${ll(l)}&navigate=yes`,
+  osm: `https://www.openstreetmap.org/directions?to=${ll(l)}`,
+})[mapsApp()] || `https://www.google.com/maps/dir/?api=1&destination=${ll(l)}`;
+const mapsUrl = l => ({
+  apple: `https://maps.apple.com/?ll=${ll(l)}&q=${encodeURIComponent(l.name || '')}`,
+  waze: `https://waze.com/ul?ll=${ll(l)}`,
+  osm: `https://www.openstreetmap.org/?mlat=${l.lat.toFixed(6)}&mlon=${l.lon.toFixed(6)}#map=17/${ll(l).replace(',', '/')}`,
+})[mapsApp()] || gmapsUrl(l);
+const mapsOpenLabel = () => T('In {a} öffnen', { a: mapsName() });
 const routeBtn = (l, cls = 'btn soft sm') => (l ? `<a class="${cls} route-btn" href="${routeUrl(l)}" target="_blank" rel="noopener noreferrer" aria-label="${esc(T('Route zu {n}', { n: l.name }))}">${ICON.route}<span>${T('Route')}</span></a>` : '');
 const locLine = l => (l ? `<small class="d-loc">${ICON.pin}<span>${esc(l.name)}</span></small>` : '');
 const locBtn = (e, title) => `<button class="icon-btn sm loc-btn ${e.loc ? 'on' : ''}" data-action="entry-loc" data-id="${e.id}" title="${e.loc ? T('Ort: {n}', { n: esc(e.loc.name) }) : T('Ort hinzufügen')}" aria-label="${esc(title)}: ${e.loc ? T('Standort {n}, Route und Infos', { n: esc(e.loc.name) }) : T('Standort hinzufügen')}">${ICON.pin}</button>`;
@@ -4106,7 +4125,7 @@ function pickLocation({ title, current }) {
         <p class="loc-now">${ICON.pin}<b>${esc(current.name)}</b></p>
         <div class="loc-acts">
           ${routeBtn(current, 'btn primary')}
-          <a class="btn soft" href="${mapsUrl(current)}" target="_blank" rel="noopener">${T(useApple() ? 'In Karten öffnen' : 'In Google Maps öffnen')}</a>
+          <a class="btn soft" href="${mapsUrl(current)}" target="_blank" rel="noopener">${mapsOpenLabel()}</a>
           <button type="button" class="btn soft" data-change aria-expanded="false" aria-controls="loc-edit">${T('Ort ändern')}</button>
         </div>
       </div>` : ''}
@@ -4195,7 +4214,7 @@ function renderDiaryLoc() {
   el.innerHTML = l ? `
     <div class="loc-row">
       <button class="loc-name" data-action="diary-loc" aria-label="${T('Standort {n}, Route und Infos', { n: esc(l.name) })}">${ICON.pin}<span>${esc(l.name)}</span></button>
-      <a class="btn link sm" href="${mapsUrl(l)}" target="_blank" rel="noopener">${useApple() ? T('Karten') : 'Google Maps'}</a>
+      <a class="btn link sm" href="${mapsUrl(l)}" target="_blank" rel="noopener">${esc(mapsName())}</a>
       <button class="icon-btn sm" data-action="diary-loc-remove" aria-label="${T('Standort entfernen')}">${ICON.x}</button>
     </div>` : `<button class="btn soft loc-add" data-action="diary-loc">${ICON.pin}${T('Standort hinzufügen')}</button>`;
 }
@@ -4274,7 +4293,7 @@ function loadLeaflet() {
 }
 
 // Vektorkarte (MapLibre über OpenFreeMap): Ortsnamen werden in der App-Sprache beschriftet.
-// Die große Bibliothek wird erst geladen, wenn jemand die Karte öffnet.
+// Die große Bibliothek wird nach dem Start im Hintergrund geladen (preloadMap), sonst beim Öffnen der Karte.
 const MAP_STYLE = 'https://tiles.openfreemap.org/styles/liberty';
 const loadScript = src => new Promise((resolve, reject) => {
   const js = document.createElement('script');
@@ -4347,7 +4366,7 @@ function mapPopup(g) {
     <p class="mpop-t">${esc(g.loc.name)}</p>
     <p class="mpop-k">${g.type === 'diary' ? (n === 1 ? T('1 Tagebucheintrag') : T('{n} Tagebucheinträge', { n })) : (n === 1 ? T('1 Termin oder Aufgabe') : T('{n} Termine und Aufgaben', { n }))}</p>
     <ul class="mpop-l">${rows}</ul>
-    <a class="btn primary sm mpop-g" href="${mapsUrl(g.loc)}" target="_blank" rel="noopener">${T(useApple() ? 'In Karten öffnen' : 'In Google Maps öffnen')}</a>
+    <a class="btn primary sm mpop-g" href="${mapsUrl(g.loc)}" target="_blank" rel="noopener">${mapsOpenLabel()}</a>
     ${routeBtn(g.loc)}
   </div>`;
 }
@@ -4461,10 +4480,14 @@ async function renderMap(el, refit = false) {
   const note = $('#map-note', el);
   const say = t => { note.textContent = T(t); note.hidden = !t; };
   let style;
+  const slow = setTimeout(() => { if (!MAP.map) say('Karte wird geladen …'); }, 400);
   try { await loadVector(); style = await mapStyle(lang()); } catch {
+    clearTimeout(slow);
     say('Die Karte konnte nicht geladen werden. Prüfe die Internetverbindung und öffne den Reiter noch einmal.');
     return;
   }
+  clearTimeout(slow);
+  if (note.textContent === T('Karte wird geladen …')) say('');
   const box = $('#map', el);
   if (!box) return;
   if (MAP.map && (MAP.map.getContainer() !== box || MAP.lang !== lang())) { MAP.map.remove(); MAP.map = null; }
@@ -6323,12 +6346,6 @@ const actions = {
     applyTheme(m);
     document.querySelectorAll('[data-action=set-theme]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.theme === m)));
   },
-  'set-maps': el => {
-    const m = ['apple', 'google'].includes(el.dataset.maps) ? el.dataset.maps : 'auto';
-    if (m === 'auto') store.del('hk.maps'); else store.set('hk.maps', m);
-    document.querySelectorAll('[data-action=set-maps]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.maps === m)));
-    toast(T(m === 'auto' ? 'Karten-App: automatisch' : 'Routen öffnen in {a}', { a: m === 'apple' ? T('Apple Karten') : 'Google Maps' }));
-  },
   'set-lang': async el => {
     const l = el.dataset.lang === 'en' ? 'en' : 'de';
     if (!S.profile || l === lang()) return;
@@ -7286,6 +7303,16 @@ async function init() {
   }
   else { S.screen = 'profiles'; render(); }
   if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
+  preloadMap();
+}
+
+// Karte schon im Hintergrund vorbereiten, damit der Reiter nicht erst leer bleibt.
+// Nur online und nicht im Datensparmodus; Fehler sind egal, der Reiter lädt dann selbst.
+function preloadMap() {
+  if (!navigator.onLine || navigator.connection?.saveData) return;
+  const go = () => loadVector().then(() => mapStyle(lang())).catch(() => {});
+  if ('requestIdleCallback' in window) requestIdleCallback(go, { timeout: 4000 });
+  else setTimeout(go, 1500);
 }
 
 // Erst starten, wenn auch sync.js und sb.js geladen sind

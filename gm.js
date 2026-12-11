@@ -7,7 +7,7 @@
 const GM_MAX = 200 * 1048576;
 const GM_REC_MAX = 180;
 const GM_EMOJI = ['❤️', '😂', '😮', '😢', '👍', '🙏'];
-const GM_PICK = ['🏖️', '🎉', '🍕', '⚽', '🎄', '📚', '💼', '🏠', '❤️', '✈️', '🎶', '🌱'];
+const GM_PICK = ['🏖️', '🎉', '🍕', '⚽', '🎄', '📚', '💼', '🏠', '❤️', '✈️', '🎸', '🌱'];
 const GM = { pid: null, st: null, gid: null, tab: 'diary', err: '', lastSync: 0, urls: [], fresh: new Set(), rec: null, dirty: false };
 
 /* ---------- Speicher auf dem Gerät ---------- */
@@ -445,7 +445,10 @@ function gmListHTML() {
   return `<div class="gm">
     <div class="gm-top">
       <h1 class="gm-h sr">${T('Gemeinsam')}</h1>
-      <button class="btn primary sm" data-action="gm-new">${ICON.plus}${T('Neue Gruppe')}</button>
+      <span class="gm-topb">
+        <button class="btn soft sm" data-action="friends-gm">${ICON.people}${T('Freunde verwalten')}</button>
+        <button class="btn primary sm" data-action="gm-new">${ICON.plus}${T('Neue Gruppe')}</button>
+      </span>
     </div>
     ${inv.length ? `<section class="gm-invs" aria-label="${T('Einladungen')}">${inv.map(g => `
       <div class="gm-inv">
@@ -627,10 +630,30 @@ function gmFriendPicks(g) {
 }
 const gmSlots = g => 10 - (g?.members || []).filter(m => ['pending', 'accepted'].includes(m.status)).length;
 
+// Einladen auch ohne Freundesliste: mit der öffentlichen ID der Person
+const gmIdField = () => `<div class="field"><label for="gm-hid">${T('Oder mit öffentlicher ID einladen')}</label><input id="gm-hid" name="handle" maxlength="32" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${T('z. B. K7MQ-49TX')}" aria-describedby="gm-hid-h"><small class="help" id="gm-hid-h">${T('Die ID steht bei der Person im Profilmenü unter „Öffentliche ID (zum Teilen)“.')}</small></div>`;
+// Prüft die ID; gibt eine Fehlermeldung zurück oder legt die gefundene Person in box.uid ab
+async function gmCheckId(pid, fd, box, g) {
+  box.uid = '';
+  const h = String(fd.get('handle') || '').trim();
+  if (!h) return '';
+  if (!navigator.onLine) return 'Zum Prüfen der ID brauchst du Internet.';
+  let r;
+  try { r = await sbRpc(pid, 'find_person', { p_handle: h }); } catch (e) { return e.message; }
+  if (r?.error === 'self') return 'Das ist deine eigene öffentliche ID.';
+  if (r?.error === 'rate') return 'Du hast in kurzer Zeit sehr viele IDs gesucht. Versuch es in einer Stunde wieder.';
+  if (r?.error || !r?.uid) return T('Niemand hat die öffentliche ID „{h}“. Die Person findet ihre ID in ihrem Profilmenü.', { h });
+  if ((g?.members || []).some(m => m.uid === r.uid && ['pending', 'accepted'].includes(m.status))) return T('{n} ist schon in der Gruppe oder eingeladen.', { n: r.name || r.handle });
+  box.uid = r.uid;
+  return '';
+}
+const gmWho = (fd, box) => [...new Set([...fd.getAll('who'), ...(box.uid ? [box.uid] : [])])];
+
 async function gmNewGroup() {
   const pid = S.profile.id;
   if (!gmOnline()) { toast('Zum Anlegen einer Gruppe brauchst du Internet.'); return; }
   if (typeof friendsSync === 'function') await friendsSync(pid);
+  const box = {};
   const dlg = formDialog({
     title: 'Neue Gruppe',
     ok: 'Gruppe anlegen',
@@ -638,10 +661,13 @@ async function gmNewGroup() {
       ${gmEmojiField('')}
       ${gmColorField('himmel')}
       ${gmFriendPicks(null)}
+      ${gmIdField()}
       ${gmPrivacy()}`,
-    validate: fd => {
+    validate: async fd => {
       if (!gmEmojiOk(String(fd.get('emoji') || '').trim())) return 'Wähle ein einzelnes Emoji oder lass das Feld leer.';
-      if (fd.getAll('who').length > 9) return 'Eine Gruppe hat höchstens 10 Personen, du eingeschlossen.';
+      const bad = await gmCheckId(pid, fd, box, null);
+      if (bad) return bad;
+      if (gmWho(fd, box).length > 9) return 'Eine Gruppe hat höchstens 10 Personen, du eingeschlossen.';
       return '';
     },
   });
@@ -652,7 +678,7 @@ async function gmNewGroup() {
   try {
     const r = await sbRpc(pid, 'g_create', { p_id: id, p_name: String(fd.get('name')).trim(), p_color: fd.get('color') || '', p_emoji: String(fd.get('emoji') || '').trim() });
     if (r?.error) throw new Error(T(r.error === 'many' ? 'Du hast schon sehr viele Gruppen angelegt.' : 'Die Gruppe ließ sich nicht anlegen.'));
-    const fails = await gmInviteAll(pid, id, fd.getAll('who'));
+    const fails = await gmInviteAll(pid, id, gmWho(fd, box));
     GM.gid = id;
     GM.tab = 'diary';
     await gmSync(pid);
@@ -751,13 +777,19 @@ function gmMuteHTML(g) {
 async function gmInvite(gid) {
   const pid = S.profile.id, g = gmGroup(gid);
   if (!gmOnline()) { closeModal(); toast('Zum Einladen brauchst du Internet.'); return; }
+  const box = {};
   const fd = await formDialog({
     title: 'Personen einladen', ok: 'Einladen',
-    body: `${gmFriendPicks(g)}<p class="help">${T('Noch {n} Plätze frei. Eingeladene sehen die Gruppe, sobald sie annehmen.', { n: gmSlots(g) })}</p>`,
-    validate: fd => (!fd.getAll('who').length ? 'Wähle mindestens eine Person aus.' : fd.getAll('who').length > gmSlots(g) ? 'So viele Plätze sind nicht mehr frei. Eine Gruppe hat höchstens 10 Personen.' : ''),
+    body: `${gmFriendPicks(g)}${gmIdField()}<p class="help">${T('Noch {n} Plätze frei. Eingeladene sehen die Gruppe, sobald sie annehmen.', { n: gmSlots(g) })}</p>`,
+    validate: async fd => {
+      const bad = await gmCheckId(pid, fd, box, g);
+      if (bad) return bad;
+      const n = gmWho(fd, box).length;
+      return !n ? 'Wähle mindestens eine Person aus oder gib eine öffentliche ID ein.' : n > gmSlots(g) ? 'So viele Plätze sind nicht mehr frei. Eine Gruppe hat höchstens 10 Personen.' : '';
+    },
   });
   if (!fd) return;
-  const ids = fd.getAll('who');
+  const ids = gmWho(fd, box);
   const fails = await gmInviteAll(pid, gid, ids);
   await gmSync(pid);
   toast(fails ? T('{n} Person(en) ließen sich nicht einladen.', { n: fails }) : T(ids.length === 1 ? '1 Person eingeladen' : '{n} Personen eingeladen', { n: ids.length }));
@@ -1304,7 +1336,7 @@ function gmPage(id = null) {
     const meta = $('.gm-pe-meta', modalLayer);
     if (meta) meta.textContent = T('Zuletzt geändert von {w}', { w: T('Du') });
     gmSync(S.profile.id).then(() => {
-      if (GM.merged === id && $('.gm-pageed', modalLayer) && document.activeElement !== x && !x._live?.contains(document.activeElement)) { GM.merged = null; const p2 = GM.st.pages[id]; if (p2) { x.value = p2.text; t.value = p2.title; ltShow(x); base = { title: p2.title, text: p2.text, rev: p2.rev }; saved.textContent = T('Mit den Änderungen der anderen zusammengeführt'); } }
+      if (GM.merged === id && $('.gm-pageed', modalLayer) && document.activeElement !== x && !x._live?.contains(document.activeElement)) { GM.merged = null; const p2 = GM.st.pages[id]; if (p2) { x.value = p2.text; t.value = p2.title; ltShow(x); base = { title: p2.title, text: p2.text, rev: p2.rev }; saved.textContent = T('Jemand hat gleichzeitig geändert. Beide Änderungen sind jetzt drin.'); } }
     });
   };
   const soon = () => { saved.textContent = ''; clearTimeout(gmPageT); gmPageT = setTimeout(flush, 1500); };

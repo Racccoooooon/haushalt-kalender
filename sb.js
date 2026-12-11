@@ -1559,7 +1559,7 @@ function friendRow(f) {
   </button>`;
 }
 
-let frFilter = 'all';
+let frFilter = 'all', frFrom = ''; // frFrom: von wo die Freunde geöffnet wurden (gm = Gemeinsam)
 async function friendsPage() {
   const pid = S.profile.id;
   closeModal();
@@ -1583,7 +1583,7 @@ async function friendsPage() {
     ${all.length > 8 ? `<label class="field fr-search"><span class="sr">${T('Suchen')}</span><input type="search" placeholder="${T('Name oder ID suchen')}" autocomplete="off"></label>` : ''}
     <div class="fr-list">${all.map(friendRow).join('')}</div>
     <p class="fr-empty" hidden></p>
-    <div class="m-actions"><button class="btn soft" data-action="fcat-manage">${T('Kategorien')}</button><button class="btn primary" data-action="profile-menu" data-esc>${T('Fertig')}</button></div>`, { label: 'fr-title' });
+    <div class="m-actions"><button class="btn soft" data-action="fcat-manage">${T('Kategorien')}</button><button class="btn primary" ${frFrom === 'gm' ? 'data-action="close-modal"' : 'data-action="profile-menu"'} data-esc>${T('Fertig')}</button></div>`, { label: 'fr-title' });
   const q = $('.fr-search input', modalLayer);
   const apply = () => {
     const v = (q?.value || '').trim().toLowerCase();
@@ -1750,7 +1750,8 @@ Object.assign(actions, {
   'acct-email': () => { closeModal(); acctEmailDialog(); },
   'acct-delete': () => { closeModal(); acctDeleteDialog(); },
   share: el => { closeModal(); shareDialog(el.dataset.id); },
-  friends: () => friendsPage(),
+  friends: b => { if (b?.classList?.contains('mitem')) frFrom = ''; friendsPage(); },
+  'friends-gm': () => { frFrom = 'gm'; friendsPage(); },
   blocked: () => blockedPage(),
   'friend-add': () => friendAdd(),
   'friend-edit': el => friendEdit(el.dataset.id),
