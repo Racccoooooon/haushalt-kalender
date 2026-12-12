@@ -447,6 +447,8 @@ function cloudFlush() {
 function cloudSoon(delay = CLOUD_DELAY_MS) {
   const pid = S.profile?.id;
   if (!pid || !(pCloud(pid)?.enabled || acct(pid))) return;
+  // App wird gerade geschlossen (z. B. Tagebuch beim Wegwechseln gespeichert): nicht warten
+  if (document.hidden) delay = 0;
   // Wartet noch eine Sicherung für ein anderes Profil, geht sie nicht verloren
   if (cloudTimer && cloudTimerPid !== pid) cloudFlush();
   clearTimeout(cloudTimer);
@@ -586,8 +588,15 @@ const STAMPED = ['notes', 'entries'];
   };
 }
 window.addEventListener('online', () => cloudSoon(1000));
-document.addEventListener('visibilitychange', () => { if (document.hidden) cloudFlush(); });
-setInterval(() => { if (!document.hidden) cloudSoon(1000); }, 5 * 60000);
+// Beim Schließen oder Wegwechseln: Ausstehendes sofort hochladen. Zurück nach über einer Minute: gleich abgleichen.
+let cloudHiddenAt = 0;
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { cloudHiddenAt = Date.now(); cloudFlush(); }
+  else if (cloudHiddenAt && Date.now() - cloudHiddenAt > 60000) cloudSoon(800);
+});
+window.addEventListener('pagehide', cloudFlush);
+// Solange die App offen ist: alle 10 Minuten abgleichen
+setInterval(() => { if (!document.hidden) cloudSoon(1000); }, 10 * 60000);
 
 function cloudState(pid = S.profile?.id) {
   const pc = pid && pCloud(pid);

@@ -637,16 +637,20 @@ async function gmCheckId(pid, fd, box, g) {
   box.uid = '';
   const h = String(fd.get('handle') || '').trim();
   if (!h) return '';
-  if (!navigator.onLine) return 'Zum Prüfen der ID brauchst du Internet.';
+  const bad = msg => ({ field: 'handle', msg });
+  if (!navigator.onLine) return bad('Zum Prüfen der ID brauchst du Internet.');
   let r;
-  try { r = await sbRpc(pid, 'find_person', { p_handle: h }); } catch (e) { return e.message; }
-  if (r?.error === 'self') return 'Das ist deine eigene öffentliche ID.';
-  if (r?.error === 'rate') return 'Du hast in kurzer Zeit sehr viele IDs gesucht. Versuch es in einer Stunde wieder.';
-  if (r?.error || !r?.uid) return T('Niemand hat die öffentliche ID „{h}“. Die Person findet ihre ID in ihrem Profilmenü.', { h });
-  if ((g?.members || []).some(m => m.uid === r.uid && ['pending', 'accepted'].includes(m.status))) return T('{n} ist schon in der Gruppe oder eingeladen.', { n: r.name || r.handle });
+  try { r = await sbRpc(pid, 'find_person', { p_handle: h }); } catch (e) { return bad(e.message); }
+  if (r?.error === 'self') return bad('Das ist deine eigene öffentliche ID.');
+  if (r?.error === 'rate') return bad('Du hast in kurzer Zeit sehr viele IDs gesucht. Versuch es in einer Stunde wieder.');
+  if (r?.error || !r?.uid) return bad(T('Niemand hat die öffentliche ID „{h}“. Die Person findet ihre ID in ihrem Profilmenü.', { h }));
+  if ((g?.members || []).some(m => m.uid === r.uid && ['pending', 'accepted'].includes(m.status))) return bad(T('{n} ist schon in der Gruppe oder eingeladen.', { n: r.name || r.handle }));
+  // Selbst gesperrt: gleich sagen, statt die Einladung später scheitern zu lassen
+  const blocks = await sbRpc(pid, 'my_blocks', {}).catch(() => []);
+  if ((blocks || []).some(b => b.uid === r.uid)) return bad(T('Du hast {n} gesperrt. Entsperren kannst du im Profilmenü unter „Gesperrte Personen“.', { n: r.name || r.handle }));
   box.uid = r.uid;
   // Erst zeigen, wer gefunden wurde: ein Tippfehler in der ID soll niemand Fremden einladen
-  if (box.ok !== r.uid) { box.ok = r.uid; return T('Gefunden: {n} ({h}). Stimmt das? Dann tippe noch einmal auf „{b}“.', { n: r.name || r.handle, h: r.handle, b: T(box.btn) }); }
+  if (box.ok !== r.uid) { box.ok = r.uid; return { field: 'handle', note: true, msg: T('Gefunden: {n} ({h}). Stimmt das? Dann tippe noch einmal auf „{b}“.', { n: r.name || r.handle, h: r.handle, b: T(box.btn) }) }; }
   return '';
 }
 const gmWho = (fd, box) => [...new Set([...fd.getAll('who'), ...(box.uid ? [box.uid] : [])])];

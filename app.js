@@ -416,6 +416,8 @@ function bgLock() {
   const on = !pageLayer.hidden || !modalLayer.hidden || (SHEET_FULL.matches && (sheetOpen || pop));
   if (on && bgY === null) { bgY = scrollY; document.body.style.top = `-${bgY}px`; document.documentElement.classList.add('bg-lock'); }
   else if (!on && bgY !== null) { const y = bgY; bgY = null; document.documentElement.classList.remove('bg-lock'); document.body.style.top = ''; scrollTo(0, y); }
+  // Handy: Hinter einem bildschirmfüllenden Eintrag ist nichts per Tastatur oder Vorlesen erreichbar (Dialoge regelt behindModal)
+  if (modalLayer.hidden) { const cover = SHEET_FULL.matches && !pageLayer.hidden; appEl.inert = cover; sheetLayer.inert = cover; }
 }
 // Desktop: Ein Klick neben das Fenster eines Eintrags schließt es (mit Rückfrage bei Änderungen)
 // Desktop: Klick neben das Eintragsfenster schließt es; traf der Klick einen Tag im Kalender, öffnet sich gleich dieser
@@ -446,11 +448,11 @@ async function makePin(pin) {
   return { salt, algo, hash, len: pin.length };
 }
 
-async function checkPin(profile, pin) {
+async function checkPin(profile, pin, askServer = true) {
   const p = profile.pin;
   if (!p) return true;
   // PIN auf einem anderen Gerät geändert: Solange der Server erreichbar ist, gilt nur noch die neue
-  const online = typeof acctNewPin === 'function' ? await acctNewPin(profile, pin) : null;
+  const online = askServer && typeof acctNewPin === 'function' ? await acctNewPin(profile, pin) : null;
   if (online !== null) return online;
   const { hash } = await hashPin(pin, p.salt, p.algo);
   return hash === p.hash;
@@ -552,8 +554,9 @@ function renderLock() {
     <section class="lock">
       ${avatar(p, 'xl')}
       <h1 class="lock-name">${esc(p.name)}</h1>
-      <p class="lock-hint" id="lock-hint">${blocked ? T('Zu viele Versuche. Warte kurz und versuch es dann nochmal.') : T('Gib deine {n}-stellige PIN ein.', { n: pinLen(p) })}</p>
+      <p class="lock-hint" id="lock-hint" aria-live="polite">${blocked ? T('Zu viele Versuche. Warte kurz und versuch es dann nochmal.') : T('Gib deine {n}-stellige PIN ein.', { n: pinLen(p) })}</p>
       <div class="pin-dots" id="pin-dots" aria-hidden="true">${Array.from({ length: pinLen(p) }, (_, i) => i).map(i => `<span class="${i < S.pinInput.length ? 'on' : ''}"></span>`).join('')}</div>
+      <p class="sr" id="pin-sr" aria-live="polite"></p>
       <label class="check-row stay-row"><input type="checkbox" id="stay-in" ${S.stayIn ? 'checked' : ''}><span>${T('Auf diesem Gerät angemeldet bleiben')}</span></label>
       <div class="pinpad" role="group" aria-label="${T('Ziffernblock')}">
         ${keys.map(k => k === '' ? '<span></span>' : k === 'del'
@@ -631,7 +634,7 @@ function renderView() {
   if (S.view === 'diary') { if (!sheetOpen) renderDiaryView(el); return; }
   if (S.view === 'shared') { renderGm(el); return; }
   const y = window.scrollY;
-  const tx = $('.ntabs', el)?.scrollLeft || 0;
+  const tx = $('.ntabs-sc', el)?.scrollLeft || 0;
   el.innerHTML = S.view === 'calendar' ? calendarHTML() : notesHTML();
   window.scrollTo(0, y);
   if (S.view === 'notes') showActiveTab(tx);
@@ -641,11 +644,11 @@ function renderView() {
 
 // Reiterzeile: Position halten und den gewählten Reiter (z. B. eine Vorlage weit rechts) sichtbar machen
 function showActiveTab(x = 0) {
-  const row = $('.ntabs'), a = row?.querySelector('[aria-selected="true"]');
+  const row = $('.ntabs-sc'), a = row?.querySelector('[aria-selected="true"]');
   if (!row) return;
   row.scrollLeft = x;
   if (!a) return;
-  const l = a.offsetLeft - row.offsetLeft, r = l + a.offsetWidth;
+  const l = a.getBoundingClientRect().left - row.getBoundingClientRect().left + row.scrollLeft, r = l + a.offsetWidth;
   if (l < row.scrollLeft + 16 || r > row.scrollLeft + row.clientWidth - 32) row.scrollLeft = Math.max(0, l - 16);
 }
 
@@ -873,7 +876,7 @@ function calendarHTML() {
     </div>`;
 
   const label = (ds, list) => {
-    const parts = [fmtLong(ds)];
+    const parts = [ds === todayIso() ? `${T('Heute')}, ${fmtLong(ds)}` : fmtLong(ds)];
     const hl = calHols(ds);
     if (hl.length) parts.push(holNames(hl));
     const nn = new Set(list.map(e => e.noteId)).size;
@@ -1096,7 +1099,10 @@ function specialList(limitDays = null) {
 
 function notesHTML() {
   const tab = notesTab();
-  const tabs = `<div class="ntabs-row"><div class="ntabs" role="tablist" aria-label="${T('Was anzeigen')}">${noteTabs().map(([k, t, tp]) => `<button role="tab" id="ntab-${k}" aria-controls="ntab-pane" data-action="notes-tab" data-t="${k}" aria-selected="${k === tab}"${k === tab ? '' : ' tabindex="-1"'}>${tp ? `<span class="nt-ic nt-tpl" style="--c:${colorOf(tp.color)}" aria-hidden="true">${ICON_TPL}</span>${esc(t)}` : `${k === 'all' ? '' : `<span class="nt-ic" aria-hidden="true">${TYPE_ICON[k]}</span>`}${T(t)}`}</button>`).join('')}</div>
+  // „Alle“ bleibt links stehen, nur die anderen Reiter wischen
+  const ntBtn = ([k, t, tp]) => `<button role="tab" id="ntab-${k}" aria-controls="ntab-pane" data-action="notes-tab" data-t="${k}" aria-selected="${k === tab}"${k === tab ? '' : ' tabindex="-1"'}>${tp ? `<span class="nt-ic nt-tpl" style="--c:${colorOf(tp.color)}" aria-hidden="true">${ICON_TPL}</span>${esc(t)}` : `${k === 'all' ? '' : `<span class="nt-ic" aria-hidden="true">${TYPE_ICON[k]}</span>`}${T(t)}`}</button>`;
+  const [allTab, ...restTabs] = noteTabs();
+  const tabs = `<div class="ntabs-row"><div class="ntabs" role="tablist" aria-label="${T('Was anzeigen')}">${ntBtn(allTab)}<div class="ntabs-sc">${restTabs.map(ntBtn).join('')}</div></div>
     <button type="button" class="icon-btn nt-gear" data-action="tpl-manage" aria-label="${T('Vorlagen verwalten')}" title="${T('Vorlagen verwalten')}">${ICON_GEAR}<span class="nt-gear-l" aria-hidden="true">${T('Vorlagen verwalten')}</span></button></div>`;
   const tp = tab.startsWith('t-') ? tplById(tab.slice(2)) : null;
   // Am Desktop stehen die Reiter als Seitenleiste links (wie die Kalenderliste bei Apple und Google)
@@ -3124,28 +3130,95 @@ async function enterProfile(p) {
   S.screen = 'app';
   render();
   if (typeof acctOffer === 'function') acctOffer(p);
+  // Gleich beim Öffnen abgleichen, damit Änderungen von anderen Geräten sofort da sind
+  if (typeof cloudSoon === 'function') cloudSoon(800);
+  // Einmal pro App-Start: was heute noch ansteht (nach PIN erst nach dem Entsperren)
+  if (!todayPopDone) { todayPopDone = true; setTimeout(() => todayPopup(), 350); }
 }
 
+/* ---------- Beim Start: was heute noch ansteht ---------- */
+let todayPopDone = false;
+const todayPopOn = (p = S.profile) => store.get(`hk.todayPop.${p.id}`, true) !== false;
+// Offene Einträge von heute, ohne schon vorbeie Uhrzeiten; Besondere Tage zuerst, dann nach Uhrzeit
+function todayLeft() {
+  const now = new Date(), hm = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
+  return entriesForDay(todayIso())
+    .filter(e => eStatus(e) !== 'done')
+    .filter(e => { const t = timeOf(e); return !t || (t.to || t.from) >= hm; })
+    .sort((a, b) => specialFirst(a, b) || (timeOf(a)?.from || '').localeCompare(timeOf(b)?.from || '') || noteById(a.noteId).title.localeCompare(noteById(b.noteId).title, LOC()));
+}
+function todayPopup(tries = 0, first = null) {
+  if (S.screen !== 'app' || !S.profile || !todayPopOn() || !sheetLayer.hidden || !pageLayer.hidden) return;
+  // Steht beim Start eine andere Frage offen (z. B. „Konto einrichten?“), kommt „Heute“ danach (höchstens 30 Sekunden).
+  // Öffnet man inzwischen selbst etwas anderes, entfällt es.
+  if (!modalLayer.hidden) {
+    const m = modalLayer.querySelector('.modal');
+    if (tries < 60 && (!first || m === first)) setTimeout(() => todayPopup(tries + 1, m), 500);
+    return;
+  }
+  const t = todayIso(), list = todayLeft(), hols = holsOf(t);
+  openModal(`
+    <h2 class="m-title" id="tp-title">${T('Heute, {d}', { d: esc(fmtLong(t)) })}</h2>
+    ${hols.length ? `<ul class="dlist d-hol tp-hol">${holRows(hols, 'drow')}</ul>` : ''}
+    ${list.length ? `<p class="m-text tp-sub">${T(list.length === 1 ? 'Heute steht noch 1 Eintrag an.' : 'Heute stehen noch {n} Einträge an.', { n: list.length })}</p>
+    <ul class="tp-list">${list.map(e => {
+      const n = noteById(e.noteId), tm = timeOf(e), ty = typeOf(n);
+      return `<li><button class="tp-row" data-action="tp-open" style="--c:${colorOf(n.color)}"><i class="sw" aria-hidden="true"></i><span class="tp-tx"><b>${esc(n.title)}</b><small>${esc([tm ? fmtTime(tm) : T(ty === 'special' ? 'Besonderer Tag' : 'Ganztägig'), isRange(e) ? T('Tag {a} von {b}', { a: dayDiff(t, e.date) + 1, b: spanDays(e) }) : '', e.loc?.name || ''].filter(Boolean).join(', '))}</small></span><span class="chev chev-r" aria-hidden="true">${ICON.right}</span></button></li>`;
+    }).join('')}</ul>` : `<p class="m-text tp-empty">${T('Heute steht nichts mehr an.')}</p>`}
+    <label class="check-row tp-off"><input type="checkbox" id="tp-show" checked><span>${T('Beim Öffnen der App zeigen')}</span></label>
+    <div class="m-actions"><button class="btn soft" data-action="close-modal">${T('Schließen')}</button><button class="btn primary" data-action="tp-add">${ICON.plus}<span>${T('Neu für heute')}</span></button></div>`, { label: 'tp-title' });
+  // Fokus auf die Überschrift: Screenreader lesen sie vor, am Handy ist kein Eintrag scheinbar ausgewählt
+  const h = $('#tp-title', modalLayer); h.tabIndex = -1; h.focus({ preventScroll: true });
+  $('#tp-show', modalLayer)?.addEventListener('change', ev => {
+    if (ev.target.checked) store.del(`hk.todayPop.${S.profile.id}`); else store.set(`hk.todayPop.${S.profile.id}`, false);
+    toast(ev.target.checked ? 'Wird beim Öffnen der App gezeigt' : 'Wird nicht mehr gezeigt. Du kannst es in den Einstellungen wieder einschalten.');
+  });
+}
+
+// Prüfung läuft: weitere Tipper und Löschen warten, sonst prüft schnelles Tippen doppelt und der Bildschirm hängt
+let pinBusy = false;
+const withTimeout = (pr, ms, fallback) => Promise.race([pr, new Promise(r => setTimeout(() => r(fallback), ms))]);
+
 async function pinKey(k) {
+  if (pinBusy || !S.lockTarget) return;
   const pid = S.lockTarget.id;
   const len = pinLen(S.lockTarget);
   if (Date.now() < pinState(pid).until || S.pinInput.length >= len) return;
   S.pinInput += k;
   updatePinDots();
   if (S.pinInput.length < len) return;
+  pinBusy = true;
+  const hint = $('#lock-hint'), hintWas = hint?.textContent;
+  const slow = setTimeout(() => { if (hint) hint.textContent = T('PIN wird geprüft …'); }, 600);
   let ok = false;
-  try { ok = await checkPin(S.lockTarget, S.pinInput); } catch {
+  try {
+    // Online-Prüfung (PIN auf anderem Gerät geändert) höchstens 8 Sekunden, danach gilt die PIN auf dem Gerät
+    const target = S.lockTarget, pin = S.pinInput;
+    const online = typeof acctNewPin === 'function' ? await withTimeout(acctNewPin(target, pin).catch(() => null), 8000, null) : null;
+    ok = online !== null ? online : await checkPin(target, pin, false);
+  } catch {
+    clearTimeout(slow);
+    pinBusy = false;
     S.pinInput = '';
     updatePinDots();
-    $('#lock-hint').textContent = T('Die PIN kann hier nicht geprüft werden. Öffne die App über ihre sichere Adresse (HTTPS) oder diesen Computer.');
+    if (hint) hint.textContent = T('Die PIN kann hier nicht geprüft werden. Öffne die App über ihre sichere Adresse (HTTPS) oder diesen Computer.');
     return;
   }
+  clearTimeout(slow);
   if (ok) {
     setPinState(pid, { fails: 0, until: 0 });
     setStay(pid, !!$('#stay-in')?.checked);
-    await enterProfile(S.lockTarget);
+    try { await enterProfile(S.lockTarget); }
+    catch {
+      S.pinInput = '';
+      updatePinDots();
+      if (hint) hint.textContent = T('Das Profil ließ sich gerade nicht öffnen. Gib die PIN bitte noch einmal ein.');
+    }
+    finally { pinBusy = false; }
     return;
   }
+  pinBusy = false;
+  if (hint && hint.textContent !== hintWas) hint.textContent = hintWas;
   const st = pinState(pid);
   st.fails++;
   S.pinInput = '';
@@ -3208,6 +3281,9 @@ function setPinState(pid, st) { store.set(`hk.pin.${pid}`, st); }
 function updatePinDots() {
   const dots = $('#pin-dots');
   if (dots) [...dots.children].forEach((d, i) => d.classList.toggle('on', i < S.pinInput.length));
+  // Für Screenreader: wie viele Ziffern schon drin sind (die Punkte selbst sind ausgeblendet)
+  const sr = $('#pin-sr');
+  if (sr && S.lockTarget) sr.textContent = T('{a} von {b} Ziffern', { a: S.pinInput.length, b: pinLen(S.lockTarget) });
 }
 
 async function lockNow() {
@@ -3245,6 +3321,7 @@ function profileMenu() {
       <div class="menu-group">
         <div class="mitem lang-row"><span id="theme-l">${T('Darstellung')}</span><div class="seg sm" role="group" aria-labelledby="theme-l">${[['auto', 'Automatisch'], ['light', 'Hell'], ['dark', 'Dunkel']].map(([k, t]) => `<button type="button" data-action="set-theme" data-theme="${k}" aria-pressed="${themeMode() === k}">${T(t)}</button>`).join('')}</div></div>
         <div class="mitem lang-row"><span id="maps-l">${T('Karten-App')}</span><select id="maps-app" class="hol-sel" aria-labelledby="maps-l" aria-describedby="maps-h">${MAPS_APPS.map(([k, t]) => `<option value="${k}" ${mapsPref() === k ? 'selected' : ''}>${k === 'auto' || k === 'apple' ? T(t) : t}</option>`).join('')}</select><small class="lang-hint" id="maps-h">${T('Öffnet Orte und Routen. Automatisch: Apple Karten auf Apple-Geräten, sonst Google Maps')}</small></div>
+        <label class="mitem switch-row"><span>${T('Heute beim Öffnen zeigen')}<small class="msub">${T('Beim Start der App, was heute noch ansteht')}</small></span><input type="checkbox" role="switch" class="switch" id="today-pop" ${todayPopOn(p) ? 'checked' : ''}></label>
         <div class="mitem lang-row"><span id="lang-l">Sprache / Language</span><div class="seg sm" role="group" aria-labelledby="lang-l">${['de', 'en'].map(l => `<button type="button" data-action="set-lang" data-lang="${l}" aria-pressed="${lang() === l}">${l === 'de' ? 'Deutsch' : 'English'}</button>`).join('')}</div></div>
       </div>
       <div class="menu-group">
@@ -3276,9 +3353,12 @@ function profileMenu() {
   $('#hol-on')?.addEventListener('change', ev => setHol({ off: !ev.target.checked }));
   $('#hol-legal')?.addEventListener('change', ev => setHol({ legal: ev.target.checked }));
   $('#hol-state')?.addEventListener('change', ev => setHol({ s: ev.target.value }));
+  $('#today-pop')?.addEventListener('change', ev => { if (ev.target.checked) store.del(`hk.todayPop.${p.id}`); else store.set(`hk.todayPop.${p.id}`, false); });
   $('#maps-app')?.addEventListener('change', ev => {
     const m = MAPS_APPS.some(([k]) => k === ev.target.value) ? ev.target.value : 'auto';
     if (m === 'auto') store.del('hk.maps'); else store.set('hk.maps', m);
+    // Schon offene Route-Knöpfe (z. B. im Termin dahinter) zeigen gleich auf die neue App
+    document.querySelectorAll('a.route-btn[data-lat]').forEach(a => { a.href = routeUrl({ lat: +a.dataset.lat, lon: +a.dataset.lon, name: a.dataset.name }); });
     toast(m === 'auto' ? 'Karten-App: automatisch' : T('Routen öffnen in {a}', { a: mapsName(m) }));
   });
   // Die Zurück-Geste (Android, Browser) schließt die Einstellungen statt die App
@@ -4084,7 +4164,7 @@ const mapsUrl = l => ({
   osm: `https://www.openstreetmap.org/?mlat=${l.lat.toFixed(6)}&mlon=${l.lon.toFixed(6)}#map=17/${ll(l).replace(',', '/')}`,
 })[mapsApp()] || gmapsUrl(l);
 const mapsOpenLabel = () => T('In {a} öffnen', { a: mapsName() });
-const routeBtn = (l, cls = 'btn soft sm') => (l ? `<a class="${cls} route-btn" href="${routeUrl(l)}" target="_blank" rel="noopener noreferrer" aria-label="${esc(T('Route zu {n}', { n: l.name }))}">${ICON.route}<span>${T('Route')}</span></a>` : '');
+const routeBtn = (l, cls = 'btn soft sm') => (l ? `<a class="${cls} route-btn" data-lat="${l.lat}" data-lon="${l.lon}" data-name="${esc(l.name || '')}" href="${routeUrl(l)}" target="_blank" rel="noopener noreferrer" aria-label="${esc(T('Route zu {n}', { n: l.name }))}">${ICON.route}<span>${T('Route')}</span></a>` : '');
 const locLine = l => (l ? `<small class="d-loc">${ICON.pin}<span>${esc(l.name)}</span></small>` : '');
 const locBtn = (e, title) => `<button class="icon-btn sm loc-btn ${e.loc ? 'on' : ''}" data-action="entry-loc" data-id="${e.id}" title="${e.loc ? T('Ort: {n}', { n: esc(e.loc.name) }) : T('Ort hinzufügen')}" aria-label="${esc(title)}: ${e.loc ? T('Standort {n}, Route und Infos', { n: esc(e.loc.name) }) : T('Standort hinzufügen')}">${ICON.pin}</button>`;
 
@@ -5160,7 +5240,21 @@ function closeModal() {
   modalClose = modalReturn = null;
   if (cb) cb();
   const lost = !document.activeElement || document.activeElement === document.body;
-  if (modalLayer.hidden && lost && back?.isConnected) back.focus({ preventScroll: true });
+  if (modalLayer.hidden && lost) refind(back)?.focus({ preventScroll: true });
+}
+
+// Wurde die Ansicht inzwischen neu gezeichnet, ist der alte Knopf weg: denselben Knopf über id oder
+// Aktion plus Kennung wiederfinden (nicht irgendeinen mit gleichem Namen)
+function refind(el) {
+  if (!el) return null;
+  if (el.isConnected) return el;
+  if (el.id) return document.getElementById(el.id);
+  const a = el.dataset?.action;
+  if (!a) return null;
+  const keys = ['id', 'date', 't', 'k', 'f', 'tab'].filter(k => el.dataset[k] !== undefined);
+  const sel = `[data-action="${CSS.escape(a)}"]` + keys.map(k => `[data-${k}="${CSS.escape(el.dataset[k])}"]`).join('');
+  const hits = [...document.querySelectorAll(sel)].filter(x => !modalLayer.contains(x));
+  return hits.length === 1 ? hits[0] : null;
 }
 
 function confirmDialog({ title, text, ok, cancel = 'Abbrechen', danger = true, extra = '' }) {
@@ -5217,8 +5311,31 @@ function formDialog({ title, body, ok, validate }) {
         fe.scrollIntoView({ block: 'nearest' });
         return;
       }
-      const err = validate ? await validate(fd) : '';
-      if (err) { errEl.textContent = T(err); errEl.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); return; }
+      // Während die Prüfung läuft (z. B. Anmeldung am Server), zählt ein zweites Tippen oder Enter nicht
+      if (form.dataset.busy) return;
+      const sub = $('.m-actions .btn.primary', form);
+      let err = '';
+      if (validate) {
+        // aria-disabled statt disabled: der Fokus bleibt auf dem Knopf
+        form.dataset.busy = '1';
+        sub?.setAttribute('aria-disabled', 'true');
+        try { err = await validate(fd); }
+        finally { delete form.dataset.busy; sub?.removeAttribute('aria-disabled'); }
+      }
+      // Gehört die Meldung zu einem Feld ({ field, msg, note }), steht sie direkt darunter; note = Hinweis, kein Fehler
+      const inp = err?.field && form.querySelector(`[name="${err.field}"]`);
+      if (inp) {
+        clearErr();
+        const fe = document.createElement('p');
+        fe.className = `m-error f-err${err.note ? ' f-note' : ''}`; fe.setAttribute('role', 'alert');
+        fe.textContent = T(err.msg);
+        if (!err.note) inp.setAttribute('aria-invalid', 'true');
+        (inp.closest('.field') || inp).after(fe);
+        if (!err.note) inp.focus();
+        fe.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        return;
+      }
+      if (err) { errEl.textContent = T(err.msg || err); errEl.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); return; }
       modalClose = null;
       closeModal();
       resolve(fd);
@@ -6362,7 +6479,9 @@ const actions = {
   'new-profile': newProfileDialog,
   'pick-profile': el => pickProfile(el.dataset.id),
   'pin-key': el => pinKey(el.dataset.k),
-  'pin-del': () => { S.pinInput = S.pinInput.slice(0, -1); updatePinDots(); },
+  'tp-open': () => { closeModal(); openDay(todayIso()); },
+  'tp-add': () => plusMenu(todayIso()),
+  'pin-del': () => { if (pinBusy) return; S.pinInput = S.pinInput.slice(0, -1); updatePinDots(); },
   'to-profiles': async () => { S.lockTarget = null; S.pinInput = ''; await loadProfiles(); S.screen = 'profiles'; render(); },
   tab: el => {
     // Der Tag als Fenster gehört zum Kalender: beim Wechsel in einen anderen Bereich schließen
