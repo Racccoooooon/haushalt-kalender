@@ -2311,3 +2311,13 @@ button.diary-date { font: inherit; color: inherit; background: none; }
 .m-error.f-note { color: var(--ink); font-weight: 600; background: var(--accent-soft); border-radius: 10px; padding: 8px 10px; }
 /* Tippflächen mindestens 44 px (Apple-Empfehlung) für die kleinen Knöpfe, die oft getroffen werden müssen */
 .gm-topb .btn, .route-btn, .map-bar .seg.sm > button { min-height: 44px; }
+/* hk-v52 Testrunde: 44-px-Ziele, Trenner hinter „Alle“, sichtbare Scrollleiste mit Maus, rote PIN-Meldung */
+.ntabs [role=tab] { min-height: 44px; }
+.ntabs-row .nt-gear, .today-btn { min-width: 44px; min-height: 44px; }
+.ntabs-sc { margin-left: 8px; padding-left: 8px; border-left: 1.5px solid color-mix(in srgb, var(--muted) 45%, transparent); border-radius: 0; }
+@media (hover: hover) and (pointer: fine) {
+  .ntabs-sc { scrollbar-width: thin; padding-bottom: 8px; }
+  .ntabs-sc::-webkit-scrollbar { display: block; height: 6px; }
+  .ntabs-sc::-webkit-scrollbar-thumb { background: var(--line); border-radius: 3px; }
+}
+.lock-hint.err { color: var(--danger); font-weight: 600; }

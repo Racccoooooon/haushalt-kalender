@@ -1627,16 +1627,20 @@ async function friendAdd(prefill = '') {
     body: `<div class="field"><label for="fr-id">${T('Öffentliche ID der Person')}</label><input id="fr-id" name="handle" maxlength="32" required autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${T('z. B. K7MQ-49TX')}" value="${esc(prefill)}"></div>
       <p class="help">${T('Die ID steht bei der Person im Profilmenü unter „Öffentliche ID (zum Teilen)“.')}</p>`,
     ok: 'Weiter',
+    // Fehler stehen direkt unter dem ID-Feld
     validate: async f => {
       const h = String(f.get('handle')).trim();
-      if (h.toLowerCase() === acct(pid).handle.toLowerCase()) return 'Das ist deine eigene öffentliche ID.';
-      if (!navigator.onLine) return 'Zum Prüfen der ID brauchst du Internet.';
+      const bad = msg => ({ field: 'handle', msg });
+      if (h.toLowerCase() === acct(pid).handle.toLowerCase()) return bad('Das ist deine eigene öffentliche ID.');
+      if (!navigator.onLine) return bad('Zum Prüfen der ID brauchst du Internet.');
       let r;
-      try { r = await sbRpc(pid, 'find_person', { p_handle: h }); } catch (e) { return e.message; }
-      if (r?.error === 'self') return 'Das ist deine eigene öffentliche ID.';
-      if (r?.error === 'rate') return 'Du hast in kurzer Zeit sehr viele IDs gesucht. Versuch es in einer Stunde wieder.';
-      if (r?.error || !r?.uid) return T('Niemand hat die öffentliche ID „{h}“. Die Person findet ihre ID in ihrem Profilmenü.', { h });
-      if (friendById(r.uid)) return T('„{n}“ ist schon in deiner Liste.', { n: fname(friendById(r.uid)) });
+      try { r = await sbRpc(pid, 'find_person', { p_handle: h }); } catch (e) { return bad(e.message); }
+      if (r?.error === 'self') return bad('Das ist deine eigene öffentliche ID.');
+      if (r?.error === 'rate') return bad('Du hast in kurzer Zeit sehr viele IDs gesucht. Versuch es in einer Stunde wieder.');
+      if (r?.error || !r?.uid) return bad(T('Niemand hat die öffentliche ID „{h}“. Die Person findet ihre ID in ihrem Profilmenü.', { h }));
+      if (friendById(r.uid)) return bad(T('„{n}“ ist schon in deiner Liste.', { n: fname(friendById(r.uid)) }));
+      const blocks = await sbRpc(pid, 'my_blocks', {}).catch(() => []);
+      if ((blocks || []).some(b => b.uid === r.uid)) return bad(T('Du hast {n} gesperrt. Entsperren kannst du im Profilmenü unter „Gesperrte Personen“.', { n: r.name || r.handle }));
       found = r;
       return '';
     },

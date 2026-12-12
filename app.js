@@ -921,7 +921,7 @@ function calendarHTML() {
           const one = list.filter(e => !isRange(e)).sort((a, b) => specialFirst(a, b) || isOverdue(b) - isOverdue(a) || byTime(a, b));
           const dmore = one.length - 3 + hiddenRanges;
           const dots = one.length || hiddenRanges ? `<span class="dots" aria-hidden="true">${one.slice(0, 3).map(e => `<i class="${isOverdue(e) ? 'od' : ''}" style="--c:${colorOf(noteById(e.noteId).color)}"></i>`).join('')}${dmore > 0 ? `<b>+${dmore}</b>` : ''}</span>` : '';
-          return `<button class="${cls}" data-action="cal-sel" data-date="${ds}" aria-pressed="${ds === calSel()}" aria-label="${label(ds, list)}">
+          return `<button class="${cls}" data-action="cal-sel" data-date="${ds}"${ds === todayIso() ? ' aria-current="date"' : ''} aria-pressed="${ds === calSel()}" aria-label="${label(ds, list)}">
             <span class="d-top"><span class="num">${d.getDate()}${hasDiary(ds) ? '<i class="dot"></i>' : ''}</span></span>
             <span class="chips">${slots.join('')}${singles.slice(0, room).map(g => chip(g.e, { count: g.count, clock: true })).join('')}${more > 0 ? `<span class="more">+${more}</span>` : ''}${dots}</span>
           </button>`;
@@ -943,7 +943,7 @@ function calendarHTML() {
       const di = S.diary.get(ds);
       const text = diaryHidden() ? '' : (di?.text || '').trim();
       const cls = ['wrow', ds === today && 'today', ds === calSel() && 'sel', hol.length && (hol.some(h => h.legal) ? 'hol-day' : 'hol-opt')].filter(Boolean).join(' ');
-      return `<button class="${cls}" data-action="cal-sel" data-date="${ds}" aria-pressed="${ds === calSel()}" aria-label="${label(ds, list)}">
+      return `<button class="${cls}" data-action="cal-sel" data-date="${ds}"${ds === todayIso() ? ' aria-current="date"' : ''} aria-pressed="${ds === calSel()}" aria-label="${label(ds, list)}">
         <span class="wdate"><span class="wd">${d.toLocaleDateString(LOC(), { weekday: 'short' }).replace('.', '')}</span><span class="wn">${d.getDate()}</span></span>
         <span class="wcontent">
           ${list.length || hol.length ? `<span class="chips wide">${hol.map(holChip).join('')}${bars}${list.filter(e => !isRange(e)).sort(byTime).map(e => chip(e, { time: true })).join('')}</span>` : `<span class="wempty">${T('Nichts eingetragen')}</span>`}
@@ -3086,8 +3086,8 @@ function profileForm(p, { noPin = false } = {}) {
 }
 
 function pinError(pin, pin2, len = 4) {
-  if (!new RegExp(`^\\d{${len}}$`).test(pin || '')) return len === 4 ? 'Die PIN muss aus genau 4 Ziffern bestehen.' : T('Die PIN muss aus genau {n} Ziffern bestehen.', { n: len });
-  if (pin !== pin2) return 'Die beiden PINs stimmen nicht überein.';
+  if (!new RegExp(`^\\d{${len}}$`).test(pin || '')) return { field: 'pin', msg: len === 4 ? 'Die PIN muss aus genau 4 Ziffern bestehen.' : T('Die PIN muss aus genau {n} Ziffern bestehen.', { n: len }) };
+  if (pin !== pin2) return { field: 'pin2', msg: 'Die beiden PINs stimmen nicht überein.' };
   return '';
 }
 
@@ -3133,11 +3133,11 @@ async function enterProfile(p) {
   // Gleich beim Öffnen abgleichen, damit Änderungen von anderen Geräten sofort da sind
   if (typeof cloudSoon === 'function') cloudSoon(800);
   // Einmal pro App-Start: was heute noch ansteht (nach PIN erst nach dem Entsperren)
-  if (!todayPopDone) { todayPopDone = true; setTimeout(() => todayPopup(), 350); }
+  if (!todayPopDone.has(p.id)) { todayPopDone.add(p.id); setTimeout(() => todayPopup(), 350); }
 }
 
 /* ---------- Beim Start: was heute noch ansteht ---------- */
-let todayPopDone = false;
+const todayPopDone = new Set(); // pro Profil einmal je App-Start
 const todayPopOn = (p = S.profile) => store.get(`hk.todayPop.${p.id}`, true) !== false;
 // Offene Einträge von heute, ohne schon vorbeie Uhrzeiten; Besondere Tage zuerst, dann nach Uhrzeit
 function todayLeft() {
@@ -3163,7 +3163,7 @@ function todayPopup(tries = 0, first = null) {
     ${list.length ? `<p class="m-text tp-sub">${T(list.length === 1 ? 'Heute steht noch 1 Eintrag an.' : 'Heute stehen noch {n} Einträge an.', { n: list.length })}</p>
     <ul class="tp-list">${list.map(e => {
       const n = noteById(e.noteId), tm = timeOf(e), ty = typeOf(n);
-      return `<li><button class="tp-row" data-action="tp-open" style="--c:${colorOf(n.color)}"><i class="sw" aria-hidden="true"></i><span class="tp-tx"><b>${esc(n.title)}</b><small>${esc([tm ? fmtTime(tm) : T(ty === 'special' ? 'Besonderer Tag' : 'Ganztägig'), isRange(e) ? T('Tag {a} von {b}', { a: dayDiff(t, e.date) + 1, b: spanDays(e) }) : '', e.loc?.name || ''].filter(Boolean).join(', '))}</small></span><span class="chev chev-r" aria-hidden="true">${ICON.right}</span></button></li>`;
+      return `<li><button class="tp-row" data-action="tp-open" data-id="${e.id}" style="--c:${colorOf(n.color)}"><i class="sw" aria-hidden="true"></i><span class="tp-tx"><b>${esc(n.title)}</b><small>${esc([tm ? fmtTime(tm) : T(ty === 'special' ? 'Besonderer Tag' : 'Ganztägig'), isRange(e) ? T('Tag {a} von {b}', { a: dayDiff(t, e.date) + 1, b: spanDays(e) }) : '', e.loc?.name || ''].filter(Boolean).join(', '))}</small></span><span class="chev chev-r" aria-hidden="true">${ICON.right}</span></button></li>`;
     }).join('')}</ul>` : `<p class="m-text tp-empty">${T('Heute steht nichts mehr an.')}</p>`}
     <label class="check-row tp-off"><input type="checkbox" id="tp-show" checked><span>${T('Beim Öffnen der App zeigen')}</span></label>
     <div class="m-actions"><button class="btn soft" data-action="close-modal">${T('Schließen')}</button><button class="btn primary" data-action="tp-add">${ICON.plus}<span>${T('Neu für heute')}</span></button></div>`, { label: 'tp-title' });
@@ -3176,12 +3176,14 @@ function todayPopup(tries = 0, first = null) {
 }
 
 // Prüfung läuft: weitere Tipper und Löschen warten, sonst prüft schnelles Tippen doppelt und der Bildschirm hängt
-let pinBusy = false;
+let pinBusy = false, pinPauseUntil = 0;
 const withTimeout = (pr, ms, fallback) => Promise.race([pr, new Promise(r => setTimeout(() => r(fallback), ms))]);
 
 async function pinKey(k) {
-  if (pinBusy || !S.lockTarget) return;
+  // Kurz nach „Falsche PIN“ zählen Tipper nicht: ein überzähliger schneller Tipp soll nicht schon im nächsten Versuch landen
+  if (pinBusy || !S.lockTarget || Date.now() < pinPauseUntil) return;
   const pid = S.lockTarget.id;
+  $('#lock-hint')?.classList.remove('err');
   const len = pinLen(S.lockTarget);
   if (Date.now() < pinState(pid).until || S.pinInput.length >= len) return;
   S.pinInput += k;
@@ -3226,7 +3228,8 @@ async function pinKey(k) {
   dots.classList.remove('shake');
   void dots.offsetWidth;
   dots.classList.add('shake');
-  updatePinDots();
+  pinPauseUntil = Date.now() + 450;
+  updatePinDots(true);
   if (st.fails >= 5) {
     S.stayIn = !!$('#stay-in')?.checked;
     setPinState(pid, { fails: 0, until: Date.now() + 30000 });
@@ -3234,7 +3237,9 @@ async function pinKey(k) {
     setTimeout(() => { if (S.screen === 'lock') renderLock(); }, 30000);
   } else {
     setPinState(pid, st);
-    $('#lock-hint').textContent = T('Falsche PIN. Versuch es nochmal.');
+    const h = $('#lock-hint');
+    h.classList.add('err');
+    h.textContent = T('Falsche PIN. Versuch es nochmal.');
   }
 }
 
@@ -3278,12 +3283,13 @@ async function toggleDiaryLock(el) {
 function pinState(pid) { return store.get(`hk.pin.${pid}`, { fails: 0, until: 0 }); }
 function setPinState(pid, st) { store.set(`hk.pin.${pid}`, st); }
 
-function updatePinDots() {
+function updatePinDots(quiet = false) {
   const dots = $('#pin-dots');
   if (dots) [...dots.children].forEach((d, i) => d.classList.toggle('on', i < S.pinInput.length));
   // Für Screenreader: wie viele Ziffern schon drin sind (die Punkte selbst sind ausgeblendet)
   const sr = $('#pin-sr');
-  if (sr && S.lockTarget) sr.textContent = T('{a} von {b} Ziffern', { a: S.pinInput.length, b: pinLen(S.lockTarget) });
+  // quiet: nach einer falschen PIN spricht nur die Fehlermeldung
+  if (sr && S.lockTarget) sr.textContent = quiet ? '' : T('{a} von {b} Ziffern', { a: S.pinInput.length, b: pinLen(S.lockTarget) });
 }
 
 async function lockNow() {
@@ -3359,6 +3365,7 @@ function profileMenu() {
     if (m === 'auto') store.del('hk.maps'); else store.set('hk.maps', m);
     // Schon offene Route-Knöpfe (z. B. im Termin dahinter) zeigen gleich auf die neue App
     document.querySelectorAll('a.route-btn[data-lat]').forEach(a => { a.href = routeUrl({ lat: +a.dataset.lat, lon: +a.dataset.lon, name: a.dataset.name }); });
+    document.querySelectorAll('a.maps-link').forEach(a => { a.href = mapsUrl({ lat: +a.dataset.lat, lon: +a.dataset.lon, name: a.dataset.name }); a.textContent = a.dataset.lbl === 'name' ? mapsName() : mapsOpenLabel(); });
     toast(m === 'auto' ? 'Karten-App: automatisch' : T('Routen öffnen in {a}', { a: mapsName(m) }));
   });
   // Die Zurück-Geste (Android, Browser) schließt die Einstellungen statt die App
@@ -3398,10 +3405,17 @@ async function setHol(patch) {
 
 // Nach einem Unterfenster aus den Einstellungen (Name, PIN) zurück in die Einstellungen
 async function fromSettings(fn) {
+  const from = document.activeElement;
+  const key = from?.id ? `#${CSS.escape(from.id)}` : from?.dataset?.action ? `[data-action="${CSS.escape(from.dataset.action)}"]` : null;
   S.keepPageHist = true;
   closeModal();
   await fn();
-  if (S.profile && modalLayer.hidden && document.body.dataset.screen === 'app') profileMenu();
+  if (S.profile && modalLayer.hidden && document.body.dataset.screen === 'app') {
+    profileMenu();
+    // Fokus zurück auf den Knopf, mit dem es losging (nicht oben auf „Zurück“)
+    const b = key && $(key, modalLayer);
+    if (b) { b.focus({ preventScroll: true }); b.scrollIntoView({ block: 'nearest' }); }
+  }
 }
 
 async function requireCurrentPin(title = 'Aktuelle PIN') {
@@ -4164,6 +4178,7 @@ const mapsUrl = l => ({
   osm: `https://www.openstreetmap.org/?mlat=${l.lat.toFixed(6)}&mlon=${l.lon.toFixed(6)}#map=17/${ll(l).replace(',', '/')}`,
 })[mapsApp()] || gmapsUrl(l);
 const mapsOpenLabel = () => T('In {a} öffnen', { a: mapsName() });
+const mapsLink = (l, cls, lbl = 'open') => `<a class="${cls} maps-link" data-lat="${l.lat}" data-lon="${l.lon}" data-name="${esc(l.name || '')}" data-lbl="${lbl}" href="${mapsUrl(l)}" target="_blank" rel="noopener">${lbl === 'name' ? esc(mapsName()) : mapsOpenLabel()}</a>`;
 const routeBtn = (l, cls = 'btn soft sm') => (l ? `<a class="${cls} route-btn" data-lat="${l.lat}" data-lon="${l.lon}" data-name="${esc(l.name || '')}" href="${routeUrl(l)}" target="_blank" rel="noopener noreferrer" aria-label="${esc(T('Route zu {n}', { n: l.name }))}">${ICON.route}<span>${T('Route')}</span></a>` : '');
 const locLine = l => (l ? `<small class="d-loc">${ICON.pin}<span>${esc(l.name)}</span></small>` : '');
 const locBtn = (e, title) => `<button class="icon-btn sm loc-btn ${e.loc ? 'on' : ''}" data-action="entry-loc" data-id="${e.id}" title="${e.loc ? T('Ort: {n}', { n: esc(e.loc.name) }) : T('Ort hinzufügen')}" aria-label="${esc(title)}: ${e.loc ? T('Standort {n}, Route und Infos', { n: esc(e.loc.name) }) : T('Standort hinzufügen')}">${ICON.pin}</button>`;
@@ -4205,7 +4220,7 @@ function pickLocation({ title, current }) {
         <p class="loc-now">${ICON.pin}<b>${esc(current.name)}</b></p>
         <div class="loc-acts">
           ${routeBtn(current, 'btn primary')}
-          <a class="btn soft" href="${mapsUrl(current)}" target="_blank" rel="noopener">${mapsOpenLabel()}</a>
+          ${mapsLink(current, 'btn soft')}
           <button type="button" class="btn soft" data-change aria-expanded="false" aria-controls="loc-edit">${T('Ort ändern')}</button>
         </div>
       </div>` : ''}
@@ -4294,7 +4309,7 @@ function renderDiaryLoc() {
   el.innerHTML = l ? `
     <div class="loc-row">
       <button class="loc-name" data-action="diary-loc" aria-label="${T('Standort {n}, Route und Infos', { n: esc(l.name) })}">${ICON.pin}<span>${esc(l.name)}</span></button>
-      <a class="btn link sm" href="${mapsUrl(l)}" target="_blank" rel="noopener">${esc(mapsName())}</a>
+      ${mapsLink(l, 'btn link sm', 'name')}
       <button class="icon-btn sm" data-action="diary-loc-remove" aria-label="${T('Standort entfernen')}">${ICON.x}</button>
     </div>` : `<button class="btn soft loc-add" data-action="diary-loc">${ICON.pin}${T('Standort hinzufügen')}</button>`;
 }
@@ -4446,7 +4461,7 @@ function mapPopup(g) {
     <p class="mpop-t">${esc(g.loc.name)}</p>
     <p class="mpop-k">${g.type === 'diary' ? (n === 1 ? T('1 Tagebucheintrag') : T('{n} Tagebucheinträge', { n })) : (n === 1 ? T('1 Termin oder Aufgabe') : T('{n} Termine und Aufgaben', { n }))}</p>
     <ul class="mpop-l">${rows}</ul>
-    <a class="btn primary sm mpop-g" href="${mapsUrl(g.loc)}" target="_blank" rel="noopener">${mapsOpenLabel()}</a>
+    ${mapsLink(g.loc, 'btn primary sm mpop-g')}
     ${routeBtn(g.loc)}
   </div>`;
 }
@@ -5239,8 +5254,16 @@ function closeModal() {
   const cb = modalClose, back = modalReturn;
   modalClose = modalReturn = null;
   if (cb) cb();
-  const lost = !document.activeElement || document.activeElement === document.body;
-  if (modalLayer.hidden && lost) refind(back)?.focus({ preventScroll: true });
+  const lost = () => !document.activeElement || document.activeElement === document.body;
+  if (modalLayer.hidden && lost()) refind(back)?.focus({ preventScroll: true });
+  // Wird die Ansicht erst danach neu gezeichnet, noch einmal suchen; sonst auf die Überschrift der Ansicht
+  setTimeout(() => { if (modalLayer.hidden && pageLayer.hidden && lost()) (refind(back) || viewFocus())?.focus({ preventScroll: true }); }, 300);
+}
+function viewFocus() {
+  if (!sheetLayer.hidden && sheetOpen) return $('#sheet-layer h2, #sheet-layer [data-action=sheet-close]');
+  const h = $('#app .cal-pick-btn') || $('#view h1, #view h2, #app h1, #app h2');
+  if (h && !h.matches('button, a, input')) h.tabIndex = -1;
+  return h;
 }
 
 // Wurde die Ansicht inzwischen neu gezeichnet, ist der alte Knopf weg: denselben Knopf über id oder
@@ -5290,7 +5313,7 @@ function formDialog({ title, body, ok, validate }) {
     const form = $('.m-form', modalLayer);
     $('[data-cancel]', form).addEventListener('click', () => closeModal());
     // Fehler direkt unter dem Feld zeigen; allgemeine Fehler unten, aber ins Bild geholt
-    const clearErr = () => { $('.m-error', form).textContent = ''; form.querySelectorAll('.f-err').forEach(e => e.remove()); form.querySelectorAll('[aria-invalid]').forEach(e => e.removeAttribute('aria-invalid')); };
+    const clearErr = () => { $('.m-error', form).textContent = ''; form.querySelectorAll('.f-err').forEach(e => e.remove()); form.querySelectorAll('[aria-describedby^=ferr-]').forEach(e => e.removeAttribute('aria-describedby')); form.querySelectorAll('[aria-invalid]').forEach(e => e.removeAttribute('aria-invalid')); };
     // Beim Tippen verschwindet der Hinweis, behält aber seinen Platz – sonst rutscht alles darunter nach oben
     const fadeErr = () => { $('.m-error', form).textContent = ''; form.querySelectorAll('.f-err').forEach(e => { e.style.visibility = 'hidden'; e.removeAttribute('role'); }); form.querySelectorAll('[aria-invalid]').forEach(e => e.removeAttribute('aria-invalid')); };
     form.addEventListener('input', e => { if (e.target.matches('input:not([type=radio]):not([type=checkbox]), textarea')) fadeErr(); });
@@ -5330,6 +5353,7 @@ function formDialog({ title, body, ok, validate }) {
         fe.className = `m-error f-err${err.note ? ' f-note' : ''}`; fe.setAttribute('role', 'alert');
         fe.textContent = T(err.msg);
         if (!err.note) inp.setAttribute('aria-invalid', 'true');
+        fe.id = `ferr-${err.field}`; inp.setAttribute('aria-describedby', fe.id);
         (inp.closest('.field') || inp).after(fe);
         if (!err.note) inp.focus();
         fe.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
@@ -5476,7 +5500,7 @@ function weekGridHTML(days, byDate, label) {
   const head = days.map(d => {
     const ds = iso(d), list = byDate.get(ds) || [], hol = calHols(ds);
     const cls = ['wg-day', ds === today && 'today', ds === calSel() && 'sel', hol.length && (hol.some(h => h.legal) ? 'hol-day' : 'hol-opt')].filter(Boolean).join(' ');
-    return `<button class="${cls}" data-action="cal-sel" data-date="${ds}" aria-pressed="${ds === calSel()}" aria-label="${label(ds, list)}"><span class="wd">${d.toLocaleDateString(LOC(), { weekday: 'short' }).replace('.', '')}</span><span class="wn">${d.getDate()}</span>${hasDiary(ds) ? '<i class="dot"></i>' : ''}</button>`;
+    return `<button class="${cls}" data-action="cal-sel" data-date="${ds}"${ds === todayIso() ? ' aria-current="date"' : ''} aria-pressed="${ds === calSel()}" aria-label="${label(ds, list)}"><span class="wd">${d.toLocaleDateString(LOC(), { weekday: 'short' }).replace('.', '')}</span><span class="wn">${d.getDate()}</span>${hasDiary(ds) ? '<i class="dot"></i>' : ''}</button>`;
   }).join('');
   const all = days.map((d, col) => {
     const ds = iso(d), list = byDate.get(ds) || [];
@@ -6479,9 +6503,20 @@ const actions = {
   'new-profile': newProfileDialog,
   'pick-profile': el => pickProfile(el.dataset.id),
   'pin-key': el => pinKey(el.dataset.k),
-  'tp-open': () => { closeModal(); openDay(todayIso()); },
+  'tp-open': async el => {
+    const id = el.dataset.id;
+    closeModal();
+    await openDay(todayIso());
+    // Den angetippten Eintrag im Tag zeigen: hinscrollen, kurz hervorheben, Fokus drauf
+    const row = $(`#sheet-layer [data-row="${CSS.escape(id)}"]`);
+    if (!row) return;
+    row.scrollIntoView({ block: 'center' });
+    row.classList.add('flash');
+    setTimeout(() => row.classList.remove('flash'), 1600);
+    $('.d-title', row)?.focus({ preventScroll: true });
+  },
   'tp-add': () => plusMenu(todayIso()),
-  'pin-del': () => { if (pinBusy) return; S.pinInput = S.pinInput.slice(0, -1); updatePinDots(); },
+  'pin-del': () => { if (pinBusy || Date.now() < pinPauseUntil) return; S.pinInput = S.pinInput.slice(0, -1); updatePinDots(); },
   'to-profiles': async () => { S.lockTarget = null; S.pinInput = ''; await loadProfiles(); S.screen = 'profiles'; render(); },
   tab: el => {
     // Der Tag als Fenster gehört zum Kalender: beim Wechsel in einen anderen Bereich schließen
