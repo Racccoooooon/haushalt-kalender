@@ -1568,4 +1568,13 @@ const EN = {
  "Heute beim Öffnen zeigen": "Show today on opening",
  "Beim Start der App, was heute noch ansteht": "When the app starts, what's still on today",
 "{a} von {b} Ziffern": "{a} of {b} digits",
+"Überfällig seit {d}": "Overdue since {d}",
+"{n} als erledigt markieren": "Mark {n} as done",
+"1 Aufgabe überfällig": "1 task overdue",
+"{n} Aufgaben überfällig": "{n} tasks overdue",
+"Als Nächstes: {n}, {d}": "Up next: {n}, {d}",
+"Die PIN ließ sich gerade nicht mit dem Server abgleichen. Prüf die Verbindung und versuch es nochmal.": "The PIN couldn't be checked with the server right now. Check your connection and try again.",
+"Beim Start der App auf dem Handy, was heute noch ansteht": "When the app starts on your phone, what's still on today",
+"Die neue 6-stellige PIN ersetzt dann deine bisherige 4-stellige Profil-PIN.": "The new 6-digit PIN then replaces your current 4-digit profile PIN.",
+"Mit derselben PIN öffnest du auch dein Profil in der App.": "You also use this PIN to open your profile in the app.",
 };

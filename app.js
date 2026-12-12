@@ -1038,8 +1038,9 @@ function plusMenu(date = null) {
         <span class="pi-ic pi-tpl" style="--c:${colorOf(t.color)}">${ICON_TPL}</span><span class="pi-tx"><b>${esc(t.name)}</b><small>${esc(tplSub(t))}</small></span>
       </button>`).join('')}
     </div>` : ''}
-    <div class="m-actions"><button class="btn soft" data-action="close-modal">${T('Abbrechen')}</button></div>`, { label: 'plus-title' });
+    <div class="m-actions"><button class="btn soft" data-action="close-modal">${T('Abbrechen')}</button></div>`, { label: 'plus-title', onClose: () => { if (plusBack) setTimeout(() => todayPopup(), 0); plusBack = false; } });
 }
+let plusBack = false; // kam aus dem Fenster „Heute“: Abbrechen führt dorthin zurück
 
 /* ---------- Notizen ---------- */
 
@@ -3144,11 +3145,42 @@ function todayLeft() {
   const now = new Date(), hm = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
   return entriesForDay(todayIso())
     .filter(e => eStatus(e) !== 'done')
-    .filter(e => { const t = timeOf(e); return !t || (t.to || t.from) >= hm; })
+    // Vorbei sind nur Termine; eine offene Aufgabe bleibt stehen, auch wenn ihre Uhrzeit schon war
+    .filter(e => { const t = timeOf(e); return !t || !isEventE(e) || (t.to || t.from) >= hm; })
     .sort((a, b) => specialFirst(a, b) || (timeOf(a)?.from || '').localeCompare(timeOf(b)?.from || '') || noteById(a.noteId).title.localeCompare(noteById(b.noteId).title, LOC()));
+}
+// Überfällige Aufgaben (vor heute, nicht abgehakt): im Fenster ganz oben
+function overdueList() {
+  const ok = e => noteById(e.noteId) && isOverdue(e);
+  return [...S.entries.filter(e => eStatus(e) === 'planned' && ok(e)), ...recurringOpen().filter(ok)]
+    .sort((a, b) => a.date.localeCompare(b.date) || byTime(a, b));
+}
+// Ist heute nichts mehr offen: was als Nächstes kommt (wie Apples „Als Nächstes“)
+function nextUp() {
+  const t = todayIso();
+  return [...S.entries.filter(e => e.date > t && eStatus(e) === 'planned'), ...recurringOpen().filter(e => e.date > t)]
+    .filter(e => noteById(e.noteId))
+    .sort((a, b) => a.date.localeCompare(b.date) || byTime(a, b))[0] || null;
+}
+function tpRow(e, od = false) {
+  const n = noteById(e.noteId), tm = timeOf(e), ty = typeOf(n);
+  const when = od ? T('Überfällig seit {d}', { d: `${fmt(e.date, { weekday: 'short' })} ${fmtShort(e.date)}` }) : [tm ? fmtTime(tm) : T(ty === 'special' ? 'Besonderer Tag' : 'Ganztägig'), isRange(e) ? T('Tag {a} von {b}', { a: dayDiff(todayIso(), e.date) + 1, b: dayDiff(e.end, e.date) + 1 }) : '', e.loc?.name || ''].filter(Boolean).join(' · ');
+  const chk = isSpecialE(e) || noCheck(e) ? `<span class="tp-chk-ph" aria-hidden="true"></span>`
+    : `<button class="check" data-action="tp-check" data-id="${e.id}" aria-label="${esc(T('{n} als erledigt markieren', { n: n.title }))}">${ICON.check}</button>`;
+  return `<li class="tp-li${od ? ' overdue' : ''}" style="--c:${colorOf(n.color)}">${chk}<button class="tp-row" data-action="tp-open" data-id="${e.id}" data-date="${e.date}"><i class="sw" aria-hidden="true"></i><span class="tp-tx"><b>${esc(n.title)}</b><small>${esc(when)}</small></span></button></li>`;
+}
+function tpBody() {
+  const t = todayIso(), list = todayLeft(), od = overdueList(), hols = holsOf(t), nx = !list.length && nextUp();
+  return `${hols.length ? `<ul class="dlist d-hol tp-hol">${holRows(hols, 'drow')}</ul>` : ''}
+    ${od.length ? `<h3 class="tp-h tp-h-od">${T(od.length === 1 ? '1 Aufgabe überfällig' : '{n} Aufgaben überfällig', { n: od.length })}</h3><ul class="tp-list">${od.map(e => tpRow(e, true)).join('')}</ul>` : ''}
+    ${list.length ? `${od.length ? `<h3 class="tp-h">${T('Heute')}</h3>` : ''}<p class="m-text tp-sub">${T(list.length === 1 ? 'Heute steht noch 1 Eintrag an.' : 'Heute stehen noch {n} Einträge an.', { n: list.length })}</p>
+    <ul class="tp-list">${list.map(e => tpRow(e)).join('')}</ul>`
+    : `<p class="m-text tp-empty">${T('Heute steht nichts mehr an.')}</p>${nx ? `<p class="m-text tp-next">${T('Als Nächstes: {n}, {d}', { n: `<b>${esc(noteById(nx.noteId).title)}</b>`, d: esc(`${fmt(nx.date, { weekday: 'short' })} ${fmtShort(nx.date)}${timeOf(nx) ? `, ${fmtTime(timeOf(nx))}` : ''}`) })}</p>` : ''}`}`;
 }
 function todayPopup(tries = 0, first = null) {
   if (S.screen !== 'app' || !S.profile || !todayPopOn() || !sheetLayer.hidden || !pageLayer.hidden) return;
+  // Großer Bildschirm: Die Tagesleiste rechts zeigt dasselbe schon, ein Fenster davor wäre doppelt
+  if (!SHEET_FULL.matches) return;
   // Steht beim Start eine andere Frage offen (z. B. „Konto einrichten?“), kommt „Heute“ danach (höchstens 30 Sekunden).
   // Öffnet man inzwischen selbst etwas anderes, entfällt es.
   if (!modalLayer.hidden) {
@@ -3156,15 +3188,10 @@ function todayPopup(tries = 0, first = null) {
     if (tries < 60 && (!first || m === first)) setTimeout(() => todayPopup(tries + 1, m), 500);
     return;
   }
-  const t = todayIso(), list = todayLeft(), hols = holsOf(t);
+  const t = todayIso();
   openModal(`
     <h2 class="m-title" id="tp-title">${T('Heute, {d}', { d: esc(fmtLong(t)) })}</h2>
-    ${hols.length ? `<ul class="dlist d-hol tp-hol">${holRows(hols, 'drow')}</ul>` : ''}
-    ${list.length ? `<p class="m-text tp-sub">${T(list.length === 1 ? 'Heute steht noch 1 Eintrag an.' : 'Heute stehen noch {n} Einträge an.', { n: list.length })}</p>
-    <ul class="tp-list">${list.map(e => {
-      const n = noteById(e.noteId), tm = timeOf(e), ty = typeOf(n);
-      return `<li><button class="tp-row" data-action="tp-open" data-id="${e.id}" style="--c:${colorOf(n.color)}"><i class="sw" aria-hidden="true"></i><span class="tp-tx"><b>${esc(n.title)}</b><small>${esc([tm ? fmtTime(tm) : T(ty === 'special' ? 'Besonderer Tag' : 'Ganztägig'), isRange(e) ? T('Tag {a} von {b}', { a: dayDiff(t, e.date) + 1, b: spanDays(e) }) : '', e.loc?.name || ''].filter(Boolean).join(', '))}</small></span><span class="chev chev-r" aria-hidden="true">${ICON.right}</span></button></li>`;
-    }).join('')}</ul>` : `<p class="m-text tp-empty">${T('Heute steht nichts mehr an.')}</p>`}
+    <div class="tp-body">${tpBody()}</div>
     <label class="check-row tp-off"><input type="checkbox" id="tp-show" checked><span>${T('Beim Öffnen der App zeigen')}</span></label>
     <div class="m-actions"><button class="btn soft" data-action="close-modal">${T('Schließen')}</button><button class="btn primary" data-action="tp-add">${ICON.plus}<span>${T('Neu für heute')}</span></button></div>`, { label: 'tp-title' });
   // Fokus auf die Überschrift: Screenreader lesen sie vor, am Handy ist kein Eintrag scheinbar ausgewählt
@@ -3177,6 +3204,7 @@ function todayPopup(tries = 0, first = null) {
 
 // Prüfung läuft: weitere Tipper und Löschen warten, sonst prüft schnelles Tippen doppelt und der Bildschirm hängt
 let pinBusy = false, pinPauseUntil = 0;
+const PIN_SLOW = Symbol('pin-slow');
 const withTimeout = (pr, ms, fallback) => Promise.race([pr, new Promise(r => setTimeout(() => r(fallback), ms))]);
 
 async function pinKey(k) {
@@ -3196,8 +3224,17 @@ async function pinKey(k) {
   try {
     // Online-Prüfung (PIN auf anderem Gerät geändert) höchstens 8 Sekunden, danach gilt die PIN auf dem Gerät
     const target = S.lockTarget, pin = S.pinInput;
-    const online = typeof acctNewPin === 'function' ? await withTimeout(acctNewPin(target, pin).catch(() => null), 8000, null) : null;
-    ok = online !== null ? online : await checkPin(target, pin, false);
+    const online = typeof acctNewPin === 'function' ? await withTimeout(acctNewPin(target, pin).catch(() => null), 8000, PIN_SLOW) : null;
+    ok = online !== null && online !== PIN_SLOW ? online : await checkPin(target, pin, false);
+    // Server antwortet nicht und die PIN passt nicht zur gespeicherten: vielleicht woanders geändert – kein Fehlversuch
+    if (!ok && online === PIN_SLOW) {
+      clearTimeout(slow);
+      pinBusy = false;
+      S.pinInput = '';
+      updatePinDots(true);
+      if (hint) { hint.classList.add('err'); hint.textContent = T('Die PIN ließ sich gerade nicht mit dem Server abgleichen. Prüf die Verbindung und versuch es nochmal.'); }
+      return;
+    }
   } catch {
     clearTimeout(slow);
     pinBusy = false;
@@ -3327,7 +3364,7 @@ function profileMenu() {
       <div class="menu-group">
         <div class="mitem lang-row"><span id="theme-l">${T('Darstellung')}</span><div class="seg sm" role="group" aria-labelledby="theme-l">${[['auto', 'Automatisch'], ['light', 'Hell'], ['dark', 'Dunkel']].map(([k, t]) => `<button type="button" data-action="set-theme" data-theme="${k}" aria-pressed="${themeMode() === k}">${T(t)}</button>`).join('')}</div></div>
         <div class="mitem lang-row"><span id="maps-l">${T('Karten-App')}</span><select id="maps-app" class="hol-sel" aria-labelledby="maps-l" aria-describedby="maps-h">${MAPS_APPS.map(([k, t]) => `<option value="${k}" ${mapsPref() === k ? 'selected' : ''}>${k === 'auto' || k === 'apple' ? T(t) : t}</option>`).join('')}</select><small class="lang-hint" id="maps-h">${T('Öffnet Orte und Routen. Automatisch: Apple Karten auf Apple-Geräten, sonst Google Maps')}</small></div>
-        <label class="mitem switch-row"><span>${T('Heute beim Öffnen zeigen')}<small class="msub">${T('Beim Start der App, was heute noch ansteht')}</small></span><input type="checkbox" role="switch" class="switch" id="today-pop" ${todayPopOn(p) ? 'checked' : ''}></label>
+        <label class="mitem switch-row"><span>${T('Heute beim Öffnen zeigen')}<small class="msub">${T('Beim Start der App auf dem Handy, was heute noch ansteht')}</small></span><input type="checkbox" role="switch" class="switch" id="today-pop" ${todayPopOn(p) ? 'checked' : ''}></label>
         <div class="mitem lang-row"><span id="lang-l">Sprache / Language</span><div class="seg sm" role="group" aria-labelledby="lang-l">${['de', 'en'].map(l => `<button type="button" data-action="set-lang" data-lang="${l}" aria-pressed="${lang() === l}">${l === 'de' ? 'Deutsch' : 'English'}</button>`).join('')}</div></div>
       </div>
       <div class="menu-group">
@@ -6503,10 +6540,20 @@ const actions = {
   'new-profile': newProfileDialog,
   'pick-profile': el => pickProfile(el.dataset.id),
   'pin-key': el => pinKey(el.dataset.k),
+  'tp-check': async el => {
+    await toggleEntry(el.dataset.id, { fromOpen: true });
+    // Liste im Fenster neu, Fokus auf den nächsten Haken (sonst auf die Überschrift)
+    const body = $('#modal-layer .tp-body');
+    if (!body) return;
+    const all = [...modalLayer.querySelectorAll('[data-action=tp-check]')], i = all.indexOf(el);
+    body.innerHTML = tpBody();
+    const next = modalLayer.querySelectorAll('[data-action=tp-check]')[Math.max(0, i)] || $('#tp-title');
+    next.focus({ preventScroll: true });
+  },
   'tp-open': async el => {
     const id = el.dataset.id;
     closeModal();
-    await openDay(todayIso());
+    await openDay(el.dataset.date || todayIso());
     // Den angetippten Eintrag im Tag zeigen: hinscrollen, kurz hervorheben, Fokus drauf
     const row = $(`#sheet-layer [data-row="${CSS.escape(id)}"]`);
     if (!row) return;
@@ -6515,7 +6562,7 @@ const actions = {
     setTimeout(() => row.classList.remove('flash'), 1600);
     $('.d-title', row)?.focus({ preventScroll: true });
   },
-  'tp-add': () => plusMenu(todayIso()),
+  'tp-add': () => { plusMenu(todayIso()); plusBack = true; },
   'pin-del': () => { if (pinBusy || Date.now() < pinPauseUntil) return; S.pinInput = S.pinInput.slice(0, -1); updatePinDots(); },
   'to-profiles': async () => { S.lockTarget = null; S.pinInput = ''; await loadProfiles(); S.screen = 'profiles'; render(); },
   tab: el => {
@@ -6631,6 +6678,7 @@ const actions = {
     b?.scrollIntoView({ block: 'nearest', inline: 'center' });
   },
   'plus-pick': el => {
+    plusBack = false;
     const date = el.dataset.date || null, t = el.dataset.tpl ? tplById(el.dataset.tpl) : null;
     closeModal();
     const time = (t ? t.type : el.dataset.type) === 'event' && el.dataset.from ? { from: el.dataset.from, to: el.dataset.to || null } : null;

@@ -220,7 +220,7 @@ function acctFields({ oldPin = 0, email = true } = {}) {
     ${oldPin ? `<label class="field"><span>${T('Aktuelle PIN')}</span>${pinInput('oldpin', 'Aktuelle PIN', oldPin, 'current-password')}</label>` : ''}
     <fieldset class="field">
       <legend>${T('PIN (6 Ziffern)')}</legend>
-      <p class="help">${T('Mit deiner E-Mail und PIN meldest du dich auf anderen Geräten an. Nach 5 falschen Versuchen sperrt der Server dein Konto für 15 Minuten.')}</p>
+      <p class="help">${T('Mit deiner E-Mail und PIN meldest du dich auf anderen Geräten an. Nach 5 falschen Versuchen sperrt der Server dein Konto für 15 Minuten.')} ${T('Mit derselben PIN öffnest du auch dein Profil in der App.')}</p>
       <div class="row">${pinInput('pin', 'Neue PIN')}${pinInput('pin2', 'PIN wiederholen')}</div>
     </fieldset>
     ${email ? `<label class="field"><span>${T('Anmelde-E-Mail (privat)')}</span><input name="email" type="email" maxlength="254" autocomplete="username" autocapitalize="off" spellcheck="false" placeholder="${T('name@beispiel.de')}"></label>
@@ -373,7 +373,7 @@ async function acctOffer(p) {
   }
   const ok = await confirmDialog({
     title: 'Konto einrichten?',
-    text: T('Mit einem Konto meldet sich „{n}“ mit E-Mail und 6-stelliger PIN auch auf anderen Geräten an und kann andere zu Terminen einladen. Deine Daten bleiben erhalten.', { n: p.name }),
+    text: T('Mit einem Konto meldet sich „{n}“ mit E-Mail und 6-stelliger PIN auch auf anderen Geräten an und kann andere zu Terminen einladen. Deine Daten bleiben erhalten.', { n: p.name }) + (p.pin && pinLen(p) === 4 ? ' ' + T('Die neue 6-stellige PIN ersetzt dann deine bisherige 4-stellige Profil-PIN.') : ''),
     ok: 'Konto einrichten', cancel: 'Später', danger: false,
   });
   if (ok) acctSetupDialog();

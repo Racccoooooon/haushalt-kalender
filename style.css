@@ -2321,3 +2321,17 @@ button.diary-date { font: inherit; color: inherit; background: none; }
   .ntabs-sc::-webkit-scrollbar-thumb { background: var(--line); border-radius: 3px; }
 }
 .lock-hint.err { color: var(--danger); font-weight: 600; }
+/* Fenster „Heute“: Haken links, Überfälliges oben in Rot */
+.tp-li { display: flex; align-items: center; padding-left: 8px; }
+.tp-li .check { flex: none; }
+.tp-chk-ph { flex: none; width: 44px; }
+.tp-li .tp-row { padding-left: 6px; }
+.tp-li .sw { background: var(--c); }
+.tp-h { margin: 4px 0 8px; font-size: 15px; font-weight: 700; color: var(--ink); }
+.tp-h-od { color: var(--danger); }
+.tp-li.overdue .tp-tx small { color: var(--danger); font-weight: 600; }
+.tp-next { margin: -6px 0 14px; color: var(--ink-2); }
+/* Handy/Touch: alle Bedienflächen mindestens 44 px hoch (Apple-Richtlinie) */
+@media (pointer: coarse), (max-width: 899px) {
+  .btn.sm, .cf-btn, .seg > button, .seg > label, .seg.sm > button, .seg.sm > label { min-height: 44px; }
+}
